@@ -28,7 +28,7 @@
     "@types/node": "25.8.0",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",
-    "sharp": "0.35.4",
+    "sharp": "0.35.6",
     "typescript": "6.0.3"
   }
 }
