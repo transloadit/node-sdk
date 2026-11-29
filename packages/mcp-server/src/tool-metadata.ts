@@ -28,6 +28,14 @@ export const toolNames = [
 
 export type ToolName = (typeof toolNames)[number] | (typeof builtinShortcuts)[number]['name']
 
+/** Reviewed, credential-free tools exposed on the dedicated public endpoint. */
+export const hostedPublicToolNames: ReadonlySet<string> = new Set([
+  'transloadit_search_docs',
+  'transloadit_lint_assembly_instructions',
+  'transloadit_list_robots',
+  'transloadit_get_robot_help',
+] satisfies readonly (typeof toolNames)[number][])
+
 export type ToolMetadata = {
   title: string
   description: string
@@ -47,14 +55,17 @@ export type ToolMetadata = {
  *   start OAuth on a 401), so even the public tools need an OAuth token.
  * - `server-credentials`: the server signs with its own Auth Key, so no tool needs caller auth.
  * - `caller-credentials`: public tools work anonymously; account tools need a forwarded token.
+ * - `public-only`: only the explicit hosted public allowlist is registered.
  */
-export type ToolAuthMode = 'hosted' | 'server-credentials' | 'caller-credentials'
+export type ToolAuthMode = 'hosted' | 'server-credentials' | 'caller-credentials' | 'public-only'
 
 export const resolveToolAuthMode = (options: {
+  publicOnly?: boolean
   resourceMetadataUrl?: string
   authKey?: string
   authSecret?: string
 }): ToolAuthMode => {
+  if (options.publicOnly) return 'public-only'
   if (options.resourceMetadataUrl) return 'hosted'
   if (options.authKey && options.authSecret) return 'server-credentials'
   return 'caller-credentials'
@@ -65,7 +76,7 @@ export const resolveSecuritySchemes = (
   metadata: ToolMetadata,
   mode: ToolAuthMode,
 ): ToolSecurityScheme[] => {
-  if (mode === 'server-credentials') return [{ type: 'noauth' }]
+  if (mode === 'server-credentials' || mode === 'public-only') return [{ type: 'noauth' }]
   if (mode === 'caller-credentials' && metadata.access === 'public') return [{ type: 'noauth' }]
   return [{ type: 'oauth2', scopes: metadata.scopes }]
 }

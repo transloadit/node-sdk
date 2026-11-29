@@ -341,9 +341,15 @@ Allowlist tools in `~/.gemini/settings.json`:
 - `npx -y @transloadit/mcp-server http --endpoint https://api2.transloadit.com`
 - `npx -y @transloadit/mcp-server http --config path/to/config.json`
 
-The JSON config accepts the same keys as `createTransloaditMcpHttpHandler()`, including
+The JSON config accepts options including
 `allowedOrigins`, `resourceMetadataUrl`, `signatureAlgorithm`, `resultDomains`, `widgetDomain` and
 `consoleUrl`.
+
+### Public HTTP endpoint for embedders
+
+Pass `publicPath: '/mcp/public'` to `createTransloaditMcpHttpHandler()` to add a keyless path next to the existing authenticated endpoint. This option requires a `checkPublicRateLimit(request)` callback. Return `null` to admit a POST or a positive retry delay in seconds to send HTTP 429. A failed limiter returns HTTP 503.
+
+The public endpoint lists docs search, Robot list, Robot help, and Assembly Instructions lint. Search calls the fixed Transloadit docs search endpoint. The other tools run locally. The public endpoint caps request bodies at 128 KiB, rejects batches, and serves its discovery card at `/mcp/public/.well-known/mcp/server-card.json`.
 
 ## Tool surface
 

@@ -21,16 +21,23 @@ import {
 } from './http-helpers.ts'
 import { parseJson } from './json.ts'
 import { getMetrics, getMetricsContentType } from './metrics.ts'
+import { assertRequestBodyLimit } from './options.ts'
 import { createRequestTransport } from './request-transport.ts'
 import { createTransloaditMcpServer } from './server.ts'
 import { buildServerCard, serverCardPath } from './server-card.ts'
 
-export type TransloaditMcpHttpOptions = TransloaditMcpServerOptions & {
+export type TransloaditMcpHttpOptions = Omit<TransloaditMcpServerOptions, 'publicOnly'> & {
   allowedOrigins?: string[]
   allowedHosts?: string[]
   enableDnsRebindingProtection?: boolean
   mcpToken?: string
   path?: string
+  /** Opt in to a separate public-only endpoint. Requires a rate limiter. */
+  publicPath?: string
+  /** Request body limit for the public endpoint, up to 128 KiB. */
+  publicMaxRequestBodyBytes?: number
+  /** Return null to admit the public POST, or a positive retry delay in seconds. */
+  checkPublicRateLimit?: (request: IncomingMessage) => Promise<number | null>
   metricsPath?: string | false
   metricsAuth?: { username: string; password: string }
   /** Largest accepted request body; defaults to 1 MiB hosted and 10 MiB self-hosted. */
@@ -48,6 +55,32 @@ export type TransloaditMcpHttpHandler = ((
 }
 
 const defaultPath = '/mcp'
+const maxPublicBodyBytes = 128 * 1024
+
+function sendRpcError(res: ServerResponse, status: number, code: number, message: string): void {
+  res.statusCode = status
+  res.setHeader('Content-Type', 'application/json')
+  res.end(JSON.stringify({ jsonrpc: '2.0', error: { code, message }, id: null }))
+}
+
+async function admitPublicPost(
+  req: IncomingMessage,
+  res: ServerResponse,
+  check: NonNullable<TransloaditMcpHttpOptions['checkPublicRateLimit']>,
+): Promise<boolean> {
+  try {
+    const retryAfter = await check(req)
+    if (retryAfter === null) return true
+    if (!Number.isSafeInteger(retryAfter) || retryAfter <= 0) {
+      throw new Error('Expected a positive retry delay.')
+    }
+    res.setHeader('Retry-After', String(retryAfter))
+    sendRpcError(res, 429, -32000, 'Too many requests.')
+  } catch {
+    sendRpcError(res, 503, -32000, 'Public MCP is temporarily unavailable.')
+  }
+  return false
+}
 
 export function createTransloaditMcpHttpHandler(
   options: TransloaditMcpHttpOptions = {},
@@ -62,6 +95,32 @@ export function createTransloaditMcpHttpHandler(
     options.metricsPath === false ? undefined : normalizePath(options.metricsPath ?? '/metrics')
   const metricsAuth = options.metricsAuth
   const allowedOrigins = resolveAllowedOrigins(options)
+  const publicPath =
+    options.publicPath === undefined ? undefined : normalizePath(options.publicPath)
+  const publicCardPath = publicPath === undefined ? undefined : `${publicPath}${serverCardPath}`
+  const { checkPublicRateLimit, publicMaxRequestBodyBytes } = options
+  if (publicPath !== undefined) {
+    if (
+      !/^(\/[\w-]+)+$/.test(publicPath) ||
+      [normalizePath(expectedPath), serverCardPath, metricsPath].includes(publicPath) ||
+      [normalizePath(expectedPath), metricsPath].includes(publicCardPath)
+    ) {
+      throw new Error('publicPath must be a distinct absolute path.')
+    }
+    if (typeof checkPublicRateLimit !== 'function') {
+      throw new Error('publicPath requires checkPublicRateLimit.')
+    }
+    assertRequestBodyLimit(publicMaxRequestBodyBytes, 'publicMaxRequestBodyBytes')
+    if ((publicMaxRequestBodyBytes ?? maxPublicBodyBytes) > maxPublicBodyBytes) {
+      throw new Error('publicMaxRequestBodyBytes must be at most 128 KiB.')
+    }
+  }
+  const publicServerOptions = {
+    publicOnly: true,
+    logger: options.logger,
+    serverName: options.serverName,
+    serverVersion: options.serverVersion,
+  }
 
   const serverCardJson = JSON.stringify(
     buildServerCard(expectedPath, {
@@ -70,12 +129,18 @@ export function createTransloaditMcpHttpHandler(
       resourceMetadataUrl: options.resourceMetadataUrl,
     }),
   )
+  const publicCardJson =
+    publicPath === undefined
+      ? undefined
+      : JSON.stringify(buildServerCard(publicPath, { publicOnly: true }))
 
   const handler = (async (req, res) => {
     const pathname = normalizePath(parsePathname(req.url, expectedPath))
+    const publicRequest = pathname === publicPath
 
-    if (pathname === serverCardPath) {
-      if (!applyCorsHeaders(req, res, options.allowedOrigins)) {
+    if (pathname === serverCardPath || pathname === publicCardPath) {
+      const publicCard = pathname === publicCardPath
+      if (!applyCorsHeaders(req, res, publicCard ? undefined : options.allowedOrigins)) {
         return
       }
       res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,OPTIONS')
@@ -93,7 +158,8 @@ export function createTransloaditMcpHttpHandler(
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
       res.setHeader('Cache-Control', 'public, max-age=3600')
       res.setHeader('X-Content-Type-Options', 'nosniff')
-      res.end(req.method === 'HEAD' ? undefined : serverCardJson)
+      const body = publicCard ? publicCardJson : serverCardJson
+      res.end(req.method === 'HEAD' ? undefined : body)
       return
     }
 
@@ -120,14 +186,18 @@ export function createTransloaditMcpHttpHandler(
       return
     }
 
-    if (pathname !== normalizePath(expectedPath)) {
+    if (!publicRequest && pathname !== normalizePath(expectedPath)) {
       res.statusCode = 404
       res.end('Not Found')
       return
     }
 
-    if (!applyCorsHeaders(req, res, allowedOrigins)) {
+    if (!applyCorsHeaders(req, res, publicRequest ? undefined : allowedOrigins)) {
       return
+    }
+    if (publicRequest) {
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+      res.setHeader('Access-Control-Expose-Headers', 'Retry-After')
     }
 
     if (req.method === 'OPTIONS') {
@@ -136,11 +206,11 @@ export function createTransloaditMcpHttpHandler(
       return
     }
 
-    if (rejectMissingMcpToken(req, res, options.mcpToken)) {
+    if (!publicRequest && rejectMissingMcpToken(req, res, options.mcpToken)) {
       return
     }
 
-    if (rejectMissingBearerToken(req, res, options.resourceMetadataUrl)) {
+    if (!publicRequest && rejectMissingBearerToken(req, res, options.resourceMetadataUrl)) {
       return
     }
 
@@ -149,27 +219,41 @@ export function createTransloaditMcpHttpHandler(
     }
 
     if (req.method !== 'POST') {
-      res.statusCode = 405
-      res.setHeader('Content-Type', 'application/json')
-      res.end(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          error: { code: -32000, message: 'Method not allowed.' },
-          id: null,
-        }),
-      )
+      if (publicRequest) res.setHeader('Allow', 'GET, POST, OPTIONS')
+      sendRpcError(res, 405, -32000, 'Method not allowed.')
       return
     }
 
-    const maxBytes = resolveMaxRequestBodyBytes(options)
-    const rawBody = await readBodyWithinLimit(req, maxBytes)
+    if (
+      publicRequest &&
+      checkPublicRateLimit &&
+      !(await admitPublicPost(req, res, checkPublicRateLimit))
+    ) {
+      return
+    }
+    if (res.destroyed) return
+    const maxBytes = publicRequest
+      ? (publicMaxRequestBodyBytes ?? maxPublicBodyBytes)
+      : resolveMaxRequestBodyBytes(options)
+    const rawBody = await readBodyWithinLimit(req, maxBytes).catch((error: unknown) => {
+      if (req.destroyed && !req.complete) return undefined
+      throw error
+    })
+    if (res.destroyed) return
     if (rawBody === undefined) {
       sendBodyTooLarge(res, maxBytes)
       return
     }
     const parsedBody = parseJson(rawBody)
-    const { transport, handle } = createRequestTransport(options)
-    const server = createTransloaditMcpServer(options)
+    if (publicRequest && Array.isArray(parsedBody)) {
+      sendRpcError(res, 400, -32600, 'Batch requests are not supported.')
+      return
+    }
+    const { transport, handle } = createRequestTransport({
+      ...options,
+      publicOnly: publicRequest,
+    })
+    const server = createTransloaditMcpServer(publicRequest ? publicServerOptions : options)
     const activeRequest = { transport, server }
     activeRequests.add(activeRequest)
     const cleanupActiveRequest = () => {

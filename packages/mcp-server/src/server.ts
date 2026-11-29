@@ -41,6 +41,7 @@ import {
   DocsError,
   docsSearchResultSchema,
   getTransloaditDoc,
+  searchPublicTransloaditDocs,
   searchTransloaditDocs,
 } from './docs.ts'
 import { buildBearerChallenge, extractBearerToken } from './http-helpers.ts'
@@ -49,6 +50,7 @@ import { assertServerOptions } from './options.ts'
 import { mirrorSecuritySchemes } from './tool-list.ts'
 import {
   buildToolMeta,
+  hostedPublicToolNames,
   resolveSecuritySchemes,
   resolveToolAuthMode,
   serverInstructions,
@@ -62,6 +64,8 @@ import {
 import { buildUploadInstructions, uploadInstructionSchema } from './upload-instructions.ts'
 
 export type TransloaditMcpServerOptions = {
+  /** Only register the tools reviewed for credential-free hosted use. */
+  publicOnly?: boolean
   authKey?: string
   authSecret?: string
   mcpToken?: string
@@ -235,6 +239,10 @@ const listRobotsOutputSchema = z.object({
   next_steps: z.array(z.string()).optional(),
 })
 
+const publicListRobotsInputSchema = listRobotsInputSchema.extend({
+  limit: z.number().int().positive().max(100).optional(),
+})
+
 const robotParamSchema = z.object({
   name: z.string(),
   type: z.string(),
@@ -246,6 +254,11 @@ const getRobotHelpInputSchema = z.object({
   robot_names: z.array(z.string()).optional(),
   // Backward compatible input; ignored on purpose (we always return full docs).
   detail_level: z.enum(['summary', 'params', 'examples']).optional(),
+})
+
+const publicRobotHelpInputSchema = getRobotHelpInputSchema.extend({
+  robot_name: z.string().max(256).optional(),
+  robot_names: z.array(z.string().max(64)).max(5).optional(),
 })
 
 const robotHelpOutputSchema = z.object({
@@ -1372,7 +1385,11 @@ export const createTransloaditMcpServer = (
       name: options.serverName ?? 'Transloadit MCP',
       version: options.serverVersion ?? packageJson.version,
     },
-    { instructions: serverInstructions },
+    {
+      instructions: options.publicOnly
+        ? 'Look up public Transloadit documentation or lint Assembly Instructions.'
+        : serverInstructions,
+    },
   )
 
   const authMode = resolveToolAuthMode(options)
@@ -1388,6 +1405,7 @@ export const createTransloaditMcpServer = (
     outputSchema: Output,
     callback: Callback,
   ): Callback => {
+    if (options.publicOnly && !hostedPublicToolNames.has(name)) return callback
     const metadata = toolMetadata[name]
     const registered = server.registerTool(
       name,
@@ -1433,12 +1451,15 @@ export const createTransloaditMcpServer = (
 
   register(
     'transloadit_search_docs',
-    searchDocsInputSchema,
+    options.publicOnly
+      ? searchDocsInputSchema.extend({ section: z.string().max(100).optional() })
+      : searchDocsInputSchema,
     searchDocsOutputSchema,
     async ({ query, section, limit }) => {
       try {
-        const results = await searchTransloaditDocs(query, section, limit)
-        const nextSteps = results.length > 0 ? ['transloadit_get_doc'] : []
+        const search = options.publicOnly ? searchPublicTransloaditDocs : searchTransloaditDocs
+        const results = await search(query, section, limit)
+        const nextSteps = !options.publicOnly && results.length > 0 ? ['transloadit_get_doc'] : []
         if (results.some((result) => new URL(result.url).pathname.startsWith('/docs/robots/'))) {
           nextSteps.push('transloadit_get_robot_help')
         }
@@ -1489,7 +1510,7 @@ export const createTransloaditMcpServer = (
         payload.normalized_instructions = safeJsonParse(result.fixedInstructions)
       }
       // Clean instructions are ready to run; with issues, the caller fixes and lints again.
-      if (result.success) {
+      if (result.success && !options.publicOnly) {
         payload.next_steps = ['transloadit_create_assembly']
       }
 
@@ -2235,10 +2256,15 @@ export const createTransloaditMcpServer = (
 
   register(
     'transloadit_list_robots',
-    listRobotsInputSchema,
+    options.publicOnly ? publicListRobotsInputSchema : listRobotsInputSchema,
     listRobotsOutputSchema,
     ({ category, search, limit, cursor }) => {
-      const result = listRobots({ category, search, limit, cursor })
+      const result = listRobots({
+        category,
+        search,
+        limit: limit ?? (options.publicOnly ? 100 : undefined),
+        cursor,
+      })
 
       return buildToolResponse({
         status: 'ok',
@@ -2252,7 +2278,7 @@ export const createTransloaditMcpServer = (
 
   register(
     'transloadit_get_robot_help',
-    getRobotHelpInputSchema,
+    options.publicOnly ? publicRobotHelpInputSchema : getRobotHelpInputSchema,
     getRobotHelpOutputSchema,
     ({ robot_name, robot_names }) => {
       const splitComma = (value: string): string[] =>
@@ -2274,6 +2300,9 @@ export const createTransloaditMcpServer = (
       if (requested.length === 0) {
         return buildToolError('mcp_missing_args', 'Provide robot_name or robot_names.')
       }
+      if (options.publicOnly && requested.length > 5) {
+        return buildToolError('mcp_invalid_args', 'Request help for at most five Robots at a time.')
+      }
 
       const robots: Array<{
         name: string
@@ -2284,7 +2313,7 @@ export const createTransloaditMcpServer = (
       }> = []
       const notFound: string[] = []
 
-      for (const name of requested) {
+      for (const name of options.publicOnly ? new Set(requested) : requested) {
         if (!isKnownRobot(name)) {
           notFound.push(name)
           continue
@@ -2432,6 +2461,10 @@ export const createTransloaditMcpServer = (
     },
   )
 
+  if (options.publicOnly) {
+    mirrorSecuritySchemes(server)
+    return server
+  }
   registerAssemblyResultWidget(server, {
     resultDomains: options.resultDomains,
     widgetDomain: options.widgetDomain,

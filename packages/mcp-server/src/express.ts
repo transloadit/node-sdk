@@ -15,9 +15,10 @@ import { createRequestTransport } from './request-transport.ts'
 import { createTransloaditMcpServer } from './server.ts'
 import { buildServerCard, serverCardPath } from './server-card.ts'
 
-export type TransloaditMcpExpressOptions = TransloaditMcpHttpOptions & {
-  path?: string
-}
+export type TransloaditMcpExpressOptions = Omit<
+  TransloaditMcpHttpOptions,
+  'publicPath' | 'publicMaxRequestBodyBytes' | 'checkPublicRateLimit'
+>
 
 export function createTransloaditMcpExpressRouter(options: TransloaditMcpExpressOptions = {}) {
   assertHttpOptions(options)

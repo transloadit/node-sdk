@@ -13,6 +13,7 @@ import {
 import { isRecord, parseJson } from './json.ts'
 
 type RequestTransportOptions = {
+  publicOnly?: boolean
   resourceMetadataUrl?: string
   allowedHosts?: string[]
   enableDnsRebindingProtection?: boolean
@@ -49,10 +50,10 @@ const findUpstreamChallenge = (body: string): UpstreamChallenge | undefined => {
   return undefined
 }
 
-const toWebRequest = (req: IncomingMessage): Request => {
+const toWebRequest = (req: IncomingMessage, publicOnly: boolean): Request => {
   const headers = new Headers()
   for (const [name, value] of Object.entries(req.headers)) {
-    if (value === undefined) continue
+    if (value === undefined || (publicOnly && name === 'authorization')) continue
     for (const entry of Array.isArray(value) ? value : [value]) headers.append(name, entry)
   }
   // The body always arrives pre-parsed, so headers and a fixed base URL are all it needs.
@@ -108,14 +109,19 @@ const relayHostedRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
   message: unknown,
+  publicOnly: boolean,
 ): Promise<void> => {
-  const response = await transport.handleRequest(toWebRequest(req), { parsedBody: message })
+  const response = await transport.handleRequest(toWebRequest(req, publicOnly), {
+    parsedBody: message,
+  })
   const body = await response.text()
   // A client retries the whole HTTP request after re-authorizing, so a batch keeps its 200: the
   // other calls may have succeeded (an Assembly created twice would be charged twice). Its failed
   // items still carry the challenge in `_meta["mcp/www_authenticate"]`.
   const challenge =
-    !Array.isArray(message) && response.headers.get('content-type')?.includes('application/json')
+    !publicOnly &&
+    !Array.isArray(message) &&
+    response.headers.get('content-type')?.includes('application/json')
       ? findUpstreamChallenge(body)
       : undefined
   res.statusCode = challenge?.status ?? response.status
@@ -136,7 +142,7 @@ export const createRequestTransport = (options: RequestTransportOptions): Reques
     enableDnsRebindingProtection: options.enableDnsRebindingProtection,
   }
   const maxBytes = resolveMaxRequestBodyBytes(options)
-  if (!options.resourceMetadataUrl) {
+  if (!options.resourceMetadataUrl && !options.publicOnly) {
     const transport = new StreamableHTTPServerTransport(shared)
     return {
       transport,
@@ -154,7 +160,8 @@ export const createRequestTransport = (options: RequestTransportOptions): Reques
     transport,
     handle: async (req, res, parsedBody) => {
       const read = await readMessage(req, res, parsedBody, maxBytes)
-      if (read) await relayHostedRequest(transport, req, res, read.message)
+      if (read)
+        await relayHostedRequest(transport, req, res, read.message, options.publicOnly ?? false)
     },
   }
 }

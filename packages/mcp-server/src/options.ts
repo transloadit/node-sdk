@@ -48,6 +48,6 @@ export const assertServerOptions = (options: {
 }
 
 /** Validates the HTTP request body limit. */
-export const assertRequestBodyLimit = (value: unknown): void => {
-  assertPositiveInteger(value, 'maxRequestBodyBytes', 'bytes')
+export const assertRequestBodyLimit = (value: unknown, name = 'maxRequestBodyBytes'): void => {
+  assertPositiveInteger(value, name, 'bytes')
 }

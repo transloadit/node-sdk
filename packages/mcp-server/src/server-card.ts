@@ -40,7 +40,7 @@ type ServerCard = {
   iconUrl: string
   transport: { type: string; endpoint: string }
   authentication?: ServerCardAuthentication
-  capabilities: { tools: { listChanged: boolean }; resources: { listChanged: boolean } }
+  capabilities: { tools: { listChanged: boolean }; resources?: { listChanged: boolean } }
   tools: ServerCardToolDefinition[]
 }
 
@@ -51,29 +51,40 @@ type ServerCard = {
  * declared security schemes, so the server is built without them.
  */
 const buildTools = (mode: ToolAuthMode): ServerCardToolDefinition[] =>
-  [...listOwnTools(createTransloaditMcpServer())].map(([name, tool]) => {
-    const metadata = toolMetadata[name]
-    const inputSchema = normalizeObjectSchema(tool.inputSchema)
-    if (!inputSchema) throw new Error(`Tool ${name} has no object input schema.`)
-    return {
-      name,
-      title: metadata.title,
-      description: metadata.description,
-      // Same conversion options as the SDK's own tools/list handler.
-      inputSchema: toJsonSchemaCompat(inputSchema, { strictUnions: true, pipeStrategy: 'input' }),
-      annotations: { title: metadata.title, ...metadata.annotations },
-      securitySchemes: resolveSecuritySchemes(metadata, mode),
-    }
-  })
+  [...listOwnTools(createTransloaditMcpServer({ publicOnly: mode === 'public-only' }))].map(
+    ([name, tool]) => {
+      const metadata = toolMetadata[name]
+      const inputSchema = normalizeObjectSchema(tool.inputSchema)
+      if (!inputSchema) throw new Error(`Tool ${name} has no object input schema.`)
+      return {
+        name,
+        title: metadata.title,
+        description: metadata.description,
+        // Same conversion options as the SDK's own tools/list handler.
+        inputSchema: toJsonSchemaCompat(inputSchema, { strictUnions: true, pipeStrategy: 'input' }),
+        annotations: { title: metadata.title, ...metadata.annotations },
+        securitySchemes: resolveSecuritySchemes(metadata, mode),
+      }
+    },
+  )
 
 export const buildServerCard = (
   endpoint: string,
-  options: { authKey?: string; authSecret?: string; resourceMetadataUrl?: string } = {},
+  options: {
+    authKey?: string
+    authSecret?: string
+    publicOnly?: boolean
+    resourceMetadataUrl?: string
+  } = {},
 ): ServerCard => {
   const hasCredentials = Boolean(options.authKey && options.authSecret)
   const tools = buildTools(resolveToolAuthMode(options))
   // Hosted deployments hand out tokens through OAuth; self-hosted ones accept a static bearer.
-  const schemes = options.resourceMetadataUrl ? ['oauth2', 'bearer'] : ['bearer']
+  const schemes = options.publicOnly
+    ? []
+    : options.resourceMetadataUrl
+      ? ['oauth2', 'bearer']
+      : ['bearer']
 
   return {
     $schema: 'https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json',
@@ -85,8 +96,9 @@ export const buildServerCard = (
       version: packageJson.version,
     },
     // No Robot count here: a hand-kept number drifted from the catalog the website publishes.
-    description:
-      'Agent-native media processing with Transloadit Robots: video encoding, image manipulation, document conversion, and more.',
+    description: options.publicOnly
+      ? 'Public Transloadit documentation, Robot help, and Assembly Instructions linting.'
+      : 'Agent-native media processing with Transloadit Robots: video encoding, image manipulation, document conversion, and more.',
     documentationUrl: 'https://transloadit.com/docs/sdks/mcp-server/',
     iconUrl: 'https://transloadit.com/favicon.ico',
     transport: {
@@ -94,13 +106,15 @@ export const buildServerCard = (
       endpoint,
     },
     authentication: {
-      required: !hasCredentials,
+      required: !options.publicOnly && !hasCredentials,
       schemes,
-      ...(options.resourceMetadataUrl ? { resourceMetadataUrl: options.resourceMetadataUrl } : {}),
+      ...(!options.publicOnly && options.resourceMetadataUrl
+        ? { resourceMetadataUrl: options.resourceMetadataUrl }
+        : {}),
     },
     capabilities: {
       tools: { listChanged: false },
-      resources: { listChanged: false },
+      ...(options.publicOnly ? {} : { resources: { listChanged: false } }),
     },
     tools,
   }
