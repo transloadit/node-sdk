@@ -316,3 +316,34 @@ test('a new renewal callback preserves the grant already adopted for this source
   expect(await (await read()).text()).toBe('pdf')
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([source, fresh, fresh])
 })
+
+test('controlled zoom reports user choices and follows the host value', async () => {
+  getDocument.mockReturnValue({
+    promise: Promise.resolve({ numPages: 1 }),
+    destroy: () => Promise.resolve(),
+  })
+  const onZoomChange = vi.fn()
+  const options: Partial<PdfViewerProps> = { zoom: 0.25, onZoomChange }
+  await show(undefined, undefined, options)
+  const button = (label: string) => {
+    const element = Array.from(container.querySelectorAll('button')).find(
+      (el) => el.textContent === label,
+    )
+    if (!element) throw new Error(`Missing ${label} button`)
+    return element
+  }
+  await vi.waitFor(() => expect(button('Zoom in').disabled).toBe(false))
+  await act(() => button('Zoom in').click())
+  expect(onZoomChange).toHaveBeenLastCalledWith(0.3125)
+  await act(() => button('Zoom out').click())
+  expect(onZoomChange).toHaveBeenLastCalledWith(0.2)
+  await show(undefined, undefined, { ...options, zoom: 4 })
+  expect(button('Zoom in').getAttribute('aria-disabled')).toBe('false')
+  await act(() => button('Zoom in').click())
+  expect(onZoomChange).toHaveBeenLastCalledWith(5)
+  await act(() => button('Fit page').click())
+  expect(onZoomChange).toHaveBeenLastCalledWith('page')
+  expect(button('Fit page').getAttribute('aria-pressed')).toBe('false')
+  await show(undefined, undefined, { ...options, zoom: 'page' })
+  expect(button('Fit page').getAttribute('aria-pressed')).toBe('true')
+})

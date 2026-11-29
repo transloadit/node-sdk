@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 
 import type { DocumentPreviewReason } from './document.ts'
 import type { PdfViewerProps } from './pdfReader.tsx'
+import type { PdfDimensions, PdfZoom } from './pdfZoom.ts'
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
@@ -12,17 +13,18 @@ import { getDocument, PDFWorker, TextLayer } from '#pdfjs'
 
 import { openPdfNetwork } from './pdfNetwork.ts'
 import { pdfUrl } from './pdfUrl.ts'
+import { fittedPdfScale } from './pdfZoom.ts'
 import { DocumentPreviewError } from './readPreviewContent.ts'
 
 interface PageProps {
   pdf: PDFDocumentProxy
   number: number
+  drawable: boolean
   width: number
   height: number
-  fitPage: boolean
-  zoom: number
+  zoom: PdfZoom
   drawing: () => void
-  loaded: (page: number, percent: number, aspect: number) => void
+  loaded: (page: number, scale: number, original: PdfDimensions) => void
   failed: (reason: DocumentPreviewReason) => void
   label: string
 }
@@ -30,9 +32,9 @@ interface PageProps {
 function PdfPage({
   pdf,
   number,
+  drawable,
   width,
   height,
-  fitPage,
   zoom,
   loaded,
   drawing,
@@ -40,9 +42,24 @@ function PdfPage({
   label,
 }: PageProps): ReactNode {
   const host = useRef<HTMLDivElement>(null)
+  const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1)
+  useEffect(() => {
+    const density = window.matchMedia(`(resolution: ${pixelRatio}dppx)`)
+    const update = (): void => setPixelRatio(window.devicePixelRatio || 1)
+    density.addEventListener('change', update)
+    window.addEventListener('resize', update)
+    update()
+    return () => {
+      density.removeEventListener('change', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [pixelRatio])
+  // Resizing a fixed-scale canvas would discard its selectable text layer.
+  const fitWidth = typeof zoom === 'number' ? 0 : width
+  const fitHeight = zoom === 'page' ? height : 0
   useEffect(() => {
     const target = host.current
-    if (!target || width <= 0 || (fitPage && height <= 0)) return
+    if (!target || !drawable || (zoom === 'page' && fitHeight <= 0)) return
     let active = true
     let raster: RenderTask | undefined
     let text: TextLayer | undefined
@@ -51,13 +68,13 @@ function PdfPage({
       page = await pdf.getPage(number)
       if (!active) return
       const original = page.getViewport({ scale: 1 })
-      const fit = Math.min(
-        width / original.width,
-        fitPage ? height / original.height : Number.POSITIVE_INFINITY,
-      )
-      const viewport = page.getViewport({ scale: fit * zoom })
+      const scale =
+        typeof zoom === 'number'
+          ? zoom
+          : fittedPdfScale(zoom, { width: fitWidth, height: fitHeight }, original)
+      const viewport = page.getViewport({ scale })
       const resolution = Math.min(
-        window.devicePixelRatio || 1,
+        pixelRatio,
         Math.sqrt(4_000_000 / (viewport.width * viewport.height)),
         8192 / Math.max(viewport.width, viewport.height),
       )
@@ -86,7 +103,7 @@ function PdfPage({
       if (!active) return
       sheet.append(canvas, layer)
       target.replaceChildren(sheet)
-      loaded(number, Math.round(viewport.scale * 100), original.width / original.height)
+      loaded(number, viewport.scale, { width: original.width, height: original.height })
     }
     drawing()
     void draw(target).catch(() => {
@@ -98,8 +115,8 @@ function PdfPage({
       text?.cancel()
       page?.cleanup()
     }
-  }, [pdf, number, width, height, fitPage, zoom, label, loaded, failed, drawing])
-  return <div ref={host} />
+  }, [pdf, number, drawable, fitWidth, fitHeight, zoom, label, loaded, failed, drawing, pixelRatio])
+  return <div className="tl-pdf-page" ref={host} />
 }
 
 export interface PdfSessionProps

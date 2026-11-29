@@ -10,7 +10,7 @@ import { test as base, expect } from '@playwright/test'
 import { build } from 'esbuild'
 
 // Paint solid colors so the test can distinguish rasterized pages from blank or stale canvases.
-function slideDeck(sparse = false): Buffer {
+function slideDeck(sparse = false, handbook = false): Buffer {
   const scan = '36FFFF001001>'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -32,6 +32,13 @@ function slideDeck(sparse = false): Buffer {
   if (sparse) {
     // Page five uses the header's text stream. Page two's scan requires a later range.
     objects.push(objects[2], objects[2], objects[2])
+  }
+  if (handbook) {
+    const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>'
+    objects.splice(2, objects.length - 2, ...Array<string>(125).fill(page))
+    objects[4] = page.replace('595 842', '800 400')
+    const kids = Array.from({ length: 125 }, (_, i) => `${i + 3} 0 R`).join(' ')
+    objects[1] = `<< /Type /Pages /Kids [${kids}] /Count 125 >>`
   }
   let pdf = '%PDF-1.4\n'
   const offsets: number[] = []
@@ -114,6 +121,8 @@ const test = base.extend({
           await delay(350)
         }
         res.end()
+      } else if (req.url === '/handbook') {
+        res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(slideDeck(false, true))
       } else if (req.url === '/report') {
         res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(slideDeck())
       } else if (req.url === '/notes') {
@@ -339,6 +348,8 @@ test('zooms selectable text with the canvas and fits the available page height',
   await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '0px'))
   await expect(canvas).toHaveCSS('height', '120px')
   await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '160px'))
+  await expect(canvas).toHaveCSS('height', '120px')
+  await reader.getByRole('button', { name: 'Fit page' }).click()
   await expect(canvas).toHaveCSS('height', '160px')
   await reader.getByRole('button', { name: 'Fit width' }).click()
   await expect.poll(() => canvas.evaluate((el) => el.clientHeight)).toBeGreaterThan(120)
@@ -410,7 +421,9 @@ test('built-in Retry returns keyboard focus to the reader', async ({ page }) => 
   await retry.focus()
   await retry.press('Enter')
   await expect(page.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Lecture slides' })).toBeFocused()
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader).toBeFocused()
+  await expect(reader).toHaveCSS('outline-style', 'solid', { pseudo: 'after' })
 })
 
 test('native frame times out, retries and clears its loading indicator', async ({ page }) => {
@@ -595,6 +608,7 @@ test('a 390px reader shows one toolbar row and sizes landscape slides to the pag
   await expect(canvas).toBeVisible()
   await expect(reader).toBeFocused()
   await expect(reader).toHaveCSS('outline-style', 'solid')
+  await expect(reader).toHaveCSS('outline-style', 'solid', { pseudo: 'after' })
   const nav = reader.getByRole('navigation')
   const more = nav.getByRole('button', { name: 'More actions' })
   const previous = nav.getByRole('button', { name: 'Previous page' })
@@ -848,14 +862,14 @@ test('fit page respects a clipping dialog around an auto-height reader', async (
     dialog.append(parent)
   })
   await reader.getByRole('button', { name: 'Fit page' }).click()
+  const dialog = page.getByRole('dialog')
   await expect
-    .poll(() =>
-      reader.getByRole('img').evaluate((el) => {
-        const dialog = el.closest('[role="dialog"]')
-        if (!dialog) throw new Error('Missing dialog')
-        return Math.abs(el.getBoundingClientRect().bottom - dialog.getBoundingClientRect().bottom)
-      }),
-    )
+    .poll(async () => {
+      const container = await dialog.boundingBox()
+      const sheet = await dialog.getByRole('img').boundingBox()
+      if (!container || !sheet) return Number.POSITIVE_INFINITY
+      return Math.abs(sheet.y + sheet.height - (container.y + container.height))
+    })
     .toBeLessThan(1)
 })
 
@@ -903,7 +917,9 @@ test('dark mode keeps paper light and remaps only low-contrast themed RTF text',
   expect(
     await paper.evaluate((el) => getComputedStyle(el.ownerDocument.body).backgroundColor),
   ).toBe('rgb(255, 255, 255)')
+  await expect(themed.getByText('Fixed width')).toHaveCSS('font-family', 'ui-monospace, monospace')
   const maroon = themed.getByText('Maroon', { exact: true })
+  await expect(maroon).toHaveCSS('font-family', 'system-ui, sans-serif')
   await expect(maroon).toHaveCSS('color', 'rgb(238, 238, 238)')
   await expect(themed.getByText('Yellow', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 0)')
   await expect(themed.getByText('Below threshold', { exact: true })).toHaveCSS(
@@ -973,4 +989,419 @@ test('paper remains a light reading surface with a strict host style CSP', async
     'color',
     'rgb(0, 0, 0)',
   )
+})
+
+test('the compact page field fits 25 and 125 alongside the total', async ({ page }) => {
+  await page.goto('/?handbook')
+  const nav = page.getByRole('navigation')
+  const input = nav.getByRole('spinbutton')
+  await input.evaluate((el) => {
+    el.style.paddingInline = '0.5rem'
+  })
+  for (const value of ['25', '125']) {
+    await input.fill(value)
+    await input.press('Enter')
+    await expect(page.getByRole('img', { name: `PDF page ${value}` })).toBeVisible()
+    await expect(input).toHaveValue(value)
+    await expect(input).toHaveCSS('appearance', 'textfield')
+    expect(
+      await input.evaluate((el) => {
+        if (!(el instanceof HTMLInputElement)) throw new Error('Missing page field')
+        const style = getComputedStyle(el)
+        const ctx = document.createElement('canvas').getContext('2d')
+        if (!ctx) throw new Error('Missing text metrics')
+        ctx.font = `${style.fontSize} ${style.fontFamily}`
+        return (
+          el.clientWidth -
+          Number.parseFloat(style.paddingLeft) -
+          Number.parseFloat(style.paddingRight) -
+          ctx.measureText(el.value).width
+        )
+      }),
+    ).toBeGreaterThanOrEqual(0)
+  }
+  await expect(nav.getByText('/ 125', { exact: true })).toBeVisible()
+  expect(await nav.evaluate((el) => [el.clientWidth, el.scrollWidth, el.clientHeight])).toEqual([
+    322, 322, 44,
+  ])
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '12px'
+  })
+  await page.getByRole('region', { name: 'Handbook' }).evaluate((el) => {
+    el.style.width = '240px'
+  })
+  await expect(nav.getByRole('button', { name: 'More actions' })).toBeInViewport()
+  expect(await nav.evaluate((el) => el.scrollWidth)).toBe(240)
+  await expect(page.getByRole('region', { name: 'Handbook' }).getByRole('status')).toContainText(
+    'of 125',
+  )
+})
+
+test('a compact portrait page refits the reader and keeps More actions open through zoom steps', async ({
+  page,
+}) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '186px'))
+  const canvas = reader.getByRole('img')
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  await expect(canvas).toHaveCSS('height', '186px')
+  expect(
+    await canvas.evaluate(
+      (el) =>
+        el.getBoundingClientRect().left -
+        (el.closest('section')?.getBoundingClientRect().left ?? 0),
+    ),
+  ).toBeCloseTo((322 - (186 * 595) / 842) / 2, 0)
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit width' }).click()
+  await expect(canvas).toHaveCSS('width', '322px')
+  await more.click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(canvas).toHaveCSS('width', '402.5px')
+  await reader.getByRole('button', { name: 'Zoom out' }).click()
+  await expect(canvas).toHaveCSS('width', '322px')
+  await reader.getByRole('button', { name: 'Download' }).click()
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await more.click()
+  await reader.click({ position: { x: 22, y: 110 } })
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('fit page restores the compact height after fullscreen and a landscape page turn', async ({
+  page,
+}) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '340px'))
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  await expect(canvas).toHaveCSS('height', '340px')
+  await reader.getByRole('button', { name: 'Next page' }).click()
+  const landscape = reader.getByRole('img', { name: 'PDF page 3' })
+  await expect(landscape).toHaveCSS('width', '322px')
+  const viewport = reader.locator('.tl-pdf-viewport')
+  await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBe(161)
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBeGreaterThan(340)
+  // An observer may deliver its first intersection well after the user returns inline.
+  await page.evaluate(() => {
+    IntersectionObserver.prototype.observe = () => {}
+  })
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(landscape).toHaveCSS('width', '322px')
+  await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBe(161)
+})
+
+test('fullscreen exit restores the inline fit after three zoom steps', async ({ page }) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '186px'))
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  await expect(canvas).toHaveCSS('height', '186px')
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  await more.click()
+  await expect(reader.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+  const zoomIn = reader.getByRole('button', { name: 'Zoom in' })
+  const canvasHeight = (): Promise<number> =>
+    canvas.evaluate((el) => el.getBoundingClientRect().height)
+  await expect.poll(canvasHeight).toBeGreaterThan(186)
+  const fitted = await canvasHeight()
+  await zoomIn.click({ clickCount: 3 })
+  await expect.poll(canvasHeight).toBeCloseTo(fitted * 1.25 ** 3, 0)
+  await page.keyboard.press('Escape')
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(canvas).toHaveCSS('height', '186px')
+  await more.click()
+  await expect(reader.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+})
+
+test('a host zoom override during fullscreen becomes the new inline scale', async ({ page }) => {
+  await page.goto('/?handbook&pageZoom')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  await reader.getByRole('button', { name: 'Previous page' }).click()
+  await expect(canvas).toHaveCSS('width', '1190px')
+  await more.click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(canvas).toHaveCSS('width', '1487.5px')
+  await page.keyboard.press('Escape')
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(canvas).toHaveCSS('width', '1190px')
+})
+
+test('manual zoom and fit choices survive fullscreen and hand off to a separate larger reader', async ({
+  page,
+}) => {
+  await page.goto('/?handbook&tap')
+  const reader = page.getByRole('region', { name: 'Handbook', exact: true })
+  const more = reader.getByRole('button', { name: 'More actions' })
+  const input = reader.getByRole('spinbutton')
+  await input.fill('25')
+  await input.press('Enter')
+  const canvas = reader.getByRole('img', { name: 'PDF page 25' })
+  await more.click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(canvas).toHaveCSS('width', '402.5px')
+  await page.keyboard.press('Escape')
+  const point = { position: { x: 22, y: 110 } }
+  if (test.info().project.use.hasTouch) await reader.tap(point)
+  else await reader.click(point)
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(canvas).toHaveCSS('width', '402.5px')
+  await page.getByRole('button', { name: 'Switch reader' }).click()
+  const large = page.getByRole('region', { name: 'Larger handbook' })
+  await expect(large.getByRole('img', { name: 'PDF page 25' })).toHaveCSS('width', '402.5px')
+  await large.getByRole('button', { name: 'Expand reader' }).click()
+  await large.getByRole('button', { name: 'More actions' }).click()
+  await large.getByRole('button', { name: 'Fit width' }).click()
+  await large.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(large.getByRole('img')).toHaveCSS('width', '402.5px')
+  await large.getByRole('button', { name: 'More actions' }).click()
+  await large.getByRole('button', { name: 'Fit width' }).click()
+  await expect(large.getByRole('img')).toHaveCSS('width', '700px')
+  await page.getByRole('button', { name: 'Switch reader' }).click()
+  await expect(canvas).toHaveCSS('width', '322px')
+})
+
+test('light paper has a 3:1 edge and keyboard focus paints above the full-width canvas', async ({
+  page,
+}) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '186px'))
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  const canvas = reader.getByRole('img')
+  await expect(canvas).toHaveCSS('height', '186px')
+  async function pixelRow(): Promise<number[][]> {
+    const png = await reader.screenshot({ scale: 'css' })
+    return page.evaluate(
+      async (bytes) => {
+        const bitmap = await createImageBitmap(
+          new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+        )
+        const image = document.createElement('canvas')
+        image.width = bitmap.width
+        image.height = bitmap.height
+        const ctx = image.getContext('2d')
+        if (!ctx) throw new Error('Missing screenshot context')
+        ctx.drawImage(bitmap, 0, 0)
+        const row = ctx.getImageData(0, bitmap.height - 20, bitmap.width, 1).data
+        return Array.from({ length: bitmap.width }, (_, i) => [...row.slice(i * 4, i * 4 + 3)])
+      },
+      [...png],
+    )
+  }
+  const edge = await canvas.evaluate((el) =>
+    Math.round(
+      el.getBoundingClientRect().left - (el.closest('section')?.getBoundingClientRect().left ?? 0),
+    ),
+  )
+  function luminance(rgb: number[]): number {
+    const [r, g, b] = rgb.map((channel) => {
+      const s = channel / 255
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const fitted = await pixelRow()
+  const darkest = Math.min(...fitted.slice(edge - 1, edge + 2).map(luminance))
+  expect((luminance(fitted[5]) + 0.05) / (darkest + 0.05)).toBeGreaterThanOrEqual(3)
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit width' }).click()
+  await expect(canvas).toHaveCSS('width', '322px')
+  await reader.getByRole('button', { name: 'Previous page' }).focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(reader).toBeFocused()
+  const focused = await pixelRow()
+  expect(focused[0]).toEqual([37, 99, 235])
+  expect(focused.at(-1)).toEqual([37, 99, 235])
+})
+
+test('keyboard zoom keeps the open menu and focus at both zoom limits', async ({ page }) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await expect(reader.getByRole('img')).toHaveCSS('width', '322px')
+  await more.click()
+  const zoomIn = reader.getByRole('button', { name: 'Zoom in' })
+  const zoomOut = reader.getByRole('button', { name: 'Zoom out' })
+  await zoomIn.focus()
+  await page.keyboard.press('PageDown')
+  await expect(reader.getByRole('img', { name: 'PDF page 3' })).toBeVisible()
+  await expect(zoomIn).toBeFocused()
+  for (let step = 0; step < 7; step++) await page.keyboard.press('Enter')
+  await expect(reader.getByRole('img')).toHaveCSS('width', '1288px')
+  await expect(zoomIn).toBeDisabled()
+  await expect(zoomIn).toBeFocused()
+  await zoomOut.focus()
+  for (let step = 0; step < 13; step++) await page.keyboard.press('Enter')
+  await expect(reader.getByRole('img')).toHaveCSS('width', '80.5px')
+  await expect(zoomOut).toBeDisabled()
+  await expect(zoomOut).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+})
+
+test('a zoom step uses the selected fit while the previous canvas is still visible', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '120px'))
+  const canvas = reader.getByRole('img')
+  await expect(canvas).toHaveCSS('width', '1084px')
+  const resume = await page.evaluateHandle(() => {
+    const requestFrame = window.requestAnimationFrame
+    window.requestAnimationFrame = () => 0
+    return () => {
+      window.requestAnimationFrame = requestFrame
+    }
+  })
+  try {
+    await reader.getByRole('button', { name: 'Fit page' }).dispatchEvent('click')
+  } finally {
+    await resume.evaluate((restore) => restore())
+    await resume.dispose()
+  }
+  await reader.getByRole('button', { name: 'Zoom in' }).dispatchEvent('click')
+  await expect(canvas).toHaveCSS('height', '150px')
+})
+
+test('a page tap dismisses More actions and preserves the inline reader', async ({ page }) => {
+  await page.goto('/?handbook&tap')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  await expect(reader.getByRole('img')).toBeVisible()
+  const more = reader.getByRole('button', { name: 'More actions' })
+  const point = { position: { x: 22, y: 110 } }
+  const tap = () => (test.info().project.use.hasTouch ? reader.tap(point) : reader.click(point))
+  await more.click()
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await page.clock.install()
+  await tap()
+  await page.clock.runFor(500)
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a touch double tap leaves the reader inline', async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, 'Touch gesture')
+  await page.goto('/?handbook&tap')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  await expect(reader.getByRole('img')).toBeVisible()
+  await page.clock.install()
+  const point = { position: { x: 22, y: 110 } }
+  await reader.tap(point)
+  await reader.tap(point)
+  await page.clock.runFor(500)
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a desktop page click enters native fullscreen within the pointer gesture', async ({
+  page,
+  hasTouch,
+}) => {
+  test.skip(hasTouch, 'Desktop pointer gesture')
+  await page.goto('/?handbook&tap')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  await expect(canvas).toHaveCSS('width', '322px')
+  // A paused clock makes a timer-delayed request distinguishable even in Chromium.
+  await page.clock.install({ time: new Date('2025-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2025-01-01T00:00:01Z'))
+  await canvas.click({ position: { x: 22, y: 40 }, force: true })
+  await expect.poll(() => reader.evaluate((el) => document.fullscreenElement === el)).toBe(true)
+})
+
+test('mouse users can select a word when tap-to-expand is on', async ({ page }) => {
+  await page.goto('/?tap')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.getByText('Lecture notes', { exact: true }).dblclick({ position: { x: 5, y: 5 } })
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
+    .toBe('Lecture')
+  await page.clock.install()
+  await reader.click({ position: { x: 22, y: 110 } })
+  await page.clock.runFor(500)
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a selection gesture that collapses before pointerup stays inline', async ({ page }) => {
+  await page.goto('/?tap')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const text = reader.getByText('Lecture notes', { exact: true })
+  await expect(text).toBeVisible()
+  await page.clock.install()
+  const point = { pointerType: 'touch', pointerId: 1, button: 0, isPrimary: true }
+  await text.dispatchEvent('pointerdown', point)
+  await text.evaluate(async (el) => {
+    const selection = window.getSelection()
+    if (!selection) throw new Error('Selection unavailable')
+    const changed = new Promise<void>((resolve) =>
+      document.addEventListener('selectionchange', () => resolve(), { once: true }),
+    )
+    selection.selectAllChildren(el)
+    await changed
+    selection.collapseToEnd()
+  })
+  await text.dispatchEvent('pointerup', point)
+  await page.clock.runFor(500)
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a fixed zoom preserves the selected PDF text when the viewport resizes', async ({ page }) => {
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const text = reader.getByText('Lecture notes', { exact: true })
+  await expect(text).toBeVisible()
+  await reader.getByRole('button', { name: 'More actions' }).click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(reader.getByRole('img')).toHaveCSS('width', '467.5px')
+  await text.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+  })
+  await page.setViewportSize({ width: 320, height: 600 })
+  await expect(reader).toHaveCSS('width', '304px')
+  // Allow the renderer to present frames at the new reader size.
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 10; frame++) await new Promise(requestAnimationFrame)
+  })
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('Lecture notes')
+})
+
+test('a fixed zoom renders at the new display density', async ({ browserName, page }) => {
+  test.skip(browserName !== 'chromium', 'Changing the emulated display density requires CDP.')
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const canvas = reader.getByRole('img')
+  await reader.getByRole('button', { name: 'More actions' }).click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(canvas).toHaveCSS('width', '467.5px')
+  const display = await page.context().newCDPSession(page)
+  await display.send('Emulation.setDeviceMetricsOverride', {
+    width: 320,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: false,
+  })
+  await expect(canvas).toHaveAttribute('width', '935')
+  await expect(canvas).toHaveCSS('width', '467.5px')
 })

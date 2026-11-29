@@ -1,3 +1,5 @@
+import type { PdfZoom } from '@transloadit/viewer/react/viewer'
+
 import { useDocumentPreview, Viewer } from '@transloadit/viewer/react/viewer'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -17,6 +19,8 @@ const params = new URLSearchParams(location.search)
 function Fixture() {
   const [missingWorker, setMissingWorker] = useState(params.has('missingWorker'))
   const [currentPage, setCurrentPage] = useState(2)
+  const [zoom, setZoom] = useState<PdfZoom>('width')
+  const [large, setLarge] = useState(false)
   const [loaded, setLoaded] = useState(0)
   const preview = useDocumentPreview({ source, format: 'markdown' })
   const stalled = params.has('stalled')
@@ -27,7 +31,7 @@ function Fixture() {
   const [renewals, setRenewals] = useState(0)
   if (params.has('rich')) {
     const bytes = new TextEncoder().encode(
-      String.raw`{\rtf1\ansi{\colortbl;\red128\green0\blue0;\red255\green255\blue0;\red136\green136\blue136;\red137\green137\blue137;}\cf1 Maroon\par\cf2 Yellow\par\cf3 Below threshold\par\cf4 Above threshold}`,
+      String.raw`{\rtf1\ansi{\fonttbl{\f0 Arial;}{\f1 cOuRiEr NeW;}}{\colortbl;\red128\green0\blue0;\red255\green255\blue0;\red136\green136\blue136;\red137\green137\blue137;}\f1 Fixed width\par\f0\cf1 Maroon\par\cf2 Yellow\par\cf3 Below threshold\par\cf4 Above threshold}`,
     ).buffer
     const columns = Array.from({ length: 12 }, () => 'T')
     const markdown = [
@@ -64,6 +68,30 @@ function Fixture() {
       </>
     )
   }
+  if (params.has('handbook'))
+    return (
+      <div style={{ width: large ? 700 : 322 }}>
+        <Viewer
+          key={String(large)}
+          kind="pdf"
+          mode="pdfjs"
+          src={`${fileOrigin}/handbook`}
+          title={large ? 'Larger handbook' : 'Handbook'}
+          expandOnPageTap={params.has('tap')}
+          page={currentPage}
+          onPageChange={(next) => {
+            setCurrentPage(next)
+            if (params.has('pageZoom')) setZoom(2)
+          }}
+          zoom={zoom}
+          onZoomChange={setZoom}
+          originalLink={<button type="button">Download</button>}
+        />
+        <button type="button" onClick={() => setLarge(!large)}>
+          Switch reader
+        </button>
+      </div>
+    )
   if (params.has('frame'))
     return (
       <Viewer
@@ -91,6 +119,7 @@ function Fixture() {
         page={params.has('controlled') ? currentPage : undefined}
         onPageChange={setCurrentPage}
         autoFocus={params.has('focus')}
+        expandOnPageTap={params.has('tap')}
         filename="slides.pdf"
         renew={(signal) => {
           signal.throwIfAborted()
