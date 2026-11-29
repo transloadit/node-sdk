@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { test as base, expect } from '@playwright/test'
 import { build } from 'esbuild'
@@ -104,6 +105,15 @@ const test = base.extend({
             'Content-Length': end - start + 1,
           })
           .end(deck.subarray(start, end + 1))
+      } else if (req.url === '/slow-report') {
+        const body = slideDeck()
+        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': body.length })
+        const chunkSize = Math.ceil(body.length / 6)
+        for (let offset = 0; offset < body.length; offset += chunkSize) {
+          res.write(body.subarray(offset, offset + chunkSize))
+          await delay(350)
+        }
+        res.end()
       } else if (req.url === '/report') {
         res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(slideDeck())
       } else if (req.url === '/notes') {
@@ -160,7 +170,7 @@ const test = base.extend({
         res
           .writeHead(200, {
             'Content-Type': 'text/html',
-            'Content-Security-Policy': `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src ${fileOrigin}; font-src 'self'; style-src 'self'; frame-src ${fileOrigin}; base-uri 'none'`,
+            'Content-Security-Policy': `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src ${fileOrigin}; font-src 'self'; style-src 'self'${req.url.includes('rich') && !req.url.includes('strict') ? " 'unsafe-inline'" : ''}; frame-src ${fileOrigin}; base-uri 'none'`,
           })
           .end(
             '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>',
@@ -299,6 +309,7 @@ test('times out a stalled PDF response body', async ({ page }) => {
 test('zooms selectable text with the canvas and fits the available page height', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
   await page.goto('/')
   const reader = page.getByRole('region', { name: 'Lecture slides' })
   await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '120px'))
@@ -320,6 +331,8 @@ test('zooms selectable text with the canvas and fits the available page height',
   await expect(canvas).toHaveCSS('height', '120px')
   await reader.getByRole('button', { name: 'Zoom in' }).click()
   await expect(canvas).toHaveCSS('height', '150px')
+  await expect(reader.getByRole('button', { name: 'Fit page', pressed: false })).toBeVisible()
+  await expect(reader.getByRole('button', { name: 'Fit width', pressed: false })).toBeVisible()
   await reader.getByRole('button', { name: 'Zoom out' }).click()
   await expect(canvas).toHaveCSS('height', '120px')
   await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '0px'))
@@ -444,4 +457,332 @@ test('horizontal swipes turn pages in both directions', async ({ page }) => {
     changedTouches: [{ identifier: 1, clientX: 240, clientY: 80 }],
   })
   await expect(first).toBeVisible()
+})
+
+test('a failed page jump retains the requested page, zoom and controls through retry', async ({
+  page,
+}) => {
+  await page.goto('/?ranges')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const status = reader.getByRole('status')
+  await expect(status).toContainText('Page 1 of 5')
+  const fitted = await status.textContent()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(status).not.toHaveText(fitted ?? '')
+  const zoomed = await status.textContent()
+  if (!zoomed) throw new Error('Missing zoomed position')
+  await page.route(
+    '**/ranges/old',
+    (route) =>
+      route.fulfill({
+        status: 500,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      }),
+    { times: 1 },
+  )
+  const input = reader.getByRole('spinbutton', { name: 'Page number' })
+  await input.fill('2')
+  const retry = reader.getByRole('button', { name: 'Retry PDF' })
+  await expect(retry).toBeVisible()
+  await expect(input).toHaveValue('2')
+  await expect(status).toHaveText(zoomed.replace('Page 1', 'Page 2'))
+  await retry.click()
+  await expect(reader.getByRole('img', { name: 'PDF page 2' })).toBeVisible()
+  await expect(status).toHaveText(zoomed.replace('Page 1', 'Page 2'))
+})
+
+test('a worker that never answers times out and can be retried', async ({ page }) => {
+  await page.route(
+    '**/pdf.worker.min.mjs',
+    (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: '/* Worker accepts messages but never replies. */',
+      }),
+    { times: 1 },
+  )
+  await page.goto('/?deadline')
+  const retry = page.getByRole('button', { name: 'Retry PDF' })
+  await expect(retry).toBeVisible()
+  await retry.click()
+  await expect(page.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+})
+
+test('a slowly progressing response may outlive the inactivity timeout', async ({ page }) => {
+  await page.goto('/?slow&deadline')
+  await expect(page.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+})
+
+test('a render suspended in a hidden tab gets its deadline when the reader returns', async ({
+  page,
+}) => {
+  await page.goto('/?deadline')
+  await expect(page.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+  await page.getByRole('button', { name: 'Next page' }).evaluate(async (button) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    const requestFrame = window.requestAnimationFrame
+    window.requestAnimationFrame = () => 0
+    if (button instanceof HTMLButtonElement) button.click()
+    // Keep the page suspended for longer than the fixture's 1.2 s render budget.
+    await new Promise((resolve) => setTimeout(resolve, 1600))
+    window.requestAnimationFrame = requestFrame
+  })
+  await expect(page.getByRole('navigation')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Retry PDF' })).toHaveCount(0)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await page.getByRole('button', { name: 'Retry PDF' }).click()
+  await expect(page.getByRole('img', { name: 'PDF page 2' })).toBeVisible()
+})
+
+test('a font that never loads exposes Retry before the first paint', async ({ page }) => {
+  await page.addInitScript(() => {
+    const load = FontFace.prototype.load
+    FontFace.prototype.load = () => {
+      FontFace.prototype.load = load
+      document.title = 'Waiting for PDF font'
+      return new Promise<FontFace>(() => {})
+    }
+  })
+  await page.goto('/?deadline')
+  await expect(page).toHaveTitle('Waiting for PDF font')
+  await page.getByRole('button', { name: 'Retry PDF' }).click()
+  await expect(page.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+})
+
+test('a stalled render after the first paint times out', async ({ page }) => {
+  await page.goto('/?deadline')
+  await expect(page.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+  const next = page.getByRole('button', { name: 'Next page' })
+  await next.evaluate((button) => {
+    window.requestAnimationFrame = () => 0
+    if (button instanceof HTMLButtonElement) button.click()
+  })
+  await expect(page.getByRole('button', { name: 'Retry PDF' })).toHaveCount(1)
+})
+
+test('a 390px reader shows one toolbar row and sizes landscape slides to the page', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?focus&start=2')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => el.parentElement?.style.setProperty('height', '620px'))
+  const canvas = reader.getByRole('img', { name: 'PDF page 2' })
+  await expect(canvas).toBeVisible()
+  await expect(reader).toBeFocused()
+  await expect(reader).toHaveCSS('outline-style', 'solid')
+  const nav = reader.getByRole('navigation')
+  const more = nav.getByRole('button', { name: 'More actions' })
+  const previous = nav.getByRole('button', { name: 'Previous page' })
+  expect((await previous.boundingBox())?.y).toBe((await more.boundingBox())?.y)
+  await expect(nav.getByRole('spinbutton')).toBeVisible()
+  await expect(reader.getByRole('status')).toContainText('Page 2 of 2')
+  const bounds = await canvas.boundingBox()
+  expect(bounds?.height).toBeCloseTo((bounds?.width ?? 0) / 2, 0)
+  expect(await reader.evaluate((el) => el.getBoundingClientRect().bottom)).toBeCloseTo(
+    (bounds?.y ?? 0) + (bounds?.height ?? 0),
+    0,
+  )
+  await more.click()
+  await nav.getByRole('button', { name: 'Fit page' }).click()
+  await expect(more).toBeFocused()
+  await more.click()
+  await expect(nav.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+})
+
+for (const fallback of [false, true]) {
+  test(`expands the reader and restores focus on Escape (fallback ${fallback})`, async ({
+    page,
+  }) => {
+    if (fallback)
+      await page.addInitScript(() => {
+        Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
+      })
+    await page.goto('/')
+    const reader = page.getByRole('region', { name: 'Lecture slides' })
+    const expand = reader.getByRole('button', { name: 'Expand reader' })
+    await expand.click()
+    await expect(reader.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible()
+    expect(await reader.evaluate((el) => el.clientHeight)).toBeCloseTo(
+      await page.evaluate(() => innerHeight),
+      -1,
+    )
+    if (fallback) {
+      await page.getByText('Switch version', { exact: true }).evaluate((button) => {
+        if (button instanceof HTMLButtonElement) button.focus()
+      })
+      await expect(reader.getByRole('button', { name: 'Exit fullscreen' })).toBeFocused()
+    }
+    await page.keyboard.press('Escape')
+    await expect(expand).toBeFocused()
+    await expect(reader.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+  })
+}
+
+test('fits the remaining container height and turns a wheel gesture at the page edge', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => el.parentElement?.style.setProperty('height', '300px'))
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  const first = reader.getByRole('img', { name: 'PDF page 1' })
+  await expect
+    .poll(() =>
+      first.evaluate((el) =>
+        Math.abs(
+          el.getBoundingClientRect().bottom -
+            (el.closest('section')?.getBoundingClientRect().bottom ?? 0),
+        ),
+      ),
+    )
+    .toBeLessThan(1)
+  expect(await first.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(150)
+  await reader.getByRole('button', { name: 'Fit width' }).click()
+  await expect.poll(() => first.evaluate((el) => el.clientHeight)).toBeGreaterThan(400)
+  const viewport = reader.locator('.tl-pdf-viewport')
+  await viewport.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  await first.dispatchEvent('wheel', { deltaY: 75 })
+  const second = reader.getByRole('img', { name: 'PDF page 2' })
+  await expect(second).toBeVisible()
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0)
+  // A later gesture at the top goes back. Momentum from the first one must not skip pages.
+  await expect(async () => {
+    await second.dispatchEvent('wheel', { deltaY: -75 }, { timeout: 500 })
+    await expect(first).toBeVisible({ timeout: 250 })
+  }).toPass({ timeout: 3000 })
+})
+
+test('fit page respects a clipping dialog around an auto-height reader', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => {
+    const parent = el.parentElement
+    if (!parent) throw new Error('Missing dialog')
+    parent.style.maxHeight = '255px'
+    parent.style.overflow = 'auto'
+  })
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  await expect
+    .poll(() =>
+      reader.getByRole('img').evaluate((el) => {
+        const dialog = el.closest('section')?.parentElement
+        if (!dialog) throw new Error('Missing dialog')
+        return Math.abs(el.getBoundingClientRect().bottom - dialog.getBoundingClientRect().bottom)
+      }),
+    )
+    .toBeLessThan(1)
+})
+
+test('an auto-width modal reader opens and consumes Escape in More actions', async ({ page }) => {
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => {
+    const dialog = document.createElement('dialog')
+    // Move the React root as a unit to retain delegated event handling.
+    const root = el.parentElement
+    if (!root) throw new Error('Missing reader root')
+    for (const sibling of root.children) {
+      if (sibling !== el && sibling instanceof HTMLElement) sibling.hidden = true
+    }
+    document.body.append(dialog)
+    dialog.append(root)
+    dialog.showModal()
+  })
+  await expect(reader.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await more.click()
+  await expect(reader.getByRole('button', { name: 'Fit page' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('the host can control and restore the requested page', async ({ page }) => {
+  await page.goto('/?ranges&controlled')
+  await expect(page.getByRole('img', { name: 'PDF page 2' })).toBeVisible()
+  await page.getByRole('button', { name: 'Restore page five' }).click()
+  await expect(page.getByRole('img', { name: 'PDF page 5' })).toBeVisible()
+  await page.getByRole('button', { name: 'Previous page' }).click()
+  await expect(page.getByRole('img', { name: 'PDF page 4' })).toBeVisible()
+})
+
+test('dark mode keeps paper light and remaps only low-contrast themed RTF text', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/?rich')
+  const paper = page.getByTitle('Paper letter').contentFrame().getByText('Maroon', { exact: true })
+  const themed = page.getByTitle('Themed letter').contentFrame()
+  await expect(paper).toHaveCSS('color', 'rgb(128, 0, 0)')
+  expect(
+    await paper.evaluate((el) => getComputedStyle(el.ownerDocument.body).backgroundColor),
+  ).toBe('rgb(255, 255, 255)')
+  const maroon = themed.getByText('Maroon', { exact: true })
+  await expect(maroon).toHaveCSS('color', 'rgb(238, 238, 238)')
+  await expect(themed.getByText('Yellow', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 0)')
+  await expect(themed.getByText('Below threshold', { exact: true })).toHaveCSS(
+    'color',
+    'rgb(238, 238, 238)',
+  )
+  await expect(themed.getByText('Above threshold', { exact: true })).toHaveCSS(
+    'color',
+    'rgb(137, 137, 137)',
+  )
+  const contrast = await maroon.evaluate((el) => {
+    function luminance(rgb: string): number {
+      const [r, g, b] = (rgb.match(/\d+/g) ?? [])
+        .map(Number)
+        .map((byte) => byte / 255)
+        .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    return (
+      (luminance(getComputedStyle(el).color) + 0.05) /
+      (luminance(getComputedStyle(el.ownerDocument.body).backgroundColor) + 0.05)
+    )
+  })
+  expect(contrast).toBeGreaterThanOrEqual(4.5)
+})
+
+test('a wide Markdown table scrolls independently and keeps ordinary words intact', async ({
+  page,
+}) => {
+  await page.goto('/?rich')
+  const article = page.getByRole('article', { name: 'Wide table' })
+  const table = article.getByRole('table')
+  await expect(table).toBeVisible()
+  await article.focus()
+  await page.keyboard.press('Tab')
+  await expect(table.locator('..')).toBeFocused()
+  await expect(table.getByRole('cell').first()).toHaveCSS('overflow-wrap', 'normal')
+  expect(
+    await table.evaluate((el) => {
+      const container = el.parentElement
+      if (!container) throw new Error('Missing table container')
+      container.scrollLeft = 80
+      return container.scrollLeft
+    }),
+  ).toBe(80)
+  expect(await article.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+})
+
+test('paper remains a light reading surface with a strict host style CSP', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/?rich&strict')
+  const frame = page.getByTitle('Paper letter')
+  await expect(frame).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(frame).toHaveCSS('color-scheme', 'light')
+  await expect(frame.contentFrame().getByText('Maroon', { exact: true })).toHaveCSS(
+    'color',
+    'rgb(0, 0, 0)',
+  )
 })

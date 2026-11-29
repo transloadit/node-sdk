@@ -131,3 +131,114 @@
 [data-tl-markdown] ol {
   list-style-type: decimal;
 }
+
+[data-tl-viewer="pdf"] {
+  box-sizing: border-box;
+  container-type: inline-size;
+  contain-intrinsic-inline-size: min(32rem, 92vw);
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  max-block-size: 100dvh;
+  min-block-size: 0;
+  min-inline-size: 0;
+  position: relative;
+}
+[data-tl-viewer="pdf"]:focus {
+  outline: 2px solid var(--tl-viewer-focus, Highlight);
+  outline-offset: -2px;
+  z-index: 1;
+}
+[data-tl-viewer="pdf"] nav {
+  position: relative;
+  flex: none;
+  gap: 0.25rem;
+}
+.tl-pdf-actions {
+  display: contents;
+}
+.tl-pdf-more,
+.tl-pdf-icon {
+  display: none;
+}
+[data-tl-viewer="pdf"] button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+.tl-pdf-viewport {
+  min-block-size: 0;
+  flex: 1 1 auto;
+}
+.tl-pdf-sheet {
+  margin-inline: auto;
+  background: white;
+}
+[data-tl-viewer="pdf"][data-expanded] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  z-index: 2147483647;
+}
+@container (max-width: 52rem) {
+  [data-tl-viewer="pdf"] nav {
+    flex-wrap: nowrap;
+    gap: min(0.4cqi, 4px);
+  }
+  [data-tl-viewer="pdf"] nav :is(button, input) {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  [data-tl-viewer="pdf"] nav > button {
+    width: 44px;
+    padding-inline: 0;
+  }
+  [data-tl-viewer="pdf"] input {
+    width: 3.5em;
+  }
+  .tl-pdf-more,
+  .tl-pdf-icon {
+    display: inline-block;
+  }
+  .tl-pdf-icon {
+    font-size: 1.35em;
+    line-height: 1;
+  }
+  .tl-pdf-label,
+  .tl-pdf-actions {
+    display: none;
+  }
+  .tl-pdf-actions[data-open] {
+    display: grid;
+    position: absolute;
+    inset: 100% 0 auto auto;
+    z-index: 2;
+    padding: 0.25rem;
+    background: var(--tl-viewer-background, Canvas);
+    border: 1px solid var(--tl-viewer-border, GrayText);
+  }
+}
+[data-tl-viewer="pdf"][data-page-sized] {
+  block-size: auto;
+  max-block-size: 100%;
+}
+[data-tl-viewer="pdf"][data-page-sized] > .tl-pdf-viewport {
+  flex: 0 1 auto;
+  --tl-pdf-block-size: auto;
+  max-block-size: var(--tl-viewer-pdf-height, 80dvh);
+}
+.tl-table-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+[data-tl-markdown] :is(th, td) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+[data-tl-markdown] :not(pre) > code {
+  overflow-wrap: anywhere;
+}

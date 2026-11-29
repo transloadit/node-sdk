@@ -6,19 +6,17 @@ import type {
   ImgHTMLAttributes,
   ReactNode,
   Ref,
-  RefObject,
   VideoHTMLAttributes,
 } from 'react'
 
 import type { DocumentPreviewReason } from './document.ts'
 import type { DocumentViewerProps } from './documentViewer.tsx'
-import type { PdfReaderProps, PdfViewerProps } from './pdfViewer.tsx'
+import type { PdfViewerProps } from './pdfReader.tsx'
 import type { TransloaditPictureProps } from './picture.tsx'
 
 import {
   lazy,
   Suspense,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -26,6 +24,8 @@ import {
   useSyncExternalStore,
 } from 'react'
 
+import { PdfFailure, PdfRetry } from './pdfFeedback.tsx'
+import { PdfReader } from './pdfReader.tsx'
 import { pdfUrl } from './pdfUrl.ts'
 import { TransloaditPicture } from './picture.tsx'
 
@@ -161,104 +161,6 @@ const subscribeOrigin = () => () => {}
 const browserOrigin = () => window.location.origin
 const serverOrigin = () => null
 
-function PdfFailure({
-  onError,
-  reason,
-  children,
-}: {
-  onError?: (reason: DocumentPreviewReason) => void
-  reason: DocumentPreviewReason
-  children?: ReactNode
-}): ReactNode {
-  const reported = useRef(false)
-  useEffect(() => {
-    if (!reported.current) onError?.(reason)
-    reported.current = true
-  }, [onError, reason])
-  return children
-}
-
-function PdfAttempt(props: PdfReaderProps): ReactNode {
-  const [Renderer] = useState(() =>
-    lazy(async () => {
-      try {
-        return { default: (await import('./pdfViewer.tsx')).PdfViewer }
-      } catch {
-        return { default: PdfChunkFailure }
-      }
-    }),
-  )
-  return (
-    <Suspense fallback={props.loadingFallback}>
-      <Renderer {...props} />
-    </Suspense>
-  )
-}
-
-function PdfChunkFailure({ fail }: PdfReaderProps): ReactNode {
-  return <PdfFailure reason="network" onError={fail} />
-}
-
-function PdfRetry({
-  retry,
-  retryHost,
-  label = 'Retry PDF',
-}: {
-  retry: () => void
-  retryHost: RefObject<HTMLDivElement | null>
-  label?: string
-}): ReactNode {
-  const button = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    if (document.activeElement === retryHost.current) button.current?.focus()
-  }, [retryHost])
-  return (
-    <div>
-      <p role="alert">Could not display this PDF.</p>
-      <button ref={button} type="button" onClick={retry}>
-        {label}
-      </button>
-    </div>
-  )
-}
-
-function LazyPdf({
-  invalidUrl,
-  ...props
-}: PdfViewerProps & { allowSameOrigin: boolean; invalidUrl: boolean }): ReactNode {
-  const retryHost = useRef<HTMLDivElement>(null)
-  const [failure, setFailure] = useState<DocumentPreviewReason>()
-  const [renewFirst, setRenewFirst] = useState<'expired' | 'forbidden'>()
-  const fail = useCallback((error: DocumentPreviewReason) => {
-    if (retryHost.current?.contains(document.activeElement)) retryHost.current.focus()
-    setFailure((current) => current ?? error)
-  }, [])
-  const reason = invalidUrl ? 'invalid-url' : failure
-
-  const retry = (): void => {
-    if (invalidUrl) return
-    retryHost.current?.focus()
-    setRenewFirst(
-      props.renew && (reason === 'expired' || reason === 'forbidden') ? reason : undefined,
-    )
-    setFailure(undefined)
-  }
-  const fallback = reason === 'unsupported' ? props.unsupportedFallback : undefined
-  return (
-    <div ref={retryHost} tabIndex={-1}>
-      {reason ? (
-        <PdfFailure key={reason} reason={reason} onError={props.onError}>
-          {fallback ?? props.renderError?.(reason, retry) ?? props.errorFallback ?? (
-            <PdfRetry retry={retry} retryHost={retryHost} label={props.labels?.retry} />
-          )}
-        </PdfFailure>
-      ) : (
-        <PdfAttempt {...props} retryHost={retryHost} fail={fail} renewFirst={renewFirst} />
-      )}
-    </div>
-  )
-}
-
 function PdfDocument({
   allowSameOrigin = false,
   ...props
@@ -269,7 +171,7 @@ function PdfDocument({
   const invalidUrl = !url || (!allowSameOrigin && url.origin === origin)
   if (props.mode === 'pdfjs') {
     return (
-      <LazyPdf
+      <PdfReader
         key={JSON.stringify([props.documentKey ?? url?.href ?? props.src, allowSameOrigin])}
         {...props}
         allowSameOrigin={allowSameOrigin}

@@ -6,7 +6,15 @@ import type { ReactNode } from 'react'
 import type { DocumentPreviewKind, DocumentPreviewReason } from './document.ts'
 
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
-import { Component, Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Component,
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
@@ -42,6 +50,8 @@ export interface DocumentViewerProps {
   mime?: string | null
   truncated?: boolean
   notices?: { truncated?: string; rawMarkdown?: string }
+  /** Use a stable light page by default, or adapt document colors to the host theme. */
+  rtfAppearance?: 'paper' | 'theme'
   rtfColors?: { text?: string; background?: string }
   colorScheme?: 'light' | 'dark' | 'auto'
 }
@@ -51,6 +61,14 @@ const markdownComponents: Partial<Components> = {
   // Documents must not load remote tracking pixels or navigate within their host application.
   img({ alt }) {
     return <span>{alt}</span>
+  },
+  table({ children }) {
+    return (
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers can scroll tables wider than the article.
+      <div className="tl-table-scroll" tabIndex={0}>
+        <table>{children}</table>
+      </div>
+    )
   },
   a({ href, children }) {
     if (!href || !/^(https?:\/\/|mailto:)/iu.test(href)) return <span>{children}</span>
@@ -62,16 +80,35 @@ const markdownComponents: Partial<Components> = {
   },
 }
 
+const darkPreference = () => window.matchMedia('(prefers-color-scheme: dark)')
+function subscribeScheme(notify: () => void): () => void {
+  const query = darkPreference()
+  query.addEventListener('change', notify)
+  return () => query.removeEventListener('change', notify)
+}
+const noSubscription = () => () => {}
+const light = () => false
+const prefersDark = () => darkPreference().matches
+
 function RichText({
   bytes,
   title,
   className,
   colorScheme,
+  rtfAppearance,
   rtfColors,
   loadingFallback,
   errorFallback,
   onError,
 }: DocumentViewerProps): ReactNode {
+  const automatic = rtfAppearance === 'theme' && colorScheme === 'auto'
+  const dark = useSyncExternalStore(
+    automatic ? subscribeScheme : noSubscription,
+    automatic ? prefersDark : light,
+    light,
+  )
+  const scheme =
+    rtfAppearance === 'theme' ? (colorScheme === 'dark' || dark ? 'dark' : 'light') : 'paper'
   const [result, setResult] = useState<{
     bytes: ArrayBuffer
     html?: string
@@ -86,7 +123,7 @@ function RichText({
     // RTF's parser is loaded only when a rich-text document is actually opened.
     void import('./renderRtfPreview.ts')
       .then(({ renderRtfPreview }) =>
-        renderRtfPreview(bytes, colorScheme, rtfColors?.text, rtfColors?.background),
+        renderRtfPreview(bytes, scheme, rtfColors?.text, rtfColors?.background),
       )
       .then(
         (html) => {
@@ -101,12 +138,13 @@ function RichText({
     return () => {
       active = false
     }
-  }, [bytes, colorScheme, rtfColors?.text, rtfColors?.background])
+  }, [bytes, scheme, rtfColors?.text, rtfColors?.background])
   if (result?.bytes !== bytes) return loadingFallback
   if (result.failed || result.html === undefined) return errorFallback
   return (
     <iframe
       data-tl-viewer="rtf"
+      style={scheme === 'paper' ? { colorScheme: 'light', backgroundColor: 'white' } : undefined}
       srcDoc={result.html}
       sandbox=""
       referrerPolicy="no-referrer"
