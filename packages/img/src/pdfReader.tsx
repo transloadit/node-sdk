@@ -158,7 +158,7 @@ export function PdfReader({
     typeof requestedZoom === 'number' && (!Number.isFinite(requestedZoom) || requestedZoom <= 0)
       ? 'width'
       : requestedZoom
-  const [stepOrigin, setStepOrigin] = useState(1)
+  const [stepOrigin, setStepOrigin] = useState<number>()
   const fitPage = zoom === 'page'
   const [painted, setPainted] = useState<{
     number: number
@@ -239,11 +239,12 @@ export function PdfReader({
     return () => observer.disconnect()
   }, [])
 
-  const [visibleHeight, setVisibleHeight] = useState<number>()
+  // Fit page waits for the first clipping measurement before accepting a zoom step.
+  const [visibleHeight, setVisibleHeight] = useState(0)
   useLayoutEffect(() => {
     const element = viewport.current
-    if (!fitPage || expanded || !element) {
-      setVisibleHeight(undefined)
+    if (expanded || !element) {
+      setVisibleHeight(0)
       return
     }
     // A scrollable dialog or sidebar can clip an otherwise auto-height reader.
@@ -258,14 +259,16 @@ export function PdfReader({
         // visible area follows ResizeObserver even when its intersection ratio stays 1.
         const available = entry.intersectionRect.bottom - entry.boundingClientRect.top
         setVisibleHeight(
-          height && available < entry.boundingClientRect.height ? Math.floor(available) : undefined,
+          height && available < entry.boundingClientRect.height
+            ? Math.floor(available)
+            : Number.POSITIVE_INFINITY,
         )
       },
       { root, threshold: Array.from({ length: 101 }, (_, index) => index / 100) },
     )
     observer.observe(element)
     return () => observer.disconnect()
-  }, [fitPage, expanded])
+  }, [expanded])
 
   const go = useCallback(
     (value: number) => {
@@ -458,7 +461,7 @@ export function PdfReader({
     changeZoom(mode)
     closeMenu()
   }
-  const height = fitPage ? Math.min(size.height, visibleHeight ?? size.height) : size.height
+  const height = fitPage && !expanded ? Math.min(size.height, visibleHeight) : size.height
   const currentScale =
     typeof zoom === 'number'
       ? zoom
@@ -466,11 +469,11 @@ export function PdfReader({
         ? fittedPdfScale(zoom, { width: size.width, height }, painted.original)
         : 0
   // Preserve the quarter-to-four-times range of the fit that started this series of zoom steps.
-  const origin = typeof zoom === 'number' ? stepOrigin : currentScale
+  const origin = typeof zoom === 'number' ? (stepOrigin ?? zoom) : currentScale
   const smaller = Math.max(origin / 4, currentScale * 0.8)
   const larger = Math.min(origin * 4, currentScale * 1.25)
   function magnify(next: number): void {
-    if (typeof zoom !== 'number') setStepOrigin(currentScale)
+    setStepOrigin(origin)
     changeZoom(next)
   }
   const compact = size.width > 0 && size.width <= 512 && !expanded
@@ -588,8 +591,8 @@ export function PdfReader({
           >
             <button
               type="button"
-              disabled={!!reason || currentScale <= 0}
-              aria-disabled={smaller >= currentScale}
+              disabled={!!reason}
+              aria-disabled={!currentScale || smaller >= currentScale}
               onClick={() => {
                 if (smaller < currentScale) magnify(smaller)
               }}
@@ -598,8 +601,8 @@ export function PdfReader({
             </button>
             <button
               type="button"
-              disabled={!!reason || currentScale <= 0}
-              aria-disabled={larger <= currentScale}
+              disabled={!!reason}
+              aria-disabled={!currentScale || larger <= currentScale}
               onClick={() => {
                 if (larger > currentScale) magnify(larger)
               }}
@@ -721,6 +724,7 @@ export function PdfReader({
             opened={opened}
             loaded={loaded}
             number={number}
+            drawable={size.width > 0 || (painted?.number === number && painted.scale === zoom)}
             width={size.width}
             height={height}
             zoom={zoom}

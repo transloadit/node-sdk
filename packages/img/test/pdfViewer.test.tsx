@@ -323,7 +323,7 @@ test('controlled zoom reports user choices and follows the host value', async ()
     destroy: () => Promise.resolve(),
   })
   const onZoomChange = vi.fn()
-  const options: Partial<PdfViewerProps> = { zoom: 1, onZoomChange }
+  const options: Partial<PdfViewerProps> = { zoom: 0.25, onZoomChange }
   await show(undefined, undefined, options)
   const button = (label: string) => {
     const element = Array.from(container.querySelectorAll('button')).find(
@@ -334,9 +334,9 @@ test('controlled zoom reports user choices and follows the host value', async ()
   }
   await vi.waitFor(() => expect(button('Zoom in').disabled).toBe(false))
   await act(() => button('Zoom in').click())
-  expect(onZoomChange).toHaveBeenLastCalledWith(1.25)
+  expect(onZoomChange).toHaveBeenLastCalledWith(0.3125)
   await act(() => button('Zoom out').click())
-  expect(onZoomChange).toHaveBeenLastCalledWith(0.8)
+  expect(onZoomChange).toHaveBeenLastCalledWith(0.2)
   await act(() => button('Fit page').click())
   expect(onZoomChange).toHaveBeenLastCalledWith('page')
   expect(button('Fit page').getAttribute('aria-pressed')).toBe('false')

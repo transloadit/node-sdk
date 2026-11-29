@@ -857,14 +857,14 @@ test('fit page respects a clipping dialog around an auto-height reader', async (
     dialog.append(parent)
   })
   await reader.getByRole('button', { name: 'Fit page' }).click()
+  const dialog = page.getByRole('dialog')
   await expect
-    .poll(() =>
-      reader.getByRole('img').evaluate((el) => {
-        const dialog = el.closest('[role="dialog"]')
-        if (!dialog) throw new Error('Missing dialog')
-        return Math.abs(el.getBoundingClientRect().bottom - dialog.getBoundingClientRect().bottom)
-      }),
-    )
+    .poll(async () => {
+      const container = await dialog.boundingBox()
+      const sheet = await dialog.getByRole('img').boundingBox()
+      if (!container || !sheet) return Number.POSITIVE_INFINITY
+      return Math.abs(sheet.y + sheet.height - (container.y + container.height))
+    })
     .toBeLessThan(1)
 })
 
@@ -1017,7 +1017,12 @@ test('the compact page field fits 25 and 125 alongside the total', async ({ page
   expect(await nav.evaluate((el) => [el.clientWidth, el.scrollWidth, el.clientHeight])).toEqual([
     322, 322, 44,
   ])
-  await nav.evaluate((el) => el.closest('section')?.style.setProperty('width', '240px'))
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '12px'
+  })
+  await page.getByRole('region', { name: 'Handbook' }).evaluate((el) => {
+    el.style.width = '240px'
+  })
   await expect(nav.getByRole('button', { name: 'More actions' })).toBeInViewport()
   expect(await nav.evaluate((el) => el.scrollWidth)).toBe(240)
   await expect(page.getByRole('region', { name: 'Handbook' }).getByRole('status')).toContainText(
@@ -1155,6 +1160,9 @@ test('keyboard zoom keeps the open menu and focus at both zoom limits', async ({
   const zoomIn = reader.getByRole('button', { name: 'Zoom in' })
   const zoomOut = reader.getByRole('button', { name: 'Zoom out' })
   await zoomIn.focus()
+  await page.keyboard.press('PageDown')
+  await expect(reader.getByRole('img', { name: 'PDF page 3' })).toBeVisible()
+  await expect(zoomIn).toBeFocused()
   for (let step = 0; step < 7; step++) await page.keyboard.press('Enter')
   await expect(reader.getByRole('img')).toHaveCSS('width', '1288px')
   await expect(zoomIn).toBeDisabled()
@@ -1226,4 +1234,23 @@ test('a fixed zoom preserves the selected PDF text when the viewport resizes', a
     for (let frame = 0; frame < 10; frame++) await new Promise(requestAnimationFrame)
   })
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('Lecture notes')
+})
+
+test('a fixed zoom renders at the new display density', async ({ browserName, page }) => {
+  test.skip(browserName !== 'chromium', 'Changing the emulated display density requires CDP.')
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const canvas = reader.getByRole('img')
+  await reader.getByRole('button', { name: 'More actions' }).click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(canvas).toHaveCSS('width', '467.5px')
+  const display = await page.context().newCDPSession(page)
+  await display.send('Emulation.setDeviceMetricsOverride', {
+    width: 320,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: false,
+  })
+  await expect(canvas).toHaveAttribute('width', '935')
+  await expect(canvas).toHaveCSS('width', '467.5px')
 })

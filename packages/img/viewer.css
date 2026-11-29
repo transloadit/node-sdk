@@ -261,7 +261,7 @@
   }
 }
 /* The status line still announces the total when only the five controls fit. */
-@container (max-width: 18rem) {
+@container (max-width: 280px) {
   .tl-pdf-count {
     display: none;
   }

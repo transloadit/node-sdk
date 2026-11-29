@@ -19,6 +19,7 @@ import { DocumentPreviewError } from './readPreviewContent.ts'
 interface PageProps {
   pdf: PDFDocumentProxy
   number: number
+  drawable: boolean
   width: number
   height: number
   zoom: PdfZoom
@@ -31,6 +32,7 @@ interface PageProps {
 function PdfPage({
   pdf,
   number,
+  drawable,
   width,
   height,
   zoom,
@@ -40,8 +42,19 @@ function PdfPage({
   label,
 }: PageProps): ReactNode {
   const host = useRef<HTMLDivElement>(null)
+  const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1)
+  useEffect(() => {
+    const density = window.matchMedia(`(resolution: ${pixelRatio}dppx)`)
+    const update = (): void => setPixelRatio(window.devicePixelRatio || 1)
+    density.addEventListener('change', update)
+    window.addEventListener('resize', update)
+    update()
+    return () => {
+      density.removeEventListener('change', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [pixelRatio])
   // Resizing a fixed-scale canvas would discard its selectable text layer.
-  const drawable = width > 0
   const fitWidth = typeof zoom === 'number' ? 0 : width
   const fitHeight = zoom === 'page' ? height : 0
   useEffect(() => {
@@ -61,7 +74,7 @@ function PdfPage({
           : fittedPdfScale(zoom, { width: fitWidth, height: fitHeight }, original)
       const viewport = page.getViewport({ scale })
       const resolution = Math.min(
-        window.devicePixelRatio || 1,
+        pixelRatio,
         Math.sqrt(4_000_000 / (viewport.width * viewport.height)),
         8192 / Math.max(viewport.width, viewport.height),
       )
@@ -102,7 +115,7 @@ function PdfPage({
       text?.cancel()
       page?.cleanup()
     }
-  }, [pdf, number, drawable, fitWidth, fitHeight, zoom, label, loaded, failed, drawing])
+  }, [pdf, number, drawable, fitWidth, fitHeight, zoom, label, loaded, failed, drawing, pixelRatio])
   return <div className="tl-pdf-page" ref={host} style={{ minHeight: height }} />
 }
 
