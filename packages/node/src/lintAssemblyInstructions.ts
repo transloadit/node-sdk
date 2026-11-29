@@ -26,7 +26,11 @@ export interface LintAssemblyInstructionsInput {
    */
   fix?: boolean
   /** Limit the UTF-8 bytes of the JSON diagnostics array. The lint verdict still uses all issues. */
-  maxDiagnosticBytes?: number
+  diagnosticBudget?: {
+    maxBytes: number
+    /** Measure one diagnostic's JSON bytes when projecting it to another format. */
+    measure?: (issue: HydratedLintIssue) => number
+  }
 }
 
 export interface LintAssemblyInstructionsResult {
@@ -40,22 +44,16 @@ export interface LintAssemblyInstructionsResult {
 export async function lintAssemblyInstructions(
   options: LintAssemblyInstructionsInput,
 ): Promise<LintAssemblyInstructionsResult> {
-  const {
-    assemblyInstructions,
-    template,
-    fix = false,
-    fatal = 'error',
-    maxDiagnosticBytes,
-  } = options
+  const { assemblyInstructions, template, fix = false, fatal = 'error', diagnosticBudget } = options
 
   if (assemblyInstructions == null && template == null) {
     throw new Error('Provide assemblyInstructions or template content to lint.')
   }
   if (
-    maxDiagnosticBytes !== undefined &&
-    (!Number.isSafeInteger(maxDiagnosticBytes) || maxDiagnosticBytes < 2)
+    diagnosticBudget &&
+    (!Number.isSafeInteger(diagnosticBudget.maxBytes) || diagnosticBudget.maxBytes < 2)
   ) {
-    throw new Error('maxDiagnosticBytes must be a safe integer of at least 2 bytes.')
+    throw new Error('diagnosticBudget.maxBytes must be a safe integer of at least 2 bytes.')
   }
 
   const { lintContent, wasStepsOnly, indent } = buildLintInput(assemblyInstructions, template)
@@ -73,12 +71,15 @@ export async function lintAssemblyInstructions(
   }
 
   const success = !issues.some((issue) => issue.type === 'error' || fatal === 'warning')
-  const describedIssues = maxDiagnosticBytes === undefined ? hydrateLintIssues(issues) : []
-  if (maxDiagnosticBytes !== undefined) {
-    let remaining = maxDiagnosticBytes - 2 // The enclosing brackets also count toward the budget.
+  const describedIssues = diagnosticBudget ? [] : hydrateLintIssues(issues)
+  if (diagnosticBudget) {
+    const measure =
+      diagnosticBudget.measure ?? ((issue) => Buffer.byteLength(JSON.stringify(issue)))
+    let remaining = diagnosticBudget.maxBytes - 2 // Enclosing brackets count toward the budget.
     for (const issue of issues) {
+      if (remaining === 0) break
       const described = hydrateLintIssue(issue)
-      remaining -= Buffer.byteLength(JSON.stringify(described)) + Number(describedIssues.length > 0)
+      remaining -= measure(described) + Number(describedIssues.length > 0)
       if (remaining < 0) break
       describedIssues.push(described)
     }

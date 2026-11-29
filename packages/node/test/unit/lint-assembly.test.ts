@@ -8,7 +8,10 @@ describe('lintAssemblyInstructions', () => {
     const unbounded = await lintAssemblyInstructions({ assemblyInstructions })
     expect(unbounded.success).toBe(false)
     expect(unbounded.issues[0]?.code).toBe('undefined-robot')
-    const bounded = await lintAssemblyInstructions({ assemblyInstructions, maxDiagnosticBytes: 2 })
+    const bounded = await lintAssemblyInstructions({
+      assemblyInstructions,
+      diagnosticBudget: { maxBytes: 2 },
+    })
     expect(bounded).toEqual({ success: false, issues: [], diagnosticsTruncated: true })
   })
 

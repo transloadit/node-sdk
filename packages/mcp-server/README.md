@@ -347,11 +347,13 @@ The JSON config accepts options including
 
 ### Public HTTP endpoint for embedders
 
-Pass `publicPath: '/mcp/public'` to `createTransloaditMcpHttpHandler()` to add a keyless path next to the existing MCP endpoint. Configure OAuth (`resourceMetadataUrl`) or a static `mcpToken` for the existing path when exposing it, or route only the public path from your host. `publicPath` requires a `checkPublicRateLimit(request, signal)` callback. Return `null` to admit a POST or a positive safe integer in seconds to send HTTP 429. Honor the signal when a client disconnects, the handler shuts down, or the two-second check deadline expires. Failed or timed-out checks return HTTP 503. Configure this in the Node HTTP handler, where the callback can be supplied in code.
+Pass `publicPath: '/mcp/public'` to `createTransloaditMcpHttpHandler()` to add a keyless path next to the existing MCP endpoint. Route only the public path from your host, or protect the existing path with a static `mcpToken` or a token-validating gateway. With `resourceMetadataUrl` alone, the Node handler checks for a bearer value. API2 validates that value when tools make account calls. If your OAuth deployment relies on the separate public quotas, verify bearer tokens at the gateway before forwarding requests to `/mcp`.
+
+`publicPath` requires a `checkPublicRateLimit(request, signal)` callback. It receives request headers and the socket's `remoteAddress` before the handler reads the body. Use forwarded IP headers only from trusted proxies. Return `null` to admit a POST or a positive safe integer in seconds to send HTTP 429. Honor the signal when a client disconnects, the handler shuts down, or the two-second check deadline expires. Failed or timed-out checks return HTTP 503.
 
 The public endpoint defaults to Robot list, Robot help, and Assembly Instructions lint. These tools run locally with zero outbound HTTP. Set `publicDocsSearch: true` to add docs search against the fixed first-party Transloadit URL. Search has ten shared upstream slots. Apply a per-caller budget that leaves capacity for other callers.
 
-The public endpoint caps request bodies at 128 KiB, rejects batches, and serves its discovery card at `/mcp/public/.well-known/mcp/server-card.json`. Public lint fixes accept simple Instructions of at most 8 KiB. Lint results set `linting_issues_truncated` when diagnostics exceed the 32 KiB budget.
+The public endpoint caps request bodies at 128 KiB, rejects batches, and serves its discovery card at `/mcp/public/.well-known/mcp/server-card.json`. Both routes use wildcard CORS by default and honor an explicit `allowedOrigins` list. Set the Node HTTP server's `requestTimeout` to bound the time clients have to send a body after admission. Public lint fixes accept simple Instructions of at most 8 KiB. Lint results set `linting_issues_truncated` when diagnostics exceed the 32 KiB budget.
 
 ## Tool surface
 

@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 
 import type { SevLogger } from '@transloadit/sev-logger'
 
@@ -27,6 +27,12 @@ import { createRequestTransport } from './request-transport.ts'
 import { createTransloaditMcpServer } from './server.ts'
 import { buildServerCard, serverCardPath } from './server-card.ts'
 
+/** Network metadata available to the host's rate limiter before the request body is read. */
+export interface PublicMcpRateLimitRequest {
+  readonly headers: Readonly<IncomingHttpHeaders>
+  readonly remoteAddress: string | undefined
+}
+
 export type TransloaditMcpHttpOptions = Omit<TransloaditMcpServerOptions, 'publicOnly'> & {
   allowedOrigins?: string[]
   allowedHosts?: string[]
@@ -40,7 +46,10 @@ export type TransloaditMcpHttpOptions = Omit<TransloaditMcpServerOptions, 'publi
   /** Request body limit for the public endpoint, up to 128 KiB. */
   publicMaxRequestBodyBytes?: number
   /** Return null to admit the POST or positive whole seconds to retry. Honor the signal on abort. */
-  checkPublicRateLimit?: (request: IncomingMessage, signal: AbortSignal) => Promise<number | null>
+  checkPublicRateLimit?: (
+    request: PublicMcpRateLimitRequest,
+    signal: AbortSignal,
+  ) => Promise<number | null>
   metricsPath?: string | false
   metricsAuth?: { username: string; password: string }
   /** Largest accepted request body; defaults to 1 MiB hosted and 10 MiB self-hosted. */
@@ -68,6 +77,17 @@ function sendRpcError(res: ServerResponse, status: number, code: number, message
   res.end(JSON.stringify({ jsonrpc: '2.0', error: { code, message }, id: null }))
 }
 
+function applyPublicCorsHeaders(
+  req: IncomingMessage,
+  res: ServerResponse,
+  allowedOrigins: string[] | undefined,
+): boolean {
+  // Cache variants must also distinguish requests that arrive without an Origin header.
+  if (allowedOrigins?.length) res.setHeader('Vary', 'Origin')
+  else res.setHeader('Access-Control-Allow-Origin', '*')
+  return applyCorsHeaders(req, res, allowedOrigins)
+}
+
 async function admitPublicPost(
   req: IncomingMessage,
   res: ServerResponse,
@@ -86,7 +106,8 @@ async function admitPublicPost(
 
   let diagnostic: string
   try {
-    const retryAfter = await Promise.race([check(req, controller.signal), cancelled])
+    const request = { headers: req.headers, remoteAddress: req.socket.remoteAddress }
+    const retryAfter = await Promise.race([check(request, controller.signal), cancelled])
     if (res.destroyed || res.writableEnded) return false
     if (!controller.signal.aborted && retryAfter === null) return true
     if (
@@ -177,7 +198,8 @@ export function createTransloaditMcpHttpHandler(
 
     if (pathname === serverCardPath || pathname === publicCardPath) {
       const publicCard = pathname === publicCardPath
-      if (!applyCorsHeaders(req, res, publicCard ? undefined : options.allowedOrigins)) {
+      const cors = publicCard ? applyPublicCorsHeaders : applyCorsHeaders
+      if (!cors(req, res, options.allowedOrigins)) {
         return
       }
       res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,OPTIONS')
@@ -229,7 +251,8 @@ export function createTransloaditMcpHttpHandler(
       return
     }
 
-    if (!applyCorsHeaders(req, res, publicRequest ? undefined : allowedOrigins)) {
+    const cors = publicRequest ? applyPublicCorsHeaders : applyCorsHeaders
+    if (!cors(req, res, publicRequest ? options.allowedOrigins : allowedOrigins)) {
       return
     }
     if (publicRequest) {
@@ -261,6 +284,7 @@ export function createTransloaditMcpHttpHandler(
       return
     }
 
+    let publicClosed: Promise<null> | undefined
     if (publicRequest && checkPublicRateLimit) {
       if (publicClosing) {
         res.setHeader('Connection', 'close')
@@ -268,17 +292,23 @@ export function createTransloaditMcpHttpHandler(
         return
       }
       publicResponses.add(res)
-      res.once('close', () => publicResponses.delete(res))
+      publicClosed = new Promise((resolve) => {
+        res.once('close', () => {
+          publicResponses.delete(res)
+          resolve(null)
+        })
+      })
       if (!(await admitPublicPost(req, res, checkPublicRateLimit, pendingChecks, logger))) return
     }
     if (res.destroyed || res.writableEnded) return
     const maxBytes = publicRequest
       ? (publicMaxRequestBodyBytes ?? maxPublicBodyBytes)
       : resolveMaxRequestBodyBytes(options)
-    const rawBody = await readBodyWithinLimit(req, maxBytes).catch((error: unknown) => {
+    const body = readBodyWithinLimit(req, maxBytes).catch((error: unknown) => {
       if (publicRequest && req.destroyed && !req.complete) return null
       throw error
     })
+    const rawBody = publicClosed ? await Promise.race([body, publicClosed]) : await body
     if (rawBody === null || res.destroyed || res.writableEnded) return
     if (rawBody === undefined) {
       sendBodyTooLarge(res, maxBytes)
@@ -304,7 +334,12 @@ export function createTransloaditMcpHttpHandler(
     res.on('close', cleanupActiveRequest)
     try {
       await server.connect(transport)
-      if (!res.destroyed && !res.writableEnded) await handle(req, res, parsedBody)
+      if (!res.destroyed && !res.writableEnded) {
+        const handling = handle(req, res, parsedBody)
+        // The SDK's JSON transport can drop its response resolver on close.
+        if (publicClosed) await Promise.race([handling, publicClosed])
+        else await handling
+      }
     } catch {
       if (!res.destroyed && !res.headersSent) {
         res.statusCode = 500

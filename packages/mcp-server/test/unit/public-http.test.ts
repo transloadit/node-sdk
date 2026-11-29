@@ -1,4 +1,4 @@
-import type { IncomingMessage } from 'node:http'
+import type { PublicMcpRateLimitRequest } from '../../src/http.ts'
 
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
@@ -9,11 +9,12 @@ import nock from 'nock'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { searchPublicTransloaditDocs } from '../../src/docs.ts'
+import { createTransloaditMcpExpressRouter } from '../../src/express.ts'
 import { createTransloaditMcpHttpHandler } from '../../src/http.ts'
 
 const metadataUrl = 'https://api.example.test/.well-known/oauth-protected-resource/mcp'
 const checkPublicRateLimit = vi.fn(
-  async (_request: IncomingMessage, _signal: AbortSignal): Promise<number | null> => null,
+  async (_request: PublicMcpRateLimitRequest, _signal: AbortSignal): Promise<number | null> => null,
 )
 const http = createTransloaditMcpHttpHandler({
   publicPath: '/mcp/public',
@@ -32,6 +33,7 @@ const httpWithSearch = createTransloaditMcpHttpHandler({
   publicPath: searchPath,
   checkPublicRateLimit,
   publicDocsSearch: true,
+  allowedOrigins: ['https://allowed.example.test'],
 })
 const server = createServer((request, response) =>
   request.url?.startsWith(searchPath) ? httpWithSearch(request, response) : http(request, response),
@@ -124,6 +126,7 @@ test('connects using the SDK with no auth provider and keeps account capabilitie
 test('serves a matching public server card and keeps the OAuth card', async () => {
   const response = await fetch(`${origin}/mcp/public/.well-known/mcp/server-card.json`)
   expect(response.status).toBe(200)
+  expect(response.headers.get('access-control-allow-origin')).toBe('*')
   const card = await response.json()
   expect(card).toMatchObject({
     authentication: { required: false, schemes: [] },
@@ -155,6 +158,31 @@ test('rejects an anonymous SSE stream with 405 and supports wildcard CORS', asyn
   expect(preflight.headers.get('access-control-allow-origin')).toBe('*')
   expect(preflight.headers.get('access-control-allow-credentials')).toBeNull()
   expect(checkPublicRateLimit).not.toHaveBeenCalled()
+})
+
+test('honors explicit origin restrictions on the endpoint and across cached card requests', async () => {
+  const blocked = { origin: 'https://blocked.example.test' }
+  const url = `${origin}${searchPath}/.well-known/mcp/server-card.json`
+  expect((await post(rpc('tools/list'), searchPath, blocked)).status).toBe(403)
+  expect(checkPublicRateLimit).not.toHaveBeenCalled()
+  const sameOrigin = await fetch(url)
+  expect(sameOrigin.headers.get('vary')).toBe('Origin')
+  const denied = await fetch(url, { headers: blocked })
+  expect(denied.status).toBe(403)
+  expect(denied.headers.get('vary')).toBe('Origin')
+  const allowed = await fetch(url, { headers: { origin: 'https://allowed.example.test' } })
+  expect(allowed.status).toBe(200)
+  expect(allowed.headers.get('access-control-allow-origin')).toBe('https://allowed.example.test')
+  expect(allowed.headers.get('vary')).toBe('Origin')
+})
+
+test('passes client metadata to the limiter without passing the request stream', async () => {
+  const response = await post(rpc('tools/list'))
+  expect(response.status).toBe(200)
+  const metadata = checkPublicRateLimit.mock.calls[0]?.[0]
+  expect(Object.keys(metadata ?? {}).sort()).toEqual(['headers', 'remoteAddress'])
+  expect(metadata?.headers['content-type']).toBe('application/json')
+  expect(metadata?.remoteAddress).toBe('127.0.0.1')
 })
 
 test('fails closed when rate limiting fails and never applies that quota on /mcp', async () => {
@@ -221,6 +249,11 @@ test('requires an explicit limiter and refuses overlapping routes or a raised bo
       checkPublicRateLimit,
     }),
   ).toThrow('at most 128 KiB')
+})
+
+test('reports unsupported public routes when HTTP options are passed to Express', () => {
+  const options = { publicPath: '/mcp/public', path: '/mcp' }
+  expect(() => createTransloaditMcpExpressRouter(options)).toThrow('Node HTTP handler')
 })
 
 test('discovery and local public tools make no outbound requests even with bearer headers', async () => {
@@ -432,15 +465,23 @@ test('bounds lint diagnostics while retaining the original failure status', asyn
   expect(Buffer.byteLength(JSON.stringify(result.linting_issues))).toBeLessThanOrEqual(32 * 1024)
 })
 
+test('keeps all diagnostics that fit the public response budget', async () => {
+  const steps = Object.fromEntries(
+    Array.from({ length: 22 }, (_, i) => [`step-${i}`, { robot: '/missing/robot' }]),
+  )
+  const lint = await call('transloadit_lint_assembly_instructions', { instructions: { steps } })
+  const result = (await lint.json()).result.structuredContent
+  expect(result.status).toBe('error')
+  expect(result.linting_issues_truncated).toBeUndefined()
+  expect(result.linting_issues).toHaveLength(46)
+})
+
 test('closes pending public admission and body reads and rejects new public POSTs', async () => {
   const path = '/mcp/closing'
   const checking = Promise.withResolvers<AbortSignal>()
   const reading = Promise.withResolvers<void>()
-  const limiter = vi.fn((req: IncomingMessage, signal: AbortSignal) => {
-    if (req.headers['content-length']) {
-      req.once('data', () => reading.resolve())
-      return Promise.resolve(null)
-    }
+  const limiter = vi.fn((req: PublicMcpRateLimitRequest, signal: AbortSignal) => {
+    if (req.headers['content-length']) return Promise.resolve(null)
     checking.resolve(signal)
     return new Promise<null>(() => {})
   })
@@ -448,7 +489,10 @@ test('closes pending public admission and body reads and rejects new public POST
     publicPath: path,
     checkPublicRateLimit: limiter,
   })
-  const listener = createServer(handler)
+  const listener = createServer((req, res) => {
+    if (req.headers['content-length']) req.once('data', () => reading.resolve())
+    return handler(req, res)
+  })
   listener.listen(0, '127.0.0.1')
   await once(listener, 'listening')
   const address = listener.address()
@@ -480,3 +524,48 @@ test('closes pending public admission and body reads and rejects new public POST
     await handler.close()
   }
 }, 3500)
+
+test('settles the public request handler when shutdown interrupts an in-flight search', async () => {
+  const path = '/mcp/interrupted-search'
+  const searching = Promise.withResolvers<void>()
+  const upstream = Promise.withResolvers<Response>()
+  const returned = vi.fn()
+  vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+    searching.resolve()
+    return upstream.promise
+  })
+  const handler = createTransloaditMcpHttpHandler({
+    publicPath: path,
+    publicDocsSearch: true,
+    checkPublicRateLimit,
+  })
+  const listener = createServer(async (req, res) => {
+    await handler(req, res)
+    returned()
+  })
+  listener.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const address = listener.address()
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP listener')
+  const response = loopbackFetch(`http://127.0.0.1:${address.port}${path}`, {
+    method: 'POST',
+    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+    body: JSON.stringify(
+      rpc('tools/call', {
+        name: 'transloadit_search_docs',
+        arguments: { query: 'shutdown test' },
+      }),
+    ),
+  })
+  try {
+    await searching.promise
+    await handler.close()
+    expect((await response).status).toBe(503)
+    await vi.waitFor(() => expect(returned).toHaveBeenCalledOnce(), { timeout: 500 })
+  } finally {
+    upstream.resolve(Response.json({ version: 1, query: 'shutdown test', results: [] }))
+    listener.closeAllConnections()
+    listener.close()
+    await handler.close()
+  }
+})

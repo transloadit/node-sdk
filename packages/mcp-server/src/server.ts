@@ -471,7 +471,12 @@ const toLintIssue = (issue: LintAssemblyInstructionsResult['issues'][number]): L
   hint: issue.desc && issue.desc !== issue.summary ? issue.desc : undefined,
 })
 
-const publicLintDiagnosticBytes = 32 * 1024
+const publicLintDiagnosticBudget = {
+  // The issue array is included in both structuredContent and the text fallback.
+  maxBytes: 32 * 1024,
+  measure: (issue: LintAssemblyInstructionsResult['issues'][number]) =>
+    Buffer.byteLength(JSON.stringify(toLintIssue(issue))),
+}
 
 function publicLintInputFitsBudget(instructions: string | object, fix: boolean): boolean {
   let source: string
@@ -515,19 +520,6 @@ function publicLintInputError(instructions: string | object, fix: boolean): stri
     return 'The Instructions are not valid JSON.'
   }
   return undefined
-}
-
-function publicLintIssues(issues: LintAssemblyInstructionsResult['issues']): LintIssueOutput[] {
-  const result: LintIssueOutput[] = []
-  // The tool includes the array in both structuredContent and the text fallback.
-  let remaining = publicLintDiagnosticBytes - 2
-  for (const issue of issues) {
-    const output = toLintIssue(issue)
-    remaining -= Buffer.byteLength(JSON.stringify(output)) + 1
-    if (remaining < 0) break
-    result.push(output)
-  }
-  return result
 }
 
 const safeJsonParse = (value: string): unknown => {
@@ -1607,17 +1599,14 @@ export const createTransloaditMcpServer = (
         assemblyInstructions,
         fix: return_fixed ?? false,
         fatal: strict ? 'warning' : 'error',
-        ...(options.publicOnly ? { maxDiagnosticBytes: publicLintDiagnosticBytes } : {}),
+        ...(options.publicOnly ? { diagnosticBudget: publicLintDiagnosticBudget } : {}),
       })
 
-      const issues = options.publicOnly
-        ? publicLintIssues(result.issues)
-        : result.issues.map(toLintIssue)
       const payload: Record<string, unknown> = {
         status: result.success ? 'ok' : 'error',
-        linting_issues: issues,
+        linting_issues: result.issues.map(toLintIssue),
       }
-      if (result.diagnosticsTruncated || issues.length < result.issues.length) {
+      if (result.diagnosticsTruncated) {
         payload.linting_issues_truncated = true
       }
 

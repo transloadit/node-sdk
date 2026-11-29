@@ -115,6 +115,7 @@ const relayHostedRequest = async (
     parsedBody: message,
   })
   const body = await response.text()
+  if (publicOnly && (res.destroyed || res.writableEnded)) return
   // A client retries the whole HTTP request after re-authorizing, so a batch keeps its 200: the
   // other calls may have succeeded (an Assembly created twice would be charged twice). Its failed
   // items still carry the challenge in `_meta["mcp/www_authenticate"]`.

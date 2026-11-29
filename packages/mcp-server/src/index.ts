@@ -1,5 +1,9 @@
 export type { TransloaditMcpExpressOptions } from './express.ts'
-export type { TransloaditMcpHttpHandler, TransloaditMcpHttpOptions } from './http.ts'
+export type {
+  PublicMcpRateLimitRequest,
+  TransloaditMcpHttpHandler,
+  TransloaditMcpHttpOptions,
+} from './http.ts'
 export type { TransloaditMcpServerOptions } from './server.ts'
 
 export { createTransloaditMcpExpressRouter } from './express.ts'
