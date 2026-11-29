@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import type { PdfViewerProps } from '../src/pdfViewer.tsx'
+import type { PdfViewerProps } from '../src/pdfReader.tsx'
 
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -274,4 +274,45 @@ test('replays an in-flight denied request with a rotated prop grant without a re
   } finally {
     controller.abort()
   }
+})
+
+test('a timed-out opening releases its worker task and ignores a late rejection after retry', async () => {
+  const destroy = vi.fn().mockResolvedValue(undefined)
+  let rejectOpening: (reason: Error) => void = () => {}
+  getDocument.mockReturnValueOnce({
+    promise: new Promise<never>((_, reject) => {
+      rejectOpening = reject
+    }),
+    destroy,
+  })
+  fetchMock.mockResolvedValue(new Response(null, { status: 403 }))
+  await show(undefined, undefined, { timeoutMs: 100, errorFallback: undefined })
+  await vi.waitFor(() => expect(onError.mock.calls).toEqual([['network']]))
+  expect(destroy).toHaveBeenCalledOnce()
+  await act(() => container.querySelector('button')?.click())
+  await vi.waitFor(() => expect(onError.mock.calls).toEqual([['network'], ['forbidden']]))
+  await act(() => rejectOpening(new Error('Late worker failure')))
+  expect(onError).toHaveBeenCalledTimes(2)
+})
+
+test('a new renewal callback preserves the grant already adopted for this source', async () => {
+  const source = 'https://files.example/original'
+  const fresh = 'https://files.example/new-grant'
+  const controller = new AbortController()
+  let read = () => Promise.reject<Response>(new Error('Document not open'))
+  getDocument.mockImplementation(({ url, httpHeaders }) => {
+    read = () => fetchPdfResource(url, { headers: httpHeaders, signal: controller.signal })
+    return { promise: new Promise(() => {}), destroy: () => Promise.resolve() }
+  })
+  fetchMock.mockImplementation(async (url) =>
+    url === source
+      ? new Response(null, { status: 403 })
+      : new Response('pdf', { headers: { 'Content-Type': 'application/pdf' } }),
+  )
+  await show(source, undefined, { renew: async () => ({ mediaUrl: fresh }) })
+  await vi.waitFor(() => expect(getDocument).toHaveBeenCalledOnce())
+  expect(await (await read()).text()).toBe('pdf')
+  await show(source, undefined, { renew: async () => undefined })
+  expect(await (await read()).text()).toBe('pdf')
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([source, fresh, fresh])
 })

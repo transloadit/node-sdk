@@ -100,6 +100,7 @@ test('renders RTF locally into an inert sandboxed frame and rejects malformed RT
       }
       title="Letter"
       colorScheme="dark"
+      rtfAppearance="theme"
       rtfColors={{ text: 'silver', background: 'navy' }}
       className="document"
       richClassName="markdown"
@@ -118,7 +119,7 @@ test('renders RTF locally into an inert sandboxed frame and rejects malformed RT
   expect(
     Array.from(frame.querySelectorAll('span')).find((span) => span.textContent === 'Important')
       ?.style.color,
-  ).toMatch(/rgb\(255,\s*0,\s*0\)/)
+  ).toBe('silver')
   expect(container.querySelector('iframe')?.srcdoc).toContain("default-src 'none'")
   const onError = vi.fn()
   await show(

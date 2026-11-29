@@ -16,6 +16,7 @@ const params = new URLSearchParams(location.search)
 
 function Fixture() {
   const [missingWorker, setMissingWorker] = useState(params.has('missingWorker'))
+  const [currentPage, setCurrentPage] = useState(2)
   const [loaded, setLoaded] = useState(0)
   const preview = useDocumentPreview({ source, format: 'markdown' })
   const stalled = params.has('stalled')
@@ -24,6 +25,45 @@ function Fixture() {
   const [version, setVersion] = useState(1)
   const [expiry, setExpiry] = useState(() => Date.now() + 60_000)
   const [renewals, setRenewals] = useState(0)
+  if (params.has('rich')) {
+    const bytes = new TextEncoder().encode(
+      String.raw`{\rtf1\ansi{\colortbl;\red128\green0\blue0;\red255\green255\blue0;\red136\green136\blue136;\red137\green137\blue137;}\cf1 Maroon\par\cf2 Yellow\par\cf3 Below threshold\par\cf4 Above threshold}`,
+    ).buffer
+    const columns = Array.from({ length: 12 }, () => 'T')
+    const markdown = [
+      columns,
+      columns.map(() => '---'),
+      columns.map((_, index) => (index % 2 ? '`string`' : '`none`')),
+    ]
+      .map((cells) => cells.join('|'))
+      .join('\n')
+    return (
+      <>
+        <Viewer
+          kind="document"
+          format="rtf"
+          bytes={bytes}
+          title="Paper letter"
+          colorScheme="dark"
+        />
+        <Viewer
+          kind="document"
+          format="rtf"
+          bytes={bytes}
+          title="Themed letter"
+          rtfAppearance="theme"
+          colorScheme="dark"
+          rtfColors={{ text: '#eeeeee', background: '#222222' }}
+        />
+        <Viewer
+          kind="document"
+          format="markdown"
+          title="Wide table"
+          bytes={new TextEncoder().encode(markdown).buffer}
+        />
+      </>
+    )
+  }
   if (params.has('frame'))
     return (
       <Viewer
@@ -42,11 +82,15 @@ function Fixture() {
         src={
           params.has('lazy')
             ? undefined
-            : `${fileOrigin}/${ranged ? (rotated ? 'ranges/rotated' : 'ranges/old') : stalled ? 'stalled' : 'report'}`
+            : `${fileOrigin}/${ranged ? (rotated ? 'ranges/rotated' : 'ranges/old') : stalled ? 'stalled' : params.has('slow') ? 'slow-report' : 'report'}`
         }
         documentKey={String(version)}
         expiresAt={expiry}
-        timeoutMs={stalled ? 150 : undefined}
+        timeoutMs={stalled ? 150 : params.has('deadline') ? 1200 : undefined}
+        initialPage={Number(params.get('start')) || undefined}
+        page={params.has('controlled') ? currentPage : undefined}
+        onPageChange={setCurrentPage}
+        autoFocus={params.has('focus')}
         filename="slides.pdf"
         renew={(signal) => {
           signal.throwIfAborted()
@@ -87,6 +131,11 @@ function Fixture() {
         Switch version
       </button>
       <output aria-label="Grant renewals">{renewals}</output>
+      {params.has('controlled') && (
+        <button type="button" onClick={() => setCurrentPage(5)}>
+          Restore page five
+        </button>
+      )}
       <output aria-label="PDF loads">{loaded}</output>
       <button type="button" onClick={preview.open}>
         Open notes
