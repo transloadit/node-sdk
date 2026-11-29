@@ -158,7 +158,12 @@ export function PdfReader({
     typeof requestedZoom === 'number' && (!Number.isFinite(requestedZoom) || requestedZoom <= 0)
       ? 'width'
       : requestedZoom
-  const [stepOrigin, setStepOrigin] = useState<number>()
+  const [stepOrigin, setStepOrigin] = useState<{ zoom: number; origin: number }>()
+  const beforeFullscreen = useRef<{ zoom: PdfZoom; steps: typeof stepOrigin }>(undefined)
+  // A controlled host can echo our step or supply a new starting scale of its own.
+  useLayoutEffect(() => {
+    setStepOrigin((steps) => (steps?.zoom === controlledZoom ? steps : undefined))
+  }, [controlledZoom])
   const fitPage = zoom === 'page'
   const [painted, setPainted] = useState<{
     number: number
@@ -243,26 +248,34 @@ export function PdfReader({
   const [visibleHeight, setVisibleHeight] = useState(0)
   useLayoutEffect(() => {
     const element = viewport.current
-    if (expanded || !element) {
-      setVisibleHeight(0)
-      return
-    }
+    if (expanded || !element) return
     // A scrollable dialog or sidebar can clip an otherwise auto-height reader.
     let root = element.parentElement
     while (root && !['auto', 'scroll', 'overlay'].includes(getComputedStyle(root).overflowY))
       root = root.parentElement
+    function measure(top: number, bottom: number, height: number, visible: boolean): void {
+      // Ignore clipping at the top as the host scrolls past the reader.
+      const available = bottom - top
+      setVisibleHeight(
+        visible && available < height
+          ? Math.max(1, Math.floor(available))
+          : Number.POSITIVE_INFINITY,
+      )
+    }
+    const bounds = element.getBoundingClientRect()
+    const bottom = root
+      ? root.getBoundingClientRect().top + root.clientTop + root.clientHeight
+      : document.documentElement.clientHeight
+    measure(bounds.top, bottom, bounds.height, bottom > bounds.top)
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry) return
-        const height = entry.intersectionRect.height
-        // Ignore clipping at the top as the host scrolls past the reader. A fully
-        // visible area follows ResizeObserver even when its intersection ratio stays 1.
-        const available = entry.intersectionRect.bottom - entry.boundingClientRect.top
-        setVisibleHeight(
-          height && available < entry.boundingClientRect.height
-            ? Math.floor(available)
-            : Number.POSITIVE_INFINITY,
-        )
+        if (entry)
+          measure(
+            entry.boundingClientRect.top,
+            entry.intersectionRect.bottom,
+            entry.boundingClientRect.height,
+            entry.intersectionRect.height > 0,
+          )
       },
       { root, threshold: Array.from({ length: 101 }, (_, index) => index / 100) },
     )
@@ -388,10 +401,19 @@ export function PdfReader({
     }
     // Removing the attribute closes the popover even if the imperative API is unavailable.
     reader.current?.removeAttribute('popover')
+    const previous = beforeFullscreen.current
+    beforeFullscreen.current = undefined
+    if (previous) {
+      setStepOrigin(previous.steps)
+      if (previous.zoom !== zoom) {
+        if (controlledZoom === undefined) setLocalZoom(previous.zoom)
+        onZoomChange?.(previous.zoom)
+      }
+    }
     setMenu(false)
     setExpanded(false)
     expand.current?.focus({ preventScroll: true })
-  }, [])
+  }, [controlledZoom, onZoomChange, zoom])
   useEffect(() => {
     if (!expanded && !menu) return
     const onChange = (): void => {
@@ -415,10 +437,10 @@ export function PdfReader({
       document.removeEventListener('keydown', onKey, true)
     }
   }, [expanded, leave, menu])
-  async function toggleExpanded(): Promise<void> {
-    if (expanded) return leave()
+  const enter = useCallback(async (): Promise<void> => {
     const element = reader.current
     if (!element) return
+    beforeFullscreen.current = { zoom, steps: stepOrigin }
     const fallback = (): void => {
       if (element.showPopover) {
         element.popover = 'manual'
@@ -436,7 +458,7 @@ export function PdfReader({
     if (!element.isConnected) return
     setExpanded(true)
     expand.current?.focus({ preventScroll: true })
-  }
+  }, [zoom, stepOrigin])
   function retry(): void {
     if (invalidUrl) return
     reader.current?.focus({ preventScroll: true })
@@ -449,6 +471,7 @@ export function PdfReader({
     setFailure(undefined)
   }
   function changeZoom(next: PdfZoom): void {
+    if (expanded) beforeFullscreen.current = undefined
     if (controlledZoom === undefined) setLocalZoom(next)
     onZoomChange?.(next)
   }
@@ -458,6 +481,7 @@ export function PdfReader({
     more.current?.focus({ preventScroll: true })
   }
   function fit(mode: 'width' | 'page'): void {
+    setStepOrigin(undefined)
     changeZoom(mode)
     closeMenu()
   }
@@ -469,15 +493,83 @@ export function PdfReader({
         ? fittedPdfScale(zoom, { width: size.width, height }, painted.original)
         : 0
   // Preserve the quarter-to-four-times range of the fit that started this series of zoom steps.
-  const origin = typeof zoom === 'number' ? (stepOrigin ?? zoom) : currentScale
+  const origin = stepOrigin?.zoom === zoom ? stepOrigin.origin : currentScale
   const smaller = Math.max(origin / 4, currentScale * 0.8)
   const larger = Math.min(origin * 4, currentScale * 1.25)
   function magnify(next: number): void {
-    setStepOrigin(origin)
+    setStepOrigin({ zoom: next, origin })
     changeZoom(next)
   }
+  const viewportStyle = {
+    aspectRatio: painted ? painted.original.width / painted.original.height : 1,
+    overflow: 'auto',
+    blockSize: 'var(--tl-pdf-block-size, var(--tl-viewer-pdf-height, 70dvh))',
+    '--tl-pdf-visible-height':
+      fitPage && !expanded && Number.isFinite(visibleHeight) ? `${visibleHeight}px` : undefined,
+  } as const
   const compact = size.width > 0 && size.width <= 512 && !expanded
-  const tap = useRef<{ x: number; y: number; id: number } | undefined>(undefined)
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!expandOnPageTap || !compact || menu || !element) return
+    let start: PointerEvent | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function cancel(): void {
+      start = undefined
+      clearTimeout(timer)
+      timer = undefined
+    }
+    function down(event: PointerEvent): void {
+      const secondTap = timer !== undefined
+      cancel()
+      if (
+        !secondTap &&
+        event.isPrimary &&
+        event.button === 0 &&
+        event.target instanceof Element &&
+        element?.contains(event.target) &&
+        event.target.closest('.tl-pdf-sheet') &&
+        !(event.pointerType === 'mouse' && event.target.closest('.tl-pdf-text span')) &&
+        window.getSelection()?.type !== 'Range'
+      )
+        start = event
+    }
+    function move(event: PointerEvent): void {
+      if (start && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 8)
+        cancel()
+    }
+    function up(event: PointerEvent): void {
+      move(event)
+      const first = start
+      start = undefined
+      if (
+        first?.pointerId !== event.pointerId ||
+        event.timeStamp - first.timeStamp > 350 ||
+        !(event.target instanceof Element && event.target.closest('.tl-pdf-sheet')) ||
+        window.getSelection()?.type === 'Range'
+      )
+        return
+      // Wait for a second pointerdown before turning a single tap into fullscreen.
+      timer = setTimeout(() => {
+        timer = undefined
+        if (window.getSelection()?.type !== 'Range') void enter()
+      }, 350)
+    }
+    function selectionChanged(): void {
+      if (window.getSelection()?.type === 'Range') cancel()
+    }
+    const events = new AbortController()
+    const options = { capture: true, signal: events.signal }
+    document.addEventListener('pointerdown', down, options)
+    element.addEventListener('pointermove', move, options)
+    element.addEventListener('pointerup', up, options)
+    element.addEventListener('pointercancel', cancel, options)
+    element.addEventListener('contextmenu', cancel, options)
+    document.addEventListener('selectionchange', selectionChanged, options)
+    return () => {
+      events.abort()
+      cancel()
+    }
+  }, [compact, enter, expandOnPageTap, menu])
   const statusPage = reason ? number : (painted?.number ?? number)
   const expandName = expanded
     ? (labels?.collapse ?? 'Exit fullscreen')
@@ -572,7 +664,7 @@ export function PdfReader({
             name={expandName}
             icon={expanded ? '⤡' : '⛶'}
             aria-pressed={expanded}
-            onClick={toggleExpanded}
+            onClick={expanded ? leave : enter}
           />
           <Action
             ref={more}
@@ -641,47 +733,8 @@ export function PdfReader({
       )}
       <div
         className="tl-pdf-viewport"
-        style={{
-          aspectRatio: painted ? painted.original.width / painted.original.height : 1,
-          overflow: 'auto',
-          blockSize: 'var(--tl-pdf-block-size, var(--tl-viewer-pdf-height, 70dvh))',
-        }}
+        style={viewportStyle}
         ref={viewport}
-        onPointerDown={(event) => {
-          tap.current =
-            expandOnPageTap &&
-            compact &&
-            event.isPrimary &&
-            event.button === 0 &&
-            event.target instanceof Element &&
-            event.target.closest('.tl-pdf-sheet') &&
-            // Mouse users can double-click text to select a word.
-            !(event.pointerType === 'mouse' && event.target.closest('.tl-pdf-text span'))
-              ? { x: event.clientX, y: event.clientY, id: event.pointerId }
-              : undefined
-        }}
-        onPointerMove={(event) => {
-          const start = tap.current
-          if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8)
-            tap.current = undefined
-        }}
-        onPointerCancel={() => {
-          tap.current = undefined
-        }}
-        onPointerUp={(event) => {
-          const start = tap.current
-          tap.current = undefined
-          if (
-            start?.id === event.pointerId &&
-            compact &&
-            expandOnPageTap &&
-            Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 8 &&
-            event.target instanceof Element &&
-            event.target.closest('.tl-pdf-sheet') &&
-            window.getSelection()?.type !== 'Range'
-          )
-            void toggleExpanded()
-        }}
         onTouchStart={(event) => {
           const point = event.touches[0]
           touch.current =

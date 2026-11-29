@@ -42,3 +42,29 @@ test('ignores external IMPORT fields while preserving the rest of the document',
   expect(frame.querySelectorAll('img, [src], [href]')).toHaveLength(0)
   expect(fetchMock).not.toHaveBeenCalled()
 })
+
+test.each([
+  'monospace',
+  'ui-monospace',
+  'courier',
+  '"CoUrIeR NeW"',
+  'consolas',
+  'menlo',
+  'monaco',
+  'lucida console',
+  'dejavu sans mono',
+  'liberation mono',
+  'sf mono',
+  "Arial, 'Menlo'",
+])('maps the authored font %s to the fixed monospace stack', async (family) => {
+  const bytes = new TextEncoder().encode(
+    String.raw`{\rtf1\ansi{\fonttbl{\f0 ${family};}{\f1 Bespoke Sans;}}\f0 Code\par\f1 Prose}`,
+  ).buffer
+  const html = await renderRtfPreview(bytes)
+  const frame = new DOMParser().parseFromString(html, 'text/html')
+  const spans = [...frame.querySelectorAll('span')]
+  expect(spans.find((el) => el.textContent === 'Code')?.style.fontFamily).toBe(
+    'ui-monospace, monospace',
+  )
+  expect(spans.find((el) => el.textContent === 'Prose')?.style.fontFamily).toBe('')
+})

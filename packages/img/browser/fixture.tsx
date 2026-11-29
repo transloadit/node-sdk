@@ -31,7 +31,7 @@ function Fixture() {
   const [renewals, setRenewals] = useState(0)
   if (params.has('rich')) {
     const bytes = new TextEncoder().encode(
-      String.raw`{\rtf1\ansi{\colortbl;\red128\green0\blue0;\red255\green255\blue0;\red136\green136\blue136;\red137\green137\blue137;}\cf1 Maroon\par\cf2 Yellow\par\cf3 Below threshold\par\cf4 Above threshold}`,
+      String.raw`{\rtf1\ansi{\fonttbl{\f0 Arial;}{\f1 cOuRiEr NeW;}}{\colortbl;\red128\green0\blue0;\red255\green255\blue0;\red136\green136\blue136;\red137\green137\blue137;}\f1 Fixed width\par\f0\cf1 Maroon\par\cf2 Yellow\par\cf3 Below threshold\par\cf4 Above threshold}`,
     ).buffer
     const columns = Array.from({ length: 12 }, () => 'T')
     const markdown = [
@@ -79,7 +79,10 @@ function Fixture() {
           title={large ? 'Larger handbook' : 'Handbook'}
           expandOnPageTap={params.has('tap')}
           page={currentPage}
-          onPageChange={setCurrentPage}
+          onPageChange={(next) => {
+            setCurrentPage(next)
+            if (params.has('pageZoom')) setZoom(2)
+          }}
           zoom={zoom}
           onZoomChange={setZoom}
           originalLink={<button type="button">Download</button>}

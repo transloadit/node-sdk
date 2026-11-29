@@ -36,6 +36,7 @@ function slideDeck(sparse = false, handbook = false): Buffer {
   if (handbook) {
     const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>'
     objects.splice(2, objects.length - 2, ...Array<string>(125).fill(page))
+    objects[4] = page.replace('595 842', '800 400')
     const kids = Array.from({ length: 125 }, (_, i) => `${i + 3} 0 R`).join(' ')
     objects[1] = `<< /Type /Pages /Kids [${kids}] /Count 125 >>`
   }
@@ -420,7 +421,9 @@ test('built-in Retry returns keyboard focus to the reader', async ({ page }) => 
   await retry.focus()
   await retry.press('Enter')
   await expect(page.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Lecture slides' })).toBeFocused()
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader).toBeFocused()
+  await expect(reader).toHaveCSS('outline-style', 'solid', { pseudo: 'after' })
 })
 
 test('native frame times out, retries and clears its loading indicator', async ({ page }) => {
@@ -604,6 +607,8 @@ test('a 390px reader shows one toolbar row and sizes landscape slides to the pag
   const canvas = reader.getByRole('img', { name: 'PDF page 2' })
   await expect(canvas).toBeVisible()
   await expect(reader).toBeFocused()
+  await expect(reader).toHaveCSS('outline-style', 'solid')
+  await expect(reader).toHaveCSS('outline-style', 'solid', { pseudo: 'after' })
   const nav = reader.getByRole('navigation')
   const more = nav.getByRole('button', { name: 'More actions' })
   const previous = nav.getByRole('button', { name: 'Previous page' })
@@ -912,7 +917,9 @@ test('dark mode keeps paper light and remaps only low-contrast themed RTF text',
   expect(
     await paper.evaluate((el) => getComputedStyle(el.ownerDocument.body).backgroundColor),
   ).toBe('rgb(255, 255, 255)')
+  await expect(themed.getByText('Fixed width')).toHaveCSS('font-family', 'ui-monospace, monospace')
   const maroon = themed.getByText('Maroon', { exact: true })
+  await expect(maroon).toHaveCSS('font-family', 'system-ui, sans-serif')
   await expect(maroon).toHaveCSS('color', 'rgb(238, 238, 238)')
   await expect(themed.getByText('Yellow', { exact: true })).toHaveCSS('color', 'rgb(255, 255, 0)')
   await expect(themed.getByText('Below threshold', { exact: true })).toHaveCSS(
@@ -1064,6 +1071,59 @@ test('a compact portrait page refits the reader and keeps More actions open thro
   await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
 })
 
+test('fit page restores the compact height after fullscreen and a landscape page turn', async ({
+  page,
+}) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '340px'))
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  await expect(canvas).toHaveCSS('height', '340px')
+  await reader.getByRole('button', { name: 'Next page' }).click()
+  const landscape = reader.getByRole('img', { name: 'PDF page 3' })
+  await expect(landscape).toHaveCSS('width', '322px')
+  const viewport = reader.locator('.tl-pdf-viewport')
+  await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBe(161)
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBeGreaterThan(340)
+  // An observer may deliver its first intersection well after the user returns inline.
+  await page.evaluate(() => {
+    IntersectionObserver.prototype.observe = () => {}
+  })
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(landscape).toHaveCSS('width', '322px')
+  await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBe(161)
+})
+
+test('fullscreen exit restores the inline zoom after a host update until the user chooses a zoom', async ({
+  page,
+}) => {
+  await page.goto('/?handbook&pageZoom')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await more.click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(canvas).toHaveCSS('width', '402.5px')
+  await page.keyboard.press('Escape')
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  // The host supplies its own zoom when the page changes.
+  await reader.getByRole('button', { name: 'Previous page' }).click()
+  await expect(canvas).toHaveCSS('width', '1190px')
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(canvas).toHaveCSS('width', '402.5px')
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  await more.click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(canvas).toHaveCSS('width', '503.125px')
+  await page.keyboard.press('Escape')
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(canvas).toHaveCSS('width', '503.125px')
+})
+
 test('manual zoom and fit choices survive fullscreen and hand off to a separate larger reader', async ({
   page,
 }) => {
@@ -1202,6 +1262,27 @@ test('a zoom step uses the selected fit while the previous canvas is still visib
   await expect(canvas).toHaveCSS('height', '150px')
 })
 
+test('menu dismissal and a double tap leave a compact reader inline', async ({ page }) => {
+  await page.goto('/?handbook&tap')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  await expect(reader.getByRole('img')).toBeVisible()
+  const more = reader.getByRole('button', { name: 'More actions' })
+  const point = { position: { x: 22, y: 110 } }
+  const tap = () => (test.info().project.use.hasTouch ? reader.tap(point) : reader.click(point))
+  await more.click()
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await page.clock.install()
+  await tap()
+  await page.clock.runFor(500)
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  const expand = reader.getByRole('button', { name: 'Expand reader' })
+  await expect(expand).toBeVisible()
+  await tap()
+  await tap()
+  await page.clock.runFor(500)
+  await expect(expand).toBeVisible()
+})
+
 test('mouse users can select a word when tap-to-expand is on', async ({ page }) => {
   await page.goto('/?tap')
   const reader = page.getByRole('region', { name: 'Lecture slides' })
@@ -1210,6 +1291,33 @@ test('mouse users can select a word when tap-to-expand is on', async ({ page }) 
   await expect
     .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
     .toBe('Lecture')
+  await page.clock.install()
+  await reader.click({ position: { x: 22, y: 110 } })
+  await page.clock.runFor(500)
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a selection gesture that collapses before pointerup stays inline', async ({ page }) => {
+  await page.goto('/?tap')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const text = reader.getByText('Lecture notes', { exact: true })
+  await expect(text).toBeVisible()
+  await page.clock.install()
+  const point = { pointerType: 'touch', pointerId: 1, button: 0, isPrimary: true }
+  await text.dispatchEvent('pointerdown', point)
+  await text.evaluate(async (el) => {
+    const selection = window.getSelection()
+    if (!selection) throw new Error('Selection unavailable')
+    const changed = new Promise<void>((resolve) =>
+      document.addEventListener('selectionchange', () => resolve(), { once: true }),
+    )
+    selection.selectAllChildren(el)
+    await changed
+    selection.collapseToEnd()
+  })
+  await text.dispatchEvent('pointerup', point)
+  await page.clock.runFor(500)
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
 })
 
 test('a fixed zoom preserves the selected PDF text when the viewport resizes', async ({ page }) => {

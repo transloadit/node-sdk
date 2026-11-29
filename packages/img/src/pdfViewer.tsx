@@ -116,7 +116,7 @@ function PdfPage({
       page?.cleanup()
     }
   }, [pdf, number, drawable, fitWidth, fitHeight, zoom, label, loaded, failed, drawing, pixelRatio])
-  return <div className="tl-pdf-page" ref={host} style={{ minHeight: height }} />
+  return <div className="tl-pdf-page" ref={host} />
 }
 
 export interface PdfSessionProps

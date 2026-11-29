@@ -162,14 +162,15 @@
   position: relative;
 }
 [data-tl-viewer="pdf"]:focus {
-  outline: none;
+  outline: 2px solid var(--tl-viewer-focus, #2563eb);
+  outline-offset: -2px;
 }
-[data-tl-viewer="pdf"]:focus-visible::after {
+[data-tl-viewer="pdf"]:focus::after {
   content: "";
   position: absolute;
   inset: 0;
-  outline: 2px solid var(--tl-viewer-focus, #2563eb);
-  outline-offset: -2px;
+  outline: inherit;
+  outline-offset: inherit;
   pointer-events: none;
   z-index: 3;
 }
@@ -196,6 +197,7 @@
 }
 .tl-pdf-page {
   display: flex;
+  min-block-size: min(100%, var(--tl-pdf-visible-height, 100%));
 }
 .tl-pdf-sheet {
   flex: none;

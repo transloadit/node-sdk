@@ -12,6 +12,19 @@ const permittedTags = new Set([
   'SUB',
   'SUP',
 ])
+const monospaceFamilies = new Set([
+  'monospace',
+  'ui-monospace',
+  'courier',
+  'courier new',
+  'consolas',
+  'menlo',
+  'monaco',
+  'lucida console',
+  'dejavu sans mono',
+  'liberation mono',
+  'sf mono',
+])
 const permittedStyles = [
   'font-size',
   'font-weight',
@@ -94,6 +107,9 @@ export async function renderRtfPreview(
     const element = inert.createElement(
       permittedTags.has(node.tagName) ? node.tagName.toLowerCase() : 'span',
     )
+    const families = node.style.fontFamily.toLowerCase().match(/"[^"]*"|'[^']*'|[^,'"]+/g) ?? []
+    if (families.some((family) => monospaceFamilies.has(family.trim().replace(/^['"]|['"]$/g, ''))))
+      element.style.fontFamily = 'ui-monospace, monospace'
     for (const property of permittedStyles) {
       const value = node.style.getPropertyValue(property)
       // The themed surface also replaces authored highlights so contrast uses the actual backdrop.
