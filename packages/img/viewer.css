@@ -77,9 +77,22 @@
   overflow-x: auto;
 }
 [data-tl-viewer="pdf"] input {
-  width: 5em;
+  appearance: textfield;
+  box-sizing: border-box;
+  inline-size: max(44px, calc(3ch + 1.5rem));
+  padding-inline: 0.25rem;
+  text-align: center;
   min-block-size: 44px;
   font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+[data-tl-viewer="pdf"] input::-webkit-inner-spin-button,
+[data-tl-viewer="pdf"] input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.tl-pdf-count {
+  white-space: nowrap;
 }
 /* PDF.js TextLayer sets page-relative positions and per-run font metrics. */
 .tl-pdf-text {
@@ -149,15 +162,23 @@
   position: relative;
 }
 [data-tl-viewer="pdf"]:focus {
-  outline: 2px solid var(--tl-viewer-focus, Highlight);
+  outline: none;
+}
+[data-tl-viewer="pdf"]:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  outline: 2px solid var(--tl-viewer-focus, #2563eb);
   outline-offset: -2px;
-  z-index: 1;
+  pointer-events: none;
+  z-index: 3;
 }
 [data-tl-viewer="pdf"] nav {
   position: relative;
   flex: none;
   gap: 0.25rem;
 }
+.tl-pdf-download,
 .tl-pdf-actions {
   display: contents;
 }
@@ -169,12 +190,24 @@
   box-shadow: inset 0 0 0 2px currentColor;
 }
 .tl-pdf-viewport {
+  inline-size: 100%;
   min-block-size: 0;
   flex: 1 1 auto;
 }
+.tl-pdf-page {
+  display: flex;
+}
 .tl-pdf-sheet {
-  margin-inline: auto;
+  flex: none;
+  margin: auto;
   background: white;
+}
+.tl-pdf-sheet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--tl-viewer-page-edge, #767676);
+  pointer-events: none;
 }
 /* An inline canvas leaves a baseline gap that makes even a fitted page scroll. */
 .tl-pdf-sheet > canvas {
@@ -204,9 +237,6 @@
   [data-tl-viewer="pdf"] nav > button {
     width: 44px;
     padding-inline: 0;
-  }
-  [data-tl-viewer="pdf"] input {
-    width: 3.5em;
   }
   .tl-pdf-more,
   .tl-pdf-icon {

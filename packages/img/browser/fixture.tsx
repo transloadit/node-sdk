@@ -1,3 +1,5 @@
+import type { PdfZoom } from '@transloadit/viewer/react/viewer'
+
 import { useDocumentPreview, Viewer } from '@transloadit/viewer/react/viewer'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -17,6 +19,8 @@ const params = new URLSearchParams(location.search)
 function Fixture() {
   const [missingWorker, setMissingWorker] = useState(params.has('missingWorker'))
   const [currentPage, setCurrentPage] = useState(2)
+  const [zoom, setZoom] = useState<PdfZoom>('width')
+  const [large, setLarge] = useState(false)
   const [loaded, setLoaded] = useState(0)
   const preview = useDocumentPreview({ source, format: 'markdown' })
   const stalled = params.has('stalled')
@@ -64,6 +68,27 @@ function Fixture() {
       </>
     )
   }
+  if (params.has('handbook'))
+    return (
+      <div style={{ width: large ? 700 : 322 }}>
+        <Viewer
+          key={String(large)}
+          kind="pdf"
+          mode="pdfjs"
+          src={`${fileOrigin}/handbook`}
+          title={large ? 'Larger handbook' : 'Handbook'}
+          expandOnPageTap={params.has('tap')}
+          page={currentPage}
+          onPageChange={setCurrentPage}
+          zoom={zoom}
+          onZoomChange={setZoom}
+          originalLink={<button type="button">Download</button>}
+        />
+        <button type="button" onClick={() => setLarge(!large)}>
+          Switch reader
+        </button>
+      </div>
+    )
   if (params.has('frame'))
     return (
       <Viewer
