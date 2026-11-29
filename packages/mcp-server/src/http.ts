@@ -20,6 +20,7 @@ import {
   sendServerInfoForBareGet,
 } from './http-helpers.ts'
 import { parseJson } from './json.ts'
+import { getDiagnosticsLogger } from './logger.ts'
 import { getMetrics, getMetricsContentType } from './metrics.ts'
 import { assertRequestBodyLimit } from './options.ts'
 import { createRequestTransport } from './request-transport.ts'
@@ -34,10 +35,12 @@ export type TransloaditMcpHttpOptions = Omit<TransloaditMcpServerOptions, 'publi
   path?: string
   /** Opt in to a separate public-only endpoint. Requires a rate limiter. */
   publicPath?: string
+  /** Opt in to fixed-origin docs search on the public endpoint. Defaults to false. */
+  publicDocsSearch?: boolean
   /** Request body limit for the public endpoint, up to 128 KiB. */
   publicMaxRequestBodyBytes?: number
-  /** Return null to admit the public POST, or a positive retry delay in seconds. */
-  checkPublicRateLimit?: (request: IncomingMessage) => Promise<number | null>
+  /** Return null to admit the POST or positive whole seconds to retry. Honor the signal on abort. */
+  checkPublicRateLimit?: (request: IncomingMessage, signal: AbortSignal) => Promise<number | null>
   metricsPath?: string | false
   metricsAuth?: { username: string; password: string }
   /** Largest accepted request body; defaults to 1 MiB hosted and 10 MiB self-hosted. */
@@ -56,6 +59,7 @@ export type TransloaditMcpHttpHandler = ((
 
 const defaultPath = '/mcp'
 const maxPublicBodyBytes = 128 * 1024
+const publicRateLimitTimeoutMs = 2_000
 
 function sendRpcError(res: ServerResponse, status: number, code: number, message: string): void {
   res.statusCode = status
@@ -67,16 +71,43 @@ async function admitPublicPost(
   req: IncomingMessage,
   res: ServerResponse,
   check: NonNullable<TransloaditMcpHttpOptions['checkPublicRateLimit']>,
+  pendingChecks: Set<AbortController>,
+  logger: SevLogger,
 ): Promise<boolean> {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  const deadline = setTimeout(abort, publicRateLimitTimeoutMs)
+  const cancelled = new Promise<undefined>((resolve) =>
+    controller.signal.addEventListener('abort', () => resolve(undefined), { once: true }),
+  )
+  pendingChecks.add(controller)
+  res.once('close', abort)
+
+  let diagnostic: string
   try {
-    const retryAfter = await check(req)
-    if (retryAfter === null) return true
-    if (!Number.isSafeInteger(retryAfter) || retryAfter <= 0) {
-      throw new Error('Expected a positive retry delay.')
+    const retryAfter = await Promise.race([check(req, controller.signal), cancelled])
+    if (res.destroyed) return false
+    if (!controller.signal.aborted && retryAfter === null) return true
+    if (
+      !controller.signal.aborted &&
+      typeof retryAfter === 'number' &&
+      Number.isSafeInteger(retryAfter) &&
+      retryAfter > 0
+    ) {
+      res.setHeader('Retry-After', String(retryAfter))
+      sendRpcError(res, 429, -32000, 'Too many requests.')
+      return false
     }
-    res.setHeader('Retry-After', String(retryAfter))
-    sendRpcError(res, 429, -32000, 'Too many requests.')
+    diagnostic = controller.signal.aborted ? 'cancelled' : 'invalid_retry_delay'
   } catch {
+    diagnostic = 'check_failed'
+  } finally {
+    clearTimeout(deadline)
+    pendingChecks.delete(controller)
+    res.off('close', abort)
+  }
+  if (!res.destroyed) {
+    logger.warn('Public MCP rate limit check unavailable: %s', diagnostic)
     sendRpcError(res, 503, -32000, 'Public MCP is temporarily unavailable.')
   }
   return false
@@ -89,6 +120,8 @@ export function createTransloaditMcpHttpHandler(
     transport: RequestTransport['transport']
     server: Awaited<ReturnType<typeof createTransloaditMcpServer>>
   }>()
+  const pendingChecks = new Set<AbortController>()
+  const logger = (options.logger ?? getDiagnosticsLogger()).nest('http')
   assertHttpOptions(options)
   const expectedPath = options.path ?? defaultPath
   const metricsPath =
@@ -117,6 +150,7 @@ export function createTransloaditMcpHttpHandler(
   }
   const publicServerOptions = {
     publicOnly: true,
+    publicDocsSearch: options.publicDocsSearch,
     logger: options.logger,
     serverName: options.serverName,
     serverVersion: options.serverVersion,
@@ -132,7 +166,7 @@ export function createTransloaditMcpHttpHandler(
   const publicCardJson =
     publicPath === undefined
       ? undefined
-      : JSON.stringify(buildServerCard(publicPath, { publicOnly: true }))
+      : JSON.stringify(buildServerCard(publicPath, publicServerOptions))
 
   const handler = (async (req, res) => {
     const pathname = normalizePath(parsePathname(req.url, expectedPath))
@@ -227,7 +261,7 @@ export function createTransloaditMcpHttpHandler(
     if (
       publicRequest &&
       checkPublicRateLimit &&
-      !(await admitPublicPost(req, res, checkPublicRateLimit))
+      !(await admitPublicPost(req, res, checkPublicRateLimit, pendingChecks, logger))
     ) {
       return
     }
@@ -236,10 +270,10 @@ export function createTransloaditMcpHttpHandler(
       ? (publicMaxRequestBodyBytes ?? maxPublicBodyBytes)
       : resolveMaxRequestBodyBytes(options)
     const rawBody = await readBodyWithinLimit(req, maxBytes).catch((error: unknown) => {
-      if (req.destroyed && !req.complete) return undefined
+      if (publicRequest && req.destroyed && !req.complete) return null
       throw error
     })
-    if (res.destroyed) return
+    if (rawBody === null || res.destroyed) return
     if (rawBody === undefined) {
       sendBodyTooLarge(res, maxBytes)
       return
@@ -277,6 +311,7 @@ export function createTransloaditMcpHttpHandler(
   }) as TransloaditMcpHttpHandler
 
   handler.close = async () => {
+    for (const check of pendingChecks) check.abort()
     await Promise.all(
       Array.from(activeRequests, async (activeRequest) => {
         activeRequests.delete(activeRequest)

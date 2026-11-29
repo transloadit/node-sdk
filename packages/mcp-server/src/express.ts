@@ -17,7 +17,7 @@ import { buildServerCard, serverCardPath } from './server-card.ts'
 
 export type TransloaditMcpExpressOptions = Omit<
   TransloaditMcpHttpOptions,
-  'publicPath' | 'publicMaxRequestBodyBytes' | 'checkPublicRateLimit'
+  'publicPath' | 'publicDocsSearch' | 'publicMaxRequestBodyBytes' | 'checkPublicRateLimit'
 >
 
 export function createTransloaditMcpExpressRouter(options: TransloaditMcpExpressOptions = {}) {

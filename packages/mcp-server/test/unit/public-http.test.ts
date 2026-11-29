@@ -1,15 +1,20 @@
+import type { IncomingMessage } from 'node:http'
+
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import nock from 'nock'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { searchPublicTransloaditDocs } from '../../src/docs.ts'
 import { createTransloaditMcpHttpHandler } from '../../src/http.ts'
 
 const metadataUrl = 'https://api.example.test/.well-known/oauth-protected-resource/mcp'
-const checkPublicRateLimit = vi.fn(async (): Promise<number | null> => null)
+const checkPublicRateLimit = vi.fn(
+  async (_request: IncomingMessage, _signal: AbortSignal): Promise<number | null> => null,
+)
 const http = createTransloaditMcpHttpHandler({
   publicPath: '/mcp/public',
   checkPublicRateLimit,
@@ -22,13 +27,20 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
-const server = createServer(http)
+const searchPath = '/mcp/search-enabled'
+const httpWithSearch = createTransloaditMcpHttpHandler({
+  publicPath: searchPath,
+  checkPublicRateLimit,
+  publicDocsSearch: true,
+})
+const server = createServer((request, response) =>
+  request.url?.startsWith(searchPath) ? httpWithSearch(request, response) : http(request, response),
+)
 let origin: string
 const publicToolNames = [
   'transloadit_get_robot_help',
   'transloadit_lint_assembly_instructions',
   'transloadit_list_robots',
-  'transloadit_search_docs',
 ]
 
 beforeAll(async () => {
@@ -41,14 +53,21 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await http.close()
+  await httpWithSearch.close()
   const closed = once(server, 'close')
   server.close()
   await closed
 })
 
-function post(body: unknown, path = '/mcp/public', headers?: Record<string, string>) {
+function post(
+  body: unknown,
+  path = '/mcp/public',
+  headers?: Record<string, string>,
+  signal?: AbortSignal,
+) {
   return loopbackFetch(`${origin}${path}`, {
     method: 'POST',
+    signal,
     body: JSON.stringify(body),
     headers: {
       accept: 'application/json, text/event-stream',
@@ -64,8 +83,8 @@ function rpc(method: string, params?: object) {
   return { jsonrpc: '2.0', id: 1, method, params }
 }
 
-function call(name: string, args: object = {}) {
-  return post(rpc('tools/call', { name, arguments: args }))
+function call(name: string, args: object = {}, path?: string) {
+  return post(rpc('tools/call', { name, arguments: args }), path)
 }
 
 test('keeps the OAuth challenge on /mcp and the keyless list on /mcp/public', async () => {
@@ -79,7 +98,7 @@ test('keeps the OAuth challenge on /mcp and the keyless list on /mcp/public', as
   const result = await post(rpc('tools/list'), '/mcp/public', { authorization: 'Bearer dummy' })
   expect(result.status).toBe(200)
   const { tools } = (await result.json()).result
-  expect(tools).toHaveLength(4)
+  expect(tools).toHaveLength(3)
   expect(tools).toEqual(
     expect.arrayContaining(
       publicToolNames.map((name) =>
@@ -108,7 +127,7 @@ test('serves a matching public server card and keeps the OAuth card', async () =
     authentication: { required: false, schemes: [] },
     transport: { endpoint: '/mcp/public' },
   })
-  expect(card.tools).toHaveLength(4)
+  expect(card.tools).toHaveLength(3)
   expect(card.tools).toEqual(
     expect.arrayContaining(
       publicToolNames.map((name) =>
@@ -137,7 +156,10 @@ test('rejects an anonymous SSE stream with 405 and supports wildcard CORS', asyn
 })
 
 test('fails closed when rate limiting fails and never applies that quota on /mcp', async () => {
-  checkPublicRateLimit.mockResolvedValueOnce(12).mockRejectedValueOnce(new Error('Internal detail'))
+  checkPublicRateLimit
+    .mockResolvedValueOnce(12)
+    .mockRejectedValueOnce(new Error('Internal detail'))
+    .mockResolvedValueOnce(0.5)
   const limited = await post(rpc('tools/list'), '/mcp/public', { origin: 'https://example.test' })
   expect(limited.status).toBe(429)
   expect(limited.headers.get('retry-after')).toBe('12')
@@ -147,8 +169,46 @@ test('fails closed when rate limiting fails and never applies that quota on /mcp
   expect(await unavailable.json()).toMatchObject({
     error: { message: 'Public MCP is temporarily unavailable.' },
   })
+  expect((await post(rpc('tools/list'))).status).toBe(503)
   expect((await post(rpc('tools/list'), '/mcp')).status).toBe(401)
-  expect(checkPublicRateLimit).toHaveBeenCalledTimes(2)
+  expect(checkPublicRateLimit).toHaveBeenCalledTimes(3)
+})
+
+test('times out a stalled limiter and aborts its signal', async () => {
+  checkPublicRateLimit.mockImplementationOnce(() => new Promise(() => {}))
+  const response = await post(
+    rpc('tools/list'),
+    '/mcp/public',
+    undefined,
+    AbortSignal.timeout(3500),
+  )
+  expect(response.status).toBe(503)
+  expect(checkPublicRateLimit.mock.calls[0]?.[1].aborted).toBe(true)
+})
+
+test('aborts a pending limiter when the client disconnects or the handler closes', async () => {
+  const started = Promise.withResolvers<AbortSignal>()
+  checkPublicRateLimit.mockImplementationOnce((_request, signal) => {
+    started.resolve(signal)
+    return new Promise(() => {})
+  })
+  const abort = new AbortController()
+  const request = post(rpc('tools/list'), '/mcp/public', undefined, abort.signal)
+  const limitSignal = await started.promise
+  abort.abort()
+  await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+  await vi.waitFor(() => expect(limitSignal.aborted).toBe(true), { timeout: 1000 })
+
+  const closing = Promise.withResolvers<AbortSignal>()
+  checkPublicRateLimit.mockImplementationOnce((_request, signal) => {
+    closing.resolve(signal)
+    return new Promise(() => {})
+  })
+  const interrupted = post(rpc('tools/list'), '/mcp/public', undefined, AbortSignal.timeout(3500))
+  const closingSignal = await closing.promise
+  await http.close()
+  expect(closingSignal.aborted).toBe(true)
+  expect((await interrupted).status).toBe(503)
 })
 
 test('requires an explicit limiter and refuses overlapping routes or a raised body cap', () => {
@@ -167,8 +227,28 @@ test('requires an explicit limiter and refuses overlapping routes or a raised bo
   ).toThrow('at most 128 KiB')
 })
 
-test('runs the local tools without making a network request', async () => {
+test('discovery and local public tools make no outbound requests even with bearer headers', async () => {
   const outbound = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected fetch'))
+  const attemptedHosts: string[] = []
+  nock.enableNetConnect((host) => {
+    if (host === new URL(origin).host) return true
+    attemptedHosts.push(host)
+    return false
+  })
+  try {
+    const listing = await post(rpc('tools/list'), '/mcp/public', { authorization: 'Bearer dummy' })
+    expect(listing.status).toBe(200)
+    const search = await call('transloadit_search_docs', { query: 'resize' })
+    expect((await search.json()).result).toMatchObject({ isError: true })
+    await expectLocalTools()
+    expect(outbound).not.toHaveBeenCalled()
+    expect(attemptedHosts).toEqual([])
+  } finally {
+    nock.enableNetConnect()
+  }
+})
+
+async function expectLocalTools() {
   const robots = await call('transloadit_list_robots', { search: 'resize' })
   expect((await robots.json()).result.structuredContent).toMatchObject({
     robots: expect.arrayContaining([expect.objectContaining({ name: '/image/resize' })]),
@@ -188,8 +268,7 @@ test('runs the local tools without making a network request', async () => {
     status: 'ok',
     linting_issues: expect.any(Array),
   })
-  expect(outbound).not.toHaveBeenCalled()
-})
+}
 
 test('omits tools that read a caller-selected URL or touch a Workspace', async () => {
   const outbound = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected fetch'))
@@ -206,11 +285,22 @@ test('bounds Robot list and help for both accepted name formats', async () => {
   const names = Array.from({ length: 6 }, () => '/image/resize')
   const array = await call('transloadit_get_robot_help', { robot_names: names })
   expect((await array.json()).result).toMatchObject({ isError: true })
-  const comma = await call('transloadit_get_robot_help', { robot_name: names.join(',') })
-  expect((await comma.json()).result.structuredContent).toMatchObject({
-    status: 'error',
-    errors: [{ code: 'mcp_invalid_args' }],
-  })
+  const client = new Client({ name: 'robot-help-test', version: '1' })
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp/public`)))
+    await client.listTools()
+    await expect(
+      client.callTool({
+        name: 'transloadit_get_robot_help',
+        arguments: { robot_name: names.join(',') },
+      }),
+    ).resolves.toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('at most five Robots') }],
+    })
+  } finally {
+    await client.close()
+  }
 })
 
 test('searches a fixed first-party URL and shares successful results across requests', async () => {
@@ -229,13 +319,17 @@ test('searches a fixed first-party URL and shares successful results across requ
       Response.json({ version: 1, query: 'public cache test', results }),
     )
   const args = { query: 'public cache test', limit: 1 }
-  const response = await call('transloadit_search_docs', args)
+  const listing = await post(rpc('tools/list'), searchPath)
+  expect((await listing.json()).result.tools).toHaveLength(4)
+  const card = await loopbackFetch(`${origin}${searchPath}/.well-known/mcp/server-card.json`)
+  expect((await card.json()).tools).toHaveLength(4)
+  const response = await call('transloadit_search_docs', args, searchPath)
   expect((await response.json()).result.structuredContent).toEqual({
     status: 'ok',
     results,
     next_steps: ['transloadit_get_robot_help'],
   })
-  const cached = await call('transloadit_search_docs', args)
+  const cached = await call('transloadit_search_docs', args, searchPath)
   expect((await cached.json()).result.structuredContent).toMatchObject({ results })
   expect(outbound).toHaveBeenCalledExactlyOnceWith(
     'https://transloadit.com/api/docs/search/?q=public+cache+test&limit=1',
@@ -286,4 +380,33 @@ test('rejects batches and oversized lint input', async () => {
       })
     ).status,
   ).toBe(413)
+})
+
+test('rejects oversized public lint fixes without reducing the plain lint limit', async () => {
+  const instructions = { steps: { main: { robot: '/image/resize', text: 'a'.repeat(9 * 1024) } } }
+  const fix = await call('transloadit_lint_assembly_instructions', {
+    instructions,
+    return_fixed: true,
+  })
+  expect((await fix.json()).result.structuredContent).toMatchObject({
+    status: 'error',
+    linting_issues: [{ message: expect.stringContaining('8 KiB') }],
+  })
+  const lint = await call('transloadit_lint_assembly_instructions', { instructions })
+  expect((await lint.json()).result.structuredContent).toMatchObject({
+    linting_issues: expect.any(Array),
+  })
+})
+
+test('bounds lint diagnostics while retaining the original failure status', async () => {
+  const steps = Object.fromEntries(
+    Array.from({ length: 50 }, (_, i) => [
+      `step-${i}-${'a'.repeat(180)}`,
+      { robot: '/missing/robot' },
+    ]),
+  )
+  const lint = await call('transloadit_lint_assembly_instructions', { instructions: { steps } })
+  const result = (await lint.json()).result.structuredContent
+  expect(result).toMatchObject({ status: 'error', linting_issues_truncated: true })
+  expect(Buffer.byteLength(JSON.stringify(result.linting_issues))).toBeLessThanOrEqual(32 * 1024)
 })
