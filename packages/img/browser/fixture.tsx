@@ -116,6 +116,7 @@ function Fixture() {
         page={params.has('controlled') ? currentPage : undefined}
         onPageChange={setCurrentPage}
         autoFocus={params.has('focus')}
+        expandOnPageTap={params.has('tap')}
         filename="slides.pdf"
         renew={(signal) => {
           signal.throwIfAborted()

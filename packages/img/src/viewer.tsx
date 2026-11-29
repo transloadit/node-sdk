@@ -30,7 +30,7 @@ import { pdfUrl } from './pdfUrl.ts'
 import { TransloaditPicture } from './picture.tsx'
 
 export type { DocumentPreviewReason, ViewerKind } from './document.ts'
-export type { PdfZoom } from './pdfReader.tsx'
+export type { PdfZoom } from './pdfZoom.ts'
 export type {
   DocumentPreview,
   DocumentPreviewOptions,

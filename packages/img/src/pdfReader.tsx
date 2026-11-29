@@ -5,6 +5,7 @@ import type { ComponentPropsWithRef, ReactNode } from 'react'
 import type { DocumentPreviewReason } from './document.ts'
 import type { RenewPdf } from './pdfNetwork.ts'
 import type { PdfSessionProps } from './pdfViewer.tsx'
+import type { PdfDimensions, PdfZoom } from './pdfZoom.ts'
 
 import {
   lazy,
@@ -18,14 +19,7 @@ import {
 } from 'react'
 
 import { PdfFailure, PdfRetry } from './pdfFeedback.tsx'
-
-/** A responsive fit mode or an absolute PDF.js scale (1 = 100%). */
-export type PdfZoom = 'width' | 'page' | number
-
-function normalizeZoom(zoom: PdfZoom): PdfZoom {
-  if (typeof zoom !== 'number') return zoom
-  return Number.isFinite(zoom) ? Math.max(0.25, Math.min(4, zoom)) : 'width'
-}
+import { fittedPdfScale } from './pdfZoom.ts'
 
 export interface PdfViewerProps {
   src?: string
@@ -40,6 +34,7 @@ export interface PdfViewerProps {
   /** One-based page controlled by the host. */
   page?: number
   onPageChange?: (page: number) => void
+  /** Controlled fit mode or absolute PDF scale. */
   zoom?: PdfZoom
   onZoomChange?: (zoom: PdfZoom) => void
   expandOnPageTap?: boolean
@@ -149,6 +144,7 @@ export function PdfReader({
   const [expanded, setExpanded] = useState(false)
   const [menu, setMenu] = useState(false)
   const actionsId = useId()
+  const actions = useRef<HTMLDivElement>(null)
   const [failure, setFailure] = useState<DocumentPreviewReason>()
   const reason = invalidUrl ? 'invalid-url' : failure
   const [renewFirst, setRenewFirst] = useState<'expired' | 'forbidden'>()
@@ -157,9 +153,18 @@ export function PdfReader({
   const number = clampPage(page ?? position, count)
   const [input, setInput] = useState(String(number))
   const [localZoom, setLocalZoom] = useState<PdfZoom>('width')
-  const zoom = normalizeZoom(controlledZoom ?? localZoom)
+  const requestedZoom = controlledZoom ?? localZoom
+  const zoom =
+    typeof requestedZoom === 'number' && (!Number.isFinite(requestedZoom) || requestedZoom <= 0)
+      ? 'width'
+      : requestedZoom
+  const [stepOrigin, setStepOrigin] = useState(1)
   const fitPage = zoom === 'page'
-  const [painted, setPainted] = useState<{ number: number; scale: number; aspect: number }>()
+  const [painted, setPainted] = useState<{
+    number: number
+    scale: number
+    original: PdfDimensions
+  }>()
   const [size, setSize] = useState({ width: 0, height: 0 })
   const lastDrawn = useRef<number>(undefined)
   const pending = useRef(true)
@@ -209,12 +214,12 @@ export function PdfReader({
     setCount(pages)
   }, [])
 
-  const loaded = useCallback((drawn: number, scale: number, ratio: number) => {
+  const loaded = useCallback((drawn: number, scale: number, original: PdfDimensions) => {
     pending.current = false
     clearTimeout(deadline.current)
     if (lastDrawn.current !== drawn) viewport.current?.scrollTo(0, 0)
     lastDrawn.current = drawn
-    setPainted({ number: drawn, scale, aspect: ratio })
+    setPainted({ number: drawn, scale, original })
     if (firstPaint.current) return
     firstPaint.current = true
     loadCallback.current?.()
@@ -339,16 +344,18 @@ export function PdfReader({
   useEffect(() => {
     if (!menu) return
     const dismissOutside = (event: PointerEvent): void => {
+      const path = event.composedPath()
       if (
-        event.target instanceof Node &&
-        !more.current?.contains(event.target) &&
-        !document.getElementById(actionsId)?.contains(event.target)
+        more.current &&
+        actions.current &&
+        !path.includes(more.current) &&
+        !path.includes(actions.current)
       )
         setMenu(false)
     }
     document.addEventListener('pointerdown', dismissOutside, true)
     return () => document.removeEventListener('pointerdown', dismissOutside, true)
-  }, [menu, actionsId])
+  }, [menu])
 
   const touch = useRef<{ x: number; y: number } | undefined>(undefined)
   useLayoutEffect(() => {
@@ -451,9 +458,20 @@ export function PdfReader({
     changeZoom(mode)
     closeMenu()
   }
-  const currentScale = typeof zoom === 'number' ? zoom : painted?.scale
-  function magnify(factor: number): void {
-    if (currentScale !== undefined) changeZoom(normalizeZoom(currentScale * factor))
+  const height = fitPage ? Math.min(size.height, visibleHeight ?? size.height) : size.height
+  const currentScale =
+    typeof zoom === 'number'
+      ? zoom
+      : painted?.number === number
+        ? fittedPdfScale(zoom, { width: size.width, height }, painted.original)
+        : 0
+  // Preserve the quarter-to-four-times range of the fit that started this series of zoom steps.
+  const origin = typeof zoom === 'number' ? stepOrigin : currentScale
+  const smaller = Math.max(origin / 4, currentScale * 0.8)
+  const larger = Math.min(origin * 4, currentScale * 1.25)
+  function magnify(next: number): void {
+    if (typeof zoom !== 'number') setStepOrigin(currentScale)
+    changeZoom(next)
   }
   const compact = size.width > 0 && size.width <= 512 && !expanded
   const tap = useRef<{ x: number; y: number; id: number } | undefined>(undefined)
@@ -504,10 +522,9 @@ export function PdfReader({
       }}
     >
       {count !== undefined && (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: The supplied download action handles keyboard activation.
         <nav
           aria-label={labels?.navigation ?? 'PDF pages'}
-          onClick={(event) => {
+          onClickCapture={(event) => {
             if (event.target instanceof Element && event.target.closest('.tl-pdf-download'))
               closeMenu()
           }}
@@ -563,18 +580,29 @@ export function PdfReader({
             aria-expanded={menu}
             onClick={() => setMenu(!menu)}
           />
-          <div id={actionsId} className="tl-pdf-actions" data-open={menu || undefined}>
+          <div
+            ref={actions}
+            id={actionsId}
+            className="tl-pdf-actions"
+            data-open={menu || undefined}
+          >
             <button
               type="button"
-              disabled={!!reason || currentScale === undefined || currentScale <= 0.25}
-              onClick={() => magnify(0.8)}
+              disabled={!!reason || currentScale <= 0}
+              aria-disabled={smaller >= currentScale}
+              onClick={() => {
+                if (smaller < currentScale) magnify(smaller)
+              }}
             >
               {labels?.zoomOut ?? 'Zoom out'}
             </button>
             <button
               type="button"
-              disabled={!!reason || currentScale === undefined || currentScale >= 4}
-              onClick={() => magnify(1.25)}
+              disabled={!!reason || currentScale <= 0}
+              aria-disabled={larger <= currentScale}
+              onClick={() => {
+                if (larger > currentScale) magnify(larger)
+              }}
             >
               {labels?.zoomIn ?? 'Zoom in'}
             </button>
@@ -611,7 +639,7 @@ export function PdfReader({
       <div
         className="tl-pdf-viewport"
         style={{
-          aspectRatio: painted?.aspect ?? 1,
+          aspectRatio: painted ? painted.original.width / painted.original.height : 1,
           overflow: 'auto',
           blockSize: 'var(--tl-pdf-block-size, var(--tl-viewer-pdf-height, 70dvh))',
         }}
@@ -623,7 +651,9 @@ export function PdfReader({
             event.isPrimary &&
             event.button === 0 &&
             event.target instanceof Element &&
-            event.target.closest('.tl-pdf-sheet')
+            event.target.closest('.tl-pdf-sheet') &&
+            // Mouse users can double-click text to select a word.
+            !(event.pointerType === 'mouse' && event.target.closest('.tl-pdf-text span'))
               ? { x: event.clientX, y: event.clientY, id: event.pointerId }
               : undefined
         }}
@@ -692,7 +722,7 @@ export function PdfReader({
             loaded={loaded}
             number={number}
             width={size.width}
-            height={fitPage ? Math.min(size.height, visibleHeight ?? size.height) : size.height}
+            height={height}
             zoom={zoom}
             label={labels?.page?.(number) ?? `PDF page ${number}`}
           />

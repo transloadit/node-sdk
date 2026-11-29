@@ -354,12 +354,10 @@ test('zooms selectable text with the canvas and fits the available page height',
   await expect.poll(() => canvas.evaluate((el) => el.clientHeight)).toBeGreaterThan(120)
   const zoomIn = reader.getByRole('button', { name: 'Zoom in' })
   const zoomOut = reader.getByRole('button', { name: 'Zoom out' })
-  await reader.getByRole('button', { name: 'Fit page' }).click()
-  await expect(canvas).toHaveCSS('height', '160px')
   await zoomIn.click({ clickCount: 7 })
   await expect(zoomIn).toBeDisabled()
   await reader.getByRole('button', { name: 'Fit width' }).click()
-  await zoomOut.click({ clickCount: 15 })
+  await zoomOut.click({ clickCount: 7 })
   await expect(zoomOut).toBeDisabled()
 })
 
@@ -1019,6 +1017,12 @@ test('the compact page field fits 25 and 125 alongside the total', async ({ page
   expect(await nav.evaluate((el) => [el.clientWidth, el.scrollWidth, el.clientHeight])).toEqual([
     322, 322, 44,
   ])
+  await nav.evaluate((el) => el.closest('section')?.style.setProperty('width', '240px'))
+  await expect(nav.getByRole('button', { name: 'More actions' })).toBeInViewport()
+  expect(await nav.evaluate((el) => el.scrollWidth)).toBe(240)
+  await expect(page.getByRole('region', { name: 'Handbook' }).getByRole('status')).toContainText(
+    'of 125',
+  )
 })
 
 test('a compact portrait page refits the reader and keeps More actions open through zoom steps', async ({
@@ -1140,4 +1144,86 @@ test('light paper has a 3:1 edge and keyboard focus paints above the full-width 
   const focused = await pixelRow()
   expect(focused[0]).toEqual([37, 99, 235])
   expect(focused.at(-1)).toEqual([37, 99, 235])
+})
+
+test('keyboard zoom keeps the open menu and focus at both zoom limits', async ({ page }) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await expect(reader.getByRole('img')).toHaveCSS('width', '322px')
+  await more.click()
+  const zoomIn = reader.getByRole('button', { name: 'Zoom in' })
+  const zoomOut = reader.getByRole('button', { name: 'Zoom out' })
+  await zoomIn.focus()
+  for (let step = 0; step < 7; step++) await page.keyboard.press('Enter')
+  await expect(reader.getByRole('img')).toHaveCSS('width', '1288px')
+  await expect(zoomIn).toBeDisabled()
+  await expect(zoomIn).toBeFocused()
+  await zoomOut.focus()
+  for (let step = 0; step < 13; step++) await page.keyboard.press('Enter')
+  await expect(reader.getByRole('img')).toHaveCSS('width', '80.5px')
+  await expect(zoomOut).toBeDisabled()
+  await expect(zoomOut).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+})
+
+test('a zoom step uses the selected fit while the previous canvas is still visible', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '120px'))
+  const canvas = reader.getByRole('img')
+  await expect(canvas).toHaveCSS('width', '1084px')
+  const resume = await page.evaluateHandle(() => {
+    const requestFrame = window.requestAnimationFrame
+    window.requestAnimationFrame = () => 0
+    return () => {
+      window.requestAnimationFrame = requestFrame
+    }
+  })
+  try {
+    await reader.getByRole('button', { name: 'Fit page' }).dispatchEvent('click')
+  } finally {
+    await resume.evaluate((restore) => restore())
+    await resume.dispose()
+  }
+  await reader.getByRole('button', { name: 'Zoom in' }).dispatchEvent('click')
+  await expect(canvas).toHaveCSS('height', '150px')
+})
+
+test('mouse users can select a word when tap-to-expand is on', async ({ page }) => {
+  await page.goto('/?tap')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.getByText('Lecture notes', { exact: true }).dblclick({ position: { x: 5, y: 5 } })
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
+    .toBe('Lecture')
+})
+
+test('a fixed zoom preserves the selected PDF text when the viewport resizes', async ({ page }) => {
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const text = reader.getByText('Lecture notes', { exact: true })
+  await expect(text).toBeVisible()
+  await reader.getByRole('button', { name: 'More actions' }).click()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(reader.getByRole('img')).toHaveCSS('width', '467.5px')
+  await text.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+  })
+  await page.setViewportSize({ width: 320, height: 600 })
+  await expect(reader).toHaveCSS('width', '304px')
+  // Allow the renderer to present frames at the new reader size.
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 10; frame++) await new Promise(requestAnimationFrame)
+  })
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('Lecture notes')
 })
