@@ -120,7 +120,7 @@ export function PdfReader({
   page,
   initialPage,
   onPageChange,
-  zoom: controlledZoom,
+  zoom: requestedZoom,
   onZoomChange,
   expandOnPageTap = false,
   autoFocus,
@@ -153,15 +153,27 @@ export function PdfReader({
   const number = clampPage(page ?? position, count)
   const [input, setInput] = useState(String(number))
   const [localZoom, setLocalZoom] = useState<PdfZoom>('width')
-  const requestedZoom = controlledZoom ?? localZoom
-  const zoom =
+  const controlledZoom =
     typeof requestedZoom === 'number' && (!Number.isFinite(requestedZoom) || requestedZoom <= 0)
       ? 'width'
       : requestedZoom
+  const zoom = controlledZoom ?? localZoom
   const [stepOrigin, setStepOrigin] = useState<{ zoom: number; origin: number }>()
-  const beforeFullscreen = useRef<{ zoom: PdfZoom; steps: typeof stepOrigin }>(undefined)
+  const beforeFullscreen = useRef<{
+    zoom: PdfZoom
+    steps: typeof stepOrigin
+    requested?: PdfZoom
+  }>(undefined)
   // A controlled host can echo our step or supply a new starting scale of its own.
   useLayoutEffect(() => {
+    const snapshot = beforeFullscreen.current
+    if (snapshot && controlledZoom !== undefined) {
+      if (controlledZoom !== snapshot.requested) {
+        snapshot.zoom = controlledZoom
+        snapshot.steps = undefined
+      }
+      snapshot.requested = undefined
+    }
     setStepOrigin((steps) => (steps?.zoom === controlledZoom ? steps : undefined))
   }, [controlledZoom])
   const fitPage = zoom === 'page'
@@ -439,7 +451,7 @@ export function PdfReader({
   }, [expanded, leave, menu])
   const enter = useCallback(async (): Promise<void> => {
     const element = reader.current
-    if (!element) return
+    if (!element || beforeFullscreen.current) return
     beforeFullscreen.current = { zoom, steps: stepOrigin }
     const fallback = (): void => {
       if (element.showPopover) {
@@ -451,11 +463,13 @@ export function PdfReader({
       try {
         await element.requestFullscreen()
       } catch {
-        if (!element.isConnected) return
-        fallback()
+        if (element.isConnected) fallback()
       }
     } else fallback()
-    if (!element.isConnected) return
+    if (!element.isConnected) {
+      beforeFullscreen.current = undefined
+      return
+    }
     setExpanded(true)
     expand.current?.focus({ preventScroll: true })
   }, [zoom, stepOrigin])
@@ -471,7 +485,8 @@ export function PdfReader({
     setFailure(undefined)
   }
   function changeZoom(next: PdfZoom): void {
-    if (expanded) beforeFullscreen.current = undefined
+    if (onZoomChange && controlledZoom !== undefined && beforeFullscreen.current)
+      beforeFullscreen.current.requested = next
     if (controlledZoom === undefined) setLocalZoom(next)
     onZoomChange?.(next)
   }
@@ -548,7 +563,11 @@ export function PdfReader({
         window.getSelection()?.type === 'Range'
       )
         return
-      // Wait for a second pointerdown before turning a single tap into fullscreen.
+      // Request native fullscreen within the desktop user gesture. Touch waits for a double tap.
+      if (event.pointerType !== 'touch') {
+        void enter()
+        return
+      }
       timer = setTimeout(() => {
         timer = undefined
         if (window.getSelection()?.type !== 'Range') void enter()

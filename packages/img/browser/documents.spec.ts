@@ -1098,30 +1098,46 @@ test('fit page restores the compact height after fullscreen and a landscape page
   await expect.poll(() => viewport.evaluate((el) => el.clientHeight)).toBe(161)
 })
 
-test('fullscreen exit restores the inline zoom after a host update until the user chooses a zoom', async ({
-  page,
-}) => {
+test('fullscreen exit restores the inline fit after three zoom steps', async ({ page }) => {
+  await page.goto('/?handbook')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '186px'))
+  await more.click()
+  await reader.getByRole('button', { name: 'Fit page' }).click()
+  await expect(canvas).toHaveCSS('height', '186px')
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  await more.click()
+  await expect(reader.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+  const zoomIn = reader.getByRole('button', { name: 'Zoom in' })
+  const canvasHeight = (): Promise<number> =>
+    canvas.evaluate((el) => el.getBoundingClientRect().height)
+  await expect.poll(canvasHeight).toBeGreaterThan(186)
+  const fitted = await canvasHeight()
+  await zoomIn.click({ clickCount: 3 })
+  await expect.poll(canvasHeight).toBeCloseTo(fitted * 1.25 ** 3, 0)
+  await page.keyboard.press('Escape')
+  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(canvas).toHaveCSS('height', '186px')
+  await more.click()
+  await expect(reader.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+})
+
+test('a host zoom override during fullscreen becomes the new inline scale', async ({ page }) => {
   await page.goto('/?handbook&pageZoom')
   const reader = page.getByRole('region', { name: 'Handbook' })
   const canvas = reader.getByRole('img')
   const more = reader.getByRole('button', { name: 'More actions' })
-  await more.click()
-  await reader.getByRole('button', { name: 'Zoom in' }).click()
-  await expect(canvas).toHaveCSS('width', '402.5px')
-  await page.keyboard.press('Escape')
   await reader.getByRole('button', { name: 'Expand reader' }).click()
-  // The host supplies its own zoom when the page changes.
   await reader.getByRole('button', { name: 'Previous page' }).click()
   await expect(canvas).toHaveCSS('width', '1190px')
-  await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
-  await expect(canvas).toHaveCSS('width', '402.5px')
-  await reader.getByRole('button', { name: 'Expand reader' }).click()
   await more.click()
   await reader.getByRole('button', { name: 'Zoom in' }).click()
-  await expect(canvas).toHaveCSS('width', '503.125px')
+  await expect(canvas).toHaveCSS('width', '1487.5px')
   await page.keyboard.press('Escape')
   await reader.getByRole('button', { name: 'Exit fullscreen' }).click()
-  await expect(canvas).toHaveCSS('width', '503.125px')
+  await expect(canvas).toHaveCSS('width', '1190px')
 })
 
 test('manual zoom and fit choices survive fullscreen and hand off to a separate larger reader', async ({
@@ -1150,6 +1166,9 @@ test('manual zoom and fit choices survive fullscreen and hand off to a separate 
   await large.getByRole('button', { name: 'More actions' }).click()
   await large.getByRole('button', { name: 'Fit width' }).click()
   await large.getByRole('button', { name: 'Exit fullscreen' }).click()
+  await expect(large.getByRole('img')).toHaveCSS('width', '402.5px')
+  await large.getByRole('button', { name: 'More actions' }).click()
+  await large.getByRole('button', { name: 'Fit width' }).click()
   await expect(large.getByRole('img')).toHaveCSS('width', '700px')
   await page.getByRole('button', { name: 'Switch reader' }).click()
   await expect(canvas).toHaveCSS('width', '322px')
@@ -1262,7 +1281,7 @@ test('a zoom step uses the selected fit while the previous canvas is still visib
   await expect(canvas).toHaveCSS('height', '150px')
 })
 
-test('menu dismissal and a double tap leave a compact reader inline', async ({ page }) => {
+test('a page tap dismisses More actions and preserves the inline reader', async ({ page }) => {
   await page.goto('/?handbook&tap')
   const reader = page.getByRole('region', { name: 'Handbook' })
   await expect(reader.getByRole('img')).toBeVisible()
@@ -1275,12 +1294,36 @@ test('menu dismissal and a double tap leave a compact reader inline', async ({ p
   await tap()
   await page.clock.runFor(500)
   await expect(more).toHaveAttribute('aria-expanded', 'false')
-  const expand = reader.getByRole('button', { name: 'Expand reader' })
-  await expect(expand).toBeVisible()
-  await tap()
-  await tap()
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a touch double tap leaves the reader inline', async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, 'Touch gesture')
+  await page.goto('/?handbook&tap')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  await expect(reader.getByRole('img')).toBeVisible()
+  await page.clock.install()
+  const point = { position: { x: 22, y: 110 } }
+  await reader.tap(point)
+  await reader.tap(point)
   await page.clock.runFor(500)
-  await expect(expand).toBeVisible()
+  await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a desktop page click enters native fullscreen within the pointer gesture', async ({
+  page,
+  hasTouch,
+}) => {
+  test.skip(hasTouch, 'Desktop pointer gesture')
+  await page.goto('/?handbook&tap')
+  const reader = page.getByRole('region', { name: 'Handbook' })
+  const canvas = reader.getByRole('img')
+  await expect(canvas).toHaveCSS('width', '322px')
+  // A paused clock makes a timer-delayed request distinguishable even in Chromium.
+  await page.clock.install({ time: new Date('2025-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2025-01-01T00:00:01Z'))
+  await canvas.click({ position: { x: 22, y: 40 }, force: true })
+  await expect.poll(() => reader.evaluate((el) => document.fullscreenElement === el)).toBe(true)
 })
 
 test('mouse users can select a word when tap-to-expand is on', async ({ page }) => {
