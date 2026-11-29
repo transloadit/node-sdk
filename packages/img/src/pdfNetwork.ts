@@ -15,6 +15,7 @@ interface NetworkOptions {
   getRenew: () => RenewPdf | undefined
   renewFirst?: 'expired' | 'forbidden'
   timeoutMs?: number
+  progress?: () => void
   signal: AbortSignal
   fail: (reason: DocumentPreviewReason) => void
 }
@@ -187,6 +188,7 @@ export async function openPdfNetwork(options: NetworkOptions): Promise<{
               controller.close()
               return
             }
+            if (chunk.value.byteLength) options.progress?.()
             size += chunk.value.byteLength
             if (rangeLength !== undefined && size > rangeLength)
               throw new DocumentPreviewError('network')

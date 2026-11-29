@@ -1,5 +1,11 @@
 # @transloadit/viewer
 
+## 0.4.0
+
+### Minor Changes
+
+- e94bf5a: Keep PDF page and zoom on retry, time out stalled rendering, and add responsive controls, fullscreen reading, wheel navigation and controlled page selection. Show RTF on light paper by default including when the host supplies `colorScheme` or `rtfColors`. Set `rtfAppearance="theme"` to apply that palette, replace authored highlights and remap low-contrast text. Scroll wide Markdown tables within the preview.
+
 ## 0.3.0
 
 ### Minor Changes
