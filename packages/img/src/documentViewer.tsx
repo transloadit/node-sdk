@@ -144,7 +144,7 @@ function RichText({
   return (
     <iframe
       data-tl-viewer="rtf"
-      style={scheme === 'paper' ? { colorScheme: 'light', backgroundColor: 'white' } : undefined}
+      data-paper={scheme === 'paper' || undefined}
       srcDoc={result.html}
       sandbox=""
       referrerPolicy="no-referrer"

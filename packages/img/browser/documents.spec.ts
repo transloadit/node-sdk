@@ -143,6 +143,7 @@ const test = base.extend({
     const assets = new Map(
       outputFiles.map((file) => [basename(file.path), Buffer.from(file.contents)]),
     )
+    assets.set('host.css', Buffer.from('[hidden] { display: none !important }'))
     assets.set(
       'assets/transloadit-viewer/pdf.worker.min.mjs',
       await readFile(new URL(import.meta.resolve('@transloadit/viewer/pdf.worker.mjs'))),
@@ -173,7 +174,7 @@ const test = base.extend({
             'Content-Security-Policy': `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src ${fileOrigin}; font-src 'self'; style-src 'self'${req.url.includes('rich') && !req.url.includes('strict') ? " 'unsafe-inline'" : ''}; frame-src ${fileOrigin}; base-uri 'none'`,
           })
           .end(
-            '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>',
+            '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><link rel="stylesheet" href="/host.css"><div id="root"></div><script type="module" src="/fixture.js"></script>',
           )
         return
       }
@@ -467,6 +468,7 @@ test('a failed page jump retains the requested page, zoom and controls through r
   const status = reader.getByRole('status')
   await expect(status).toContainText('Page 1 of 5')
   const fitted = await status.textContent()
+  await reader.getByRole('button', { name: 'More actions' }).click()
   await reader.getByRole('button', { name: 'Zoom in' }).click()
   await expect(status).not.toHaveText(fitted ?? '')
   const zoomed = await status.textContent()
@@ -486,7 +488,25 @@ test('a failed page jump retains the requested page, zoom and controls through r
   await expect(retry).toBeVisible()
   await expect(input).toHaveValue('2')
   await expect(status).toHaveText(zoomed.replace('Page 1', 'Page 2'))
+  let resume = () => {}
+  const response = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  await page.route(
+    '**/ranges/old',
+    async (route) => {
+      await response
+      await route.continue()
+    },
+    { times: 1 },
+  )
   await retry.click()
+  try {
+    await expect(status).toHaveText('Loading PDF…')
+    await expect(reader.getByRole('img')).toHaveCount(0)
+  } finally {
+    resume()
+  }
   await expect(reader.getByRole('img', { name: 'PDF page 2' })).toBeVisible()
   await expect(status).toHaveText(zoomed.replace('Page 1', 'Page 2'))
 })
@@ -594,6 +614,36 @@ test('a 390px reader shows one toolbar row and sizes landscape slides to the pag
   await expect(nav.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
 })
 
+test('all toolbar controls fit a 322px reader under a host hidden reset', async ({ page }) => {
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => {
+    el.style.width = '322px'
+  })
+  const nav = reader.getByRole('navigation')
+  const previous = nav.getByRole('button', { name: 'Previous page' })
+  const more = nav.getByRole('button', { name: 'More actions' })
+  await expect(previous.getByText('‹')).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Next page' }).getByText('›')).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Expand reader' }).getByText('⛶')).toBeVisible()
+  await expect(more.getByText('⋯')).toBeVisible()
+  const buttons = await nav.getByRole('button').all()
+  const bounds = await nav.boundingBox()
+  if (!bounds) throw new Error('Missing toolbar')
+  for (const control of [...buttons, nav.getByRole('spinbutton')]) {
+    const box = await control.boundingBox()
+    if (!box) throw new Error('Missing toolbar control')
+    expect(box.width).toBeGreaterThanOrEqual(44)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    expect(box.y + box.height / 2).toBeCloseTo(bounds.y + bounds.height / 2, 0)
+    expect(box.x).toBeGreaterThanOrEqual(bounds.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + 322)
+  }
+  await more.click()
+  await expect(nav.getByRole('button', { name: 'Zoom in' })).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Zoom out' })).toBeVisible()
+})
+
 for (const fallback of [false, true]) {
   test(`expands the reader and restores focus on Escape (fallback ${fallback})`, async ({
     page,
@@ -601,6 +651,9 @@ for (const fallback of [false, true]) {
     if (fallback)
       await page.addInitScript(() => {
         Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined })
+        HTMLElement.prototype.hidePopover = () => {
+          throw new Error('Popover already dismissed')
+        }
       })
     await page.goto('/')
     const reader = page.getByRole('region', { name: 'Lecture slides' })
@@ -617,11 +670,76 @@ for (const fallback of [false, true]) {
       })
       await expect(reader.getByRole('button', { name: 'Exit fullscreen' })).toBeFocused()
     }
+    const more = reader.getByRole('button', { name: 'More actions' })
+    await more.click()
+    await reader.getByRole('button', { name: 'Fit page' }).focus()
+    await page.keyboard.press('Escape')
+    await expect(more).toBeFocused()
+    await expect(more).toHaveAttribute('aria-expanded', 'false')
+    await expect(
+      reader.getByRole('button', { name: 'Exit fullscreen', pressed: true }),
+    ).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(expand).toBeFocused()
+    const hostButton = page.getByRole('button', { name: 'Switch version' })
+    await hostButton.focus()
+    await expect(hostButton).toBeFocused()
     await expect(reader.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
   })
 }
+
+test('a fullscreen request resolving after detachment leaves the reader collapsed', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const expand = page.getByRole('button', { name: 'Expand reader' })
+  await expand.evaluate(async (button) => {
+    const reader = button.closest('section')
+    const parent = reader?.parentElement
+    if (!reader || !parent || !(button instanceof HTMLButtonElement))
+      throw new Error('Missing reader')
+    reader.requestFullscreen = () => {
+      reader.remove()
+      return Promise.resolve()
+    }
+    button.click()
+    await new Promise(requestAnimationFrame)
+    parent.prepend(reader)
+  })
+  await expect(expand).toHaveAttribute('aria-pressed', 'false')
+})
+
+test.describe('host dialog wheel scrolling', () => {
+  // Playwright can send native wheel input to WebKit in desktop mode.
+  test.use({ isMobile: false })
+
+  test('wheel scrolling over a focused fitted page scrolls the host dialog', async ({ page }) => {
+    await page.goto('/?focus')
+    const reader = page.getByRole('region', { name: 'Lecture slides' })
+    const slide = reader.getByRole('img', { name: 'PDF page 1' })
+    await expect(slide).toBeVisible()
+    await reader.evaluate((el) => {
+      const root = el.parentElement
+      if (!root) throw new Error('Missing reader root')
+      const dialog = document.createElement('dialog')
+      dialog.style.height = '300px'
+      dialog.style.width = '340px'
+      dialog.style.overflowY = 'auto'
+      document.body.append(dialog)
+      dialog.append(root)
+      root.style.paddingBottom = '600px'
+      dialog.showModal()
+    })
+    await reader.focus()
+    await expect(reader).toBeFocused()
+    await reader.getByText('Lecture notes', { exact: true }).hover()
+    await page.mouse.wheel(0, 90)
+    await expect
+      .poll(() => page.getByRole('dialog').evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(0)
+    await expect(reader.getByRole('spinbutton')).toHaveValue('1')
+  })
+})
 
 test('fits the remaining container height and turns a wheel gesture at the page edge', async ({
   page,
@@ -660,6 +778,60 @@ test('fits the remaining container height and turns a wheel gesture at the page 
   }).toPass({ timeout: 3000 })
 })
 
+test('a fresh edge gesture turns one page and trackpad momentum cannot turn another', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await page.goto('/?ranges&start=3')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '120px'))
+  await expect(reader.getByRole('img', { name: 'PDF page 3' })).toBeVisible()
+  const input = reader.getByRole('spinbutton')
+  const viewport = reader.locator('.tl-pdf-viewport')
+  const startOutside = await viewport.evaluate((el) => {
+    const init = { bubbles: true, cancelable: true, deltaY: 60 }
+    el.scrollTop = el.scrollHeight
+    document.dispatchEvent(new WheelEvent('wheel', init))
+    return el.dispatchEvent(new WheelEvent('wheel', init))
+  })
+  expect(startOutside).toBe(true)
+  await expect(input).toHaveValue('3')
+
+  // A pause separates physical gestures. Within one flick the browser can reach the
+  // bottom and deliver many more wheel events, even after a replacement page paints.
+  await delay(250)
+  const reachedEdge = await viewport.evaluate((el) => {
+    const init = { bubbles: true, cancelable: true, deltaY: 60 }
+    el.scrollTop = 0
+    el.dispatchEvent(new WheelEvent('wheel', init))
+    el.scrollTop = el.scrollHeight
+    return el.dispatchEvent(new WheelEvent('wheel', init))
+  })
+  expect(reachedEdge).toBe(true)
+  await expect(input).toHaveValue('3')
+
+  await delay(250)
+  const momentum = await viewport.evaluate((el) => {
+    const wheel = () =>
+      el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 60 }))
+    wheel()
+    return window.setInterval(wheel, 16)
+  })
+  try {
+    await expect(reader.getByRole('img', { name: 'PDF page 4' })).toBeVisible()
+    const continuation = await viewport.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return el.dispatchEvent(
+        new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 60 }),
+      )
+    })
+    expect(continuation).toBe(true)
+    await expect(input).toHaveValue('4')
+  } finally {
+    await page.evaluate((id) => clearInterval(id), momentum)
+  }
+})
+
 test('fit page respects a clipping dialog around an auto-height reader', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 })
   await page.goto('/')
@@ -667,14 +839,19 @@ test('fit page respects a clipping dialog around an auto-height reader', async (
   await reader.evaluate((el) => {
     const parent = el.parentElement
     if (!parent) throw new Error('Missing dialog')
-    parent.style.maxHeight = '255px'
-    parent.style.overflow = 'auto'
+    parent.style.overflow = 'hidden'
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.style.maxHeight = '255px'
+    dialog.style.overflow = 'auto'
+    parent.before(dialog)
+    dialog.append(parent)
   })
   await reader.getByRole('button', { name: 'Fit page' }).click()
   await expect
     .poll(() =>
       reader.getByRole('img').evaluate((el) => {
-        const dialog = el.closest('section')?.parentElement
+        const dialog = el.closest('[role="dialog"]')
         if (!dialog) throw new Error('Missing dialog')
         return Math.abs(el.getBoundingClientRect().bottom - dialog.getBoundingClientRect().bottom)
       }),
@@ -764,6 +941,16 @@ test('a wide Markdown table scrolls independently and keeps ordinary words intac
   await page.keyboard.press('Tab')
   await expect(table.locator('..')).toBeFocused()
   await expect(table.getByRole('cell').first()).toHaveCSS('overflow-wrap', 'normal')
+  for (const token of ['none', 'string']) {
+    const code = table.getByText(token, { exact: true }).first()
+    expect(
+      await code.evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        return range.getClientRects().length
+      }),
+    ).toBe(1)
+  }
   expect(
     await table.evaluate((el) => {
       const container = el.parentElement
@@ -779,6 +966,7 @@ test('paper remains a light reading surface with a strict host style CSP', async
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/?rich&strict')
   const frame = page.getByTitle('Paper letter')
+  expect(await frame.getAttribute('style')).toBeNull()
   await expect(frame).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   await expect(frame).toHaveCSS('color-scheme', 'light')
   await expect(frame.contentFrame().getByText('Maroon', { exact: true })).toHaveCSS(

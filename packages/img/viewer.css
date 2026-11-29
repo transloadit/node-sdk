@@ -37,6 +37,10 @@
   width: 100%;
   border: 0;
 }
+[data-tl-viewer="rtf"][data-paper] {
+  background-color: white;
+  color-scheme: light;
+}
 [data-tl-markdown] :is(h1, h2, h3, h4, h5, h6) {
   margin-block: 1.2em 0.4em;
   font-weight: var(--tl-viewer-heading-weight, 650);
@@ -172,6 +176,10 @@
   margin-inline: auto;
   background: white;
 }
+/* An inline canvas leaves a baseline gap that makes even a fitted page scroll. */
+.tl-pdf-sheet > canvas {
+  display: block;
+}
 [data-tl-viewer="pdf"][data-expanded] {
   position: fixed;
   inset: 0;
@@ -191,7 +199,7 @@
   }
   [data-tl-viewer="pdf"] nav :is(button, input) {
     box-sizing: border-box;
-    min-width: 0;
+    min-inline-size: 44px;
   }
   [data-tl-viewer="pdf"] nav > button {
     width: 44px;
@@ -241,4 +249,7 @@
 }
 [data-tl-markdown] :not(pre) > code {
   overflow-wrap: anywhere;
+}
+[data-tl-markdown] :is(th, td) code {
+  overflow-wrap: break-word;
 }

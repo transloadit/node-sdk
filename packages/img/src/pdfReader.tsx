@@ -91,23 +91,6 @@ function clampPage(value: number | undefined, count?: number): number {
   )
 }
 
-function hostCanScroll(element: HTMLElement, delta: number): boolean {
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    if (
-      parent !== document.scrollingElement &&
-      !['auto', 'scroll', 'overlay'].includes(getComputedStyle(parent).overflowY)
-    )
-      continue
-    if (
-      delta < 0
-        ? parent.scrollTop > 0
-        : parent.scrollTop + parent.clientHeight < parent.scrollHeight - 1
-    )
-      return true
-  }
-  return false
-}
-
 function Action({
   name,
   icon,
@@ -118,7 +101,7 @@ function Action({
 }): ReactNode {
   return (
     <button type="button" aria-label={name} title={name} {...props}>
-      <span hidden className="tl-pdf-icon" aria-hidden="true">
+      <span className="tl-pdf-icon" aria-hidden="true">
         {icon}
       </span>
       <span className="tl-pdf-label">{name}</span>
@@ -245,7 +228,8 @@ export function PdfReader({
     if (!fitPage || !element) return
     // A scrollable dialog or sidebar can clip an otherwise auto-height reader.
     let root = element.parentElement
-    while (root && getComputedStyle(root).overflowY === 'visible') root = root.parentElement
+    while (root && !['auto', 'scroll', 'overlay'].includes(getComputedStyle(root).overflowY))
+      root = root.parentElement
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry) return
@@ -281,51 +265,61 @@ export function PdfReader({
     return () => clearTimeout(editTimer.current)
   }, [number])
 
-  const wheel = useRef({ last: Number.NEGATIVE_INFINITY, turned: false, distance: 0 })
+  const wheel = useRef({ last: Number.NEGATIVE_INFINITY, direction: 0, distance: 0 })
   useEffect(() => {
     const element = viewport.current
     if (!element || !count || reason || (page !== undefined && !onPageChange)) return
-    function scroll(event: WheelEvent): void {
-      if (!element || event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
-      // A fitted page has no native scrolling surface. Leave a passing host scroll alone
-      // until the reader has focus, while an overflowing page can always turn at its edge.
+    const gesture = wheel.current
+    // A gesture can start on the host and continue over the reader. Only the viewport
+    // needs a cancelable listener; observe the rest of the document passively.
+    const outside = (event: WheelEvent): void => {
+      if (event.composedPath().includes(element)) return
+      gesture.last = event.timeStamp
+      gesture.direction = 0
+    }
+    const scroll = (event: WheelEvent): void => {
+      const fresh = event.timeStamp - gesture.last > 180
+      gesture.last = event.timeStamp
+      const direction = Math.sign(event.deltaY)
+      const atEdge =
+        element.scrollHeight - element.clientHeight > 1 &&
+        (direction > 0
+          ? element.scrollTop + element.clientHeight >= element.scrollHeight - 1
+          : element.scrollTop <= 1)
       if (
-        element.scrollHeight <= element.clientHeight &&
-        !expanded &&
-        !reader.current?.contains(document.activeElement) &&
-        hostCanScroll(element, event.deltaY)
-      )
-        return
-      const gesture = wheel.current
-      const now = performance.now()
-      if (now - gesture.last > 180) {
-        gesture.turned = false
-        gesture.distance = 0
-      }
-      gesture.last = now
-      const down = event.deltaY > 0
-      // Ignore the tail of one trackpad gesture, including on pages that fit without scrolling.
-      if (gesture.turned) {
-        event.preventDefault()
+        !atEdge ||
+        event.defaultPrevented ||
+        !event.cancelable ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        Math.abs(event.deltaX) >= Math.abs(event.deltaY) ||
+        (direction > 0 ? number === count : number === 1)
+      ) {
+        gesture.direction = 0
         return
       }
-      const atEdge = down
-        ? element.scrollTop + element.clientHeight >= element.scrollHeight - 1
-        : element.scrollTop <= 1
-      if (!atEdge || (down ? number >= (count ?? 1) : number <= 1)) {
+      if (fresh) {
+        gesture.direction = direction
         gesture.distance = 0
+      }
+      if (gesture.direction !== direction) {
+        gesture.direction = 0
         return
       }
       event.preventDefault()
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1
-      gesture.distance += event.deltaY * unit
-      if (Math.abs(gesture.distance) < 24) return
-      gesture.turned = true
-      go(number + (down ? 1 : -1))
+      gesture.distance += Math.abs(event.deltaY) * unit
+      if (gesture.distance < 24) return
+      gesture.direction = 0
+      go(number + direction)
     }
+    document.addEventListener('wheel', outside, { capture: true, passive: true })
     element.addEventListener('wheel', scroll, { passive: false })
-    return () => element.removeEventListener('wheel', scroll)
-  }, [count, reason, go, number, expanded, page, onPageChange])
+    return () => {
+      document.removeEventListener('wheel', outside, true)
+      element.removeEventListener('wheel', scroll)
+    }
+  }, [count, reason, go, number, page, onPageChange])
 
   useEffect(() => {
     if (!menu) return
@@ -358,25 +352,32 @@ export function PdfReader({
   }, [expanded])
 
   const leave = useCallback(() => {
-    if (document.fullscreenElement === reader.current)
+    if (reader.current && document.fullscreenElement === reader.current) {
+      // Restore focus on fullscreenchange, once the host is interactive again.
       void document.exitFullscreen().catch(() => {})
-    if (reader.current?.hasAttribute('popover')) {
-      reader.current.hidePopover?.()
-      reader.current.removeAttribute('popover')
+      return
     }
+    // Removing the attribute closes the popover even if the imperative API is unavailable.
+    reader.current?.removeAttribute('popover')
+    setMenu(false)
     setExpanded(false)
     expand.current?.focus({ preventScroll: true })
   }, [])
   useEffect(() => {
-    if (!expanded) return
+    if (!expanded && !menu) return
     const onChange = (): void => {
-      if (!document.fullscreenElement) leave()
+      if (expanded && !document.fullscreenElement) leave()
     }
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
+      if (!expanded && !(event.target instanceof Node && reader.current?.contains(event.target)))
+        return
       event.preventDefault()
       event.stopPropagation()
-      leave()
+      if (menu) {
+        setMenu(false)
+        more.current?.focus({ preventScroll: true })
+      } else leave()
     }
     document.addEventListener('fullscreenchange', onChange)
     document.addEventListener('keydown', onKey, true)
@@ -384,7 +385,7 @@ export function PdfReader({
       document.removeEventListener('fullscreenchange', onChange)
       document.removeEventListener('keydown', onKey, true)
     }
-  }, [expanded, leave])
+  }, [expanded, leave, menu])
   async function toggleExpanded(): Promise<void> {
     if (expanded) return leave()
     const element = reader.current
@@ -403,12 +404,14 @@ export function PdfReader({
         fallback()
       }
     } else fallback()
+    if (!element.isConnected) return
     setExpanded(true)
     expand.current?.focus({ preventScroll: true })
   }
   function retry(): void {
     if (invalidUrl) return
     reader.current?.focus({ preventScroll: true })
+    setPainted(undefined)
     firstPaint.current = false
     pending.current = true
     setRenewFirst(
@@ -442,13 +445,6 @@ export function PdfReader({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: The reader accepts keyboard page navigation.
       tabIndex={0}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && menu) {
-          event.preventDefault()
-          event.stopPropagation()
-          setMenu(false)
-          more.current?.focus()
-          return
-        }
         if (
           !count ||
           reason ||
@@ -530,18 +526,6 @@ export function PdfReader({
             onClick={() => go(number + 1)}
           />
           <Action
-            name={labels?.zoomOut ?? 'Zoom out'}
-            icon="−"
-            disabled={!!reason || zoom <= 0.25}
-            onClick={() => magnify(0.8)}
-          />
-          <Action
-            name={labels?.zoomIn ?? 'Zoom in'}
-            icon="+"
-            disabled={!!reason || zoom >= 4}
-            onClick={() => magnify(1.25)}
-          />
-          <Action
             ref={expand}
             name={expandName}
             icon={expanded ? '⤡' : '⛶'}
@@ -550,7 +534,6 @@ export function PdfReader({
           />
           <Action
             ref={more}
-            hidden
             aria-controls={actionsId}
             className="tl-pdf-more"
             name={labels?.more ?? 'More actions'}
@@ -559,6 +542,12 @@ export function PdfReader({
             onClick={() => setMenu(!menu)}
           />
           <div id={actionsId} className="tl-pdf-actions" data-open={menu || undefined}>
+            <button type="button" disabled={!!reason || zoom <= 0.25} onClick={() => magnify(0.8)}>
+              {labels?.zoomOut ?? 'Zoom out'}
+            </button>
+            <button type="button" disabled={!!reason || zoom >= 4} onClick={() => magnify(1.25)}>
+              {labels?.zoomIn ?? 'Zoom in'}
+            </button>
             <button
               type="button"
               disabled={!!reason}

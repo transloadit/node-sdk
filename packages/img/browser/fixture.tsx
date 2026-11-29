@@ -29,8 +29,12 @@ function Fixture() {
     const bytes = new TextEncoder().encode(
       String.raw`{\rtf1\ansi{\colortbl;\red128\green0\blue0;\red255\green255\blue0;\red136\green136\blue136;\red137\green137\blue137;}\cf1 Maroon\par\cf2 Yellow\par\cf3 Below threshold\par\cf4 Above threshold}`,
     ).buffer
-    const columns = Array.from({ length: 12 }, (_, index) => `Column${index}`)
-    const markdown = [columns, columns.map(() => '---'), columns.map(() => 'Default')]
+    const columns = Array.from({ length: 12 }, () => 'T')
+    const markdown = [
+      columns,
+      columns.map(() => '---'),
+      columns.map((_, index) => (index % 2 ? '`string`' : '`none`')),
+    ]
       .map((cells) => cells.join('|'))
       .join('\n')
     return (
