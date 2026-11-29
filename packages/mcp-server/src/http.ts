@@ -60,6 +60,7 @@ export type TransloaditMcpHttpHandler = ((
 const defaultPath = '/mcp'
 const maxPublicBodyBytes = 128 * 1024
 const publicRateLimitTimeoutMs = 2_000
+const publicUnavailable = 'Public MCP is temporarily unavailable.'
 
 function sendRpcError(res: ServerResponse, status: number, code: number, message: string): void {
   res.statusCode = status
@@ -86,7 +87,7 @@ async function admitPublicPost(
   let diagnostic: string
   try {
     const retryAfter = await Promise.race([check(req, controller.signal), cancelled])
-    if (res.destroyed) return false
+    if (res.destroyed || res.writableEnded) return false
     if (!controller.signal.aborted && retryAfter === null) return true
     if (
       !controller.signal.aborted &&
@@ -106,9 +107,9 @@ async function admitPublicPost(
     pendingChecks.delete(controller)
     res.off('close', abort)
   }
-  if (!res.destroyed) {
+  if (!res.destroyed && !res.writableEnded) {
     logger.warn('Public MCP rate limit check unavailable: %s', diagnostic)
-    sendRpcError(res, 503, -32000, 'Public MCP is temporarily unavailable.')
+    sendRpcError(res, 503, -32000, publicUnavailable)
   }
   return false
 }
@@ -121,6 +122,8 @@ export function createTransloaditMcpHttpHandler(
     server: Awaited<ReturnType<typeof createTransloaditMcpServer>>
   }>()
   const pendingChecks = new Set<AbortController>()
+  const publicResponses = new Set<ServerResponse>()
+  let publicClosing = false
   const logger = (options.logger ?? getDiagnosticsLogger()).nest('http')
   assertHttpOptions(options)
   const expectedPath = options.path ?? defaultPath
@@ -258,14 +261,17 @@ export function createTransloaditMcpHttpHandler(
       return
     }
 
-    if (
-      publicRequest &&
-      checkPublicRateLimit &&
-      !(await admitPublicPost(req, res, checkPublicRateLimit, pendingChecks, logger))
-    ) {
-      return
+    if (publicRequest && checkPublicRateLimit) {
+      if (publicClosing) {
+        res.setHeader('Connection', 'close')
+        sendRpcError(res, 503, -32000, publicUnavailable)
+        return
+      }
+      publicResponses.add(res)
+      res.once('close', () => publicResponses.delete(res))
+      if (!(await admitPublicPost(req, res, checkPublicRateLimit, pendingChecks, logger))) return
     }
-    if (res.destroyed) return
+    if (res.destroyed || res.writableEnded) return
     const maxBytes = publicRequest
       ? (publicMaxRequestBodyBytes ?? maxPublicBodyBytes)
       : resolveMaxRequestBodyBytes(options)
@@ -273,7 +279,7 @@ export function createTransloaditMcpHttpHandler(
       if (publicRequest && req.destroyed && !req.complete) return null
       throw error
     })
-    if (rawBody === null || res.destroyed) return
+    if (rawBody === null || res.destroyed || res.writableEnded) return
     if (rawBody === undefined) {
       sendBodyTooLarge(res, maxBytes)
       return
@@ -296,12 +302,11 @@ export function createTransloaditMcpHttpHandler(
       void server.close()
     }
     res.on('close', cleanupActiveRequest)
-    await server.connect(transport)
-
     try {
-      await handle(req, res, parsedBody)
+      await server.connect(transport)
+      if (!res.destroyed && !res.writableEnded) await handle(req, res, parsedBody)
     } catch {
-      if (!res.headersSent) {
+      if (!res.destroyed && !res.headersSent) {
         res.statusCode = 500
         res.end('Internal Server Error')
       }
@@ -311,7 +316,17 @@ export function createTransloaditMcpHttpHandler(
   }) as TransloaditMcpHttpHandler
 
   handler.close = async () => {
+    publicClosing = true
     for (const check of pendingChecks) check.abort()
+    for (const response of publicResponses) {
+      if (response.destroyed || response.writableEnded) continue
+      if (response.headersSent) {
+        response.destroy()
+      } else {
+        response.setHeader('Connection', 'close')
+        sendRpcError(response, 503, -32000, publicUnavailable)
+      }
+    }
     await Promise.all(
       Array.from(activeRequests, async (activeRequest) => {
         activeRequests.delete(activeRequest)

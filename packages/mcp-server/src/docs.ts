@@ -228,6 +228,8 @@ export async function searchPublicTransloaditDocs(
     )
   }
 
+  // The shared request uses the upstream deadline so one caller's departure cannot cancel it
+  // for the other callers waiting for the same results.
   const request = searchTransloaditDocs(query, section, limit)
   publicSearchInFlight.set(key, request)
   try {

@@ -45,6 +45,7 @@ import {
   searchTransloaditDocs,
 } from './docs.ts'
 import { buildBearerChallenge, extractBearerToken } from './http-helpers.ts'
+import { parseJson } from './json.ts'
 import { buildRedactor, getDiagnosticsLogger } from './logger.ts'
 import { assertServerOptions } from './options.ts'
 import { mirrorSecuritySchemes } from './tool-list.ts'
@@ -273,7 +274,12 @@ const publicRobotHelpInputSchema = getRobotHelpInputSchema.extend({
       'Request help for at most five Robots at a time.',
     )
     .optional(),
-  robot_names: z.array(z.string().max(64)).max(5).optional(),
+  robot_names: z
+    .array(z.unknown())
+    .max(5)
+    .pipe(z.array(z.string().max(64)))
+    .meta({ items: { type: 'string', maxLength: 64 } })
+    .optional(),
 })
 
 const robotHelpOutputSchema = z.object({
@@ -465,6 +471,8 @@ const toLintIssue = (issue: LintAssemblyInstructionsResult['issues'][number]): L
   hint: issue.desc && issue.desc !== issue.summary ? issue.desc : undefined,
 })
 
+const publicLintDiagnosticBytes = 32 * 1024
+
 function publicLintInputFitsBudget(instructions: string | object, fix: boolean): boolean {
   let source: string
   try {
@@ -495,10 +503,24 @@ function publicLintInputFitsBudget(instructions: string | object, fix: boolean):
   return true
 }
 
+function publicLintInputError(instructions: string | object, fix: boolean): string | undefined {
+  if (!publicLintInputFitsBudget(instructions, fix)) {
+    return fix
+      ? 'Public lint fixes require simple Instructions of at most 8 KiB. Retry without return_fixed.'
+      : 'The Instructions exceed the public lint size or complexity limit.'
+  }
+  // Reject malformed strings before invoking the syntax diagnostic formatter. Keep the original
+  // source for valid JSON so the linter can still report duplicate properties.
+  if (typeof instructions === 'string' && parseJson(instructions) === undefined) {
+    return 'The Instructions are not valid JSON.'
+  }
+  return undefined
+}
+
 function publicLintIssues(issues: LintAssemblyInstructionsResult['issues']): LintIssueOutput[] {
   const result: LintIssueOutput[] = []
   // The tool includes the array in both structuredContent and the text fallback.
-  let remaining = 32 * 1024 - 2
+  let remaining = publicLintDiagnosticBytes - 2
   for (const issue of issues) {
     const output = toLintIssue(issue)
     remaining -= Buffer.byteLength(JSON.stringify(output)) + 1
@@ -1560,7 +1582,10 @@ export const createTransloaditMcpServer = (
     lintAssemblyInputSchema,
     options.publicOnly ? publicLintAssemblyOutputSchema : lintAssemblyOutputSchema,
     async ({ instructions, strict, return_fixed }) => {
-      if (options.publicOnly && !publicLintInputFitsBudget(instructions, return_fixed ?? false)) {
+      const inputError = options.publicOnly
+        ? publicLintInputError(instructions, return_fixed ?? false)
+        : undefined
+      if (inputError) {
         return buildToolResponse(
           {
             status: 'error',
@@ -1568,9 +1593,7 @@ export const createTransloaditMcpServer = (
               {
                 path: 'instructions',
                 severity: 'error',
-                message: return_fixed
-                  ? 'Public lint fixes require simple Instructions of at most 8 KiB. Retry without return_fixed.'
-                  : 'The Instructions exceed the public lint size or complexity limit.',
+                message: inputError,
               },
             ],
           },
@@ -1584,6 +1607,7 @@ export const createTransloaditMcpServer = (
         assemblyInstructions,
         fix: return_fixed ?? false,
         fatal: strict ? 'warning' : 'error',
+        ...(options.publicOnly ? { maxDiagnosticBytes: publicLintDiagnosticBytes } : {}),
       })
 
       const issues = options.publicOnly
@@ -1593,7 +1617,9 @@ export const createTransloaditMcpServer = (
         status: result.success ? 'ok' : 'error',
         linting_issues: issues,
       }
-      if (issues.length < result.issues.length) payload.linting_issues_truncated = true
+      if (result.diagnosticsTruncated || issues.length < result.issues.length) {
+        payload.linting_issues_truncated = true
+      }
 
       if (return_fixed && result.fixedInstructions) {
         payload.normalized_instructions = safeJsonParse(result.fixedInstructions)
@@ -2418,7 +2444,10 @@ export const createTransloaditMcpServer = (
       // Steps written from this help are linted before they run.
       const robotHelpNextSteps =
         robots.length > 0 ? ['transloadit_lint_assembly_instructions'] : undefined
-      if (prefersSingle) {
+      if (
+        prefersSingle &&
+        (!options.publicOnly || (requested.length === 1 && robots.length === 1))
+      ) {
         return buildToolResponse({
           status: 'ok',
           robot: robots[0],
@@ -2545,6 +2574,7 @@ export const createTransloaditMcpServer = (
   )
 
   if (options.publicOnly) {
+    server.server.registerCapabilities({ tools: { listChanged: false } })
     mirrorSecuritySchemes(server)
     return server
   }

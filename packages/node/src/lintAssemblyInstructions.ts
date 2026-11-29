@@ -2,7 +2,7 @@ import type { HydratedLintIssue } from './alphalib/assembly-linter.lang.en.ts'
 import type { AssemblyInstructionsInput, StepsInput } from './alphalib/types/template.ts'
 import type { ResponseTemplateContent, TemplateContent } from './apiTypes.ts'
 
-import { hydrateLintIssues } from './alphalib/assembly-linter.lang.en.ts'
+import { hydrateLintIssue, hydrateLintIssues } from './alphalib/assembly-linter.lang.en.ts'
 import { applyFix, parseAndLint } from './alphalib/assembly-linter.ts'
 import { buildLintInput, unwrapStepsOnly } from './lintAssemblyInput.ts'
 
@@ -25,21 +25,37 @@ export interface LintAssemblyInstructionsInput {
    * Apply auto-fixes where possible and return the fixed JSON.
    */
   fix?: boolean
+  /** Limit the UTF-8 bytes of the JSON diagnostics array. The lint verdict still uses all issues. */
+  maxDiagnosticBytes?: number
 }
 
 export interface LintAssemblyInstructionsResult {
   success: boolean
   issues: HydratedLintIssue[]
+  /** True when the diagnostics byte budget omitted one or more issues. */
+  diagnosticsTruncated?: boolean
   fixedInstructions?: string
 }
 
 export async function lintAssemblyInstructions(
   options: LintAssemblyInstructionsInput,
 ): Promise<LintAssemblyInstructionsResult> {
-  const { assemblyInstructions, template, fix = false, fatal = 'error' } = options
+  const {
+    assemblyInstructions,
+    template,
+    fix = false,
+    fatal = 'error',
+    maxDiagnosticBytes,
+  } = options
 
   if (assemblyInstructions == null && template == null) {
     throw new Error('Provide assemblyInstructions or template content to lint.')
+  }
+  if (
+    maxDiagnosticBytes !== undefined &&
+    (!Number.isSafeInteger(maxDiagnosticBytes) || maxDiagnosticBytes < 2)
+  ) {
+    throw new Error('maxDiagnosticBytes must be a safe integer of at least 2 bytes.')
   }
 
   const { lintContent, wasStepsOnly, indent } = buildLintInput(assemblyInstructions, template)
@@ -56,14 +72,23 @@ export async function lintAssemblyInstructions(
     issues = await parseAndLint(fixedContent)
   }
 
-  const describedIssues = hydrateLintIssues(issues)
-  const fatalTypes = fatal === 'warning' ? new Set(['warning', 'error']) : new Set(['error'])
-  const success = !describedIssues.some((issue) => fatalTypes.has(issue.type))
+  const success = !issues.some((issue) => issue.type === 'error' || fatal === 'warning')
+  const describedIssues = maxDiagnosticBytes === undefined ? hydrateLintIssues(issues) : []
+  if (maxDiagnosticBytes !== undefined) {
+    let remaining = maxDiagnosticBytes - 2 // The enclosing brackets also count toward the budget.
+    for (const issue of issues) {
+      const described = hydrateLintIssue(issue)
+      remaining -= Buffer.byteLength(JSON.stringify(described)) + Number(describedIssues.length > 0)
+      if (remaining < 0) break
+      describedIssues.push(described)
+    }
+  }
 
   const result: LintAssemblyInstructionsResult = {
     success,
     issues: describedIssues,
   }
+  if (describedIssues.length < issues.length) result.diagnosticsTruncated = true
 
   if (fix) {
     result.fixedInstructions = wasStepsOnly ? unwrapStepsOnly(fixedContent, indent) : fixedContent

@@ -347,7 +347,7 @@ The JSON config accepts options including
 
 ### Public HTTP endpoint for embedders
 
-Pass `publicPath: '/mcp/public'` to `createTransloaditMcpHttpHandler()` to add a keyless path next to the existing authenticated endpoint. This option requires a `checkPublicRateLimit(request, signal)` callback. Return `null` to admit a POST or a positive safe integer in seconds to send HTTP 429. Honor the signal when a client disconnects, the handler shuts down, or the two-second check deadline expires. Failed or timed-out checks return HTTP 503. Configure this in the Node HTTP handler, where the callback can be supplied in code.
+Pass `publicPath: '/mcp/public'` to `createTransloaditMcpHttpHandler()` to add a keyless path next to the existing MCP endpoint. Configure OAuth (`resourceMetadataUrl`) or a static `mcpToken` for the existing path when exposing it, or route only the public path from your host. `publicPath` requires a `checkPublicRateLimit(request, signal)` callback. Return `null` to admit a POST or a positive safe integer in seconds to send HTTP 429. Honor the signal when a client disconnects, the handler shuts down, or the two-second check deadline expires. Failed or timed-out checks return HTTP 503. Configure this in the Node HTTP handler, where the callback can be supplied in code.
 
 The public endpoint defaults to Robot list, Robot help, and Assembly Instructions lint. These tools run locally with zero outbound HTTP. Set `publicDocsSearch: true` to add docs search against the fixed first-party Transloadit URL. Search has ten shared upstream slots. Apply a per-caller budget that leaves capacity for other callers.
 

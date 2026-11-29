@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'node:http'
 
 import { once } from 'node:events'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -113,6 +113,8 @@ test('connects using the SDK with no auth provider and keeps account capabilitie
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp/public`)))
     expect(client.getServerCapabilities()?.resources).toBeUndefined()
+    const card = await fetch(`${origin}/mcp/public/.well-known/mcp/server-card.json`)
+    expect(client.getServerCapabilities()?.tools).toEqual((await card.json()).capabilities.tools)
     expect((await client.listTools()).tools.map(({ name }) => name).sort()).toEqual(publicToolNames)
   } finally {
     await client.close()
@@ -175,18 +177,23 @@ test('fails closed when rate limiting fails and never applies that quota on /mcp
 })
 
 test('times out a stalled limiter and aborts its signal', async () => {
-  checkPublicRateLimit.mockImplementationOnce(() => new Promise(() => {}))
-  const response = await post(
-    rpc('tools/list'),
-    '/mcp/public',
-    undefined,
-    AbortSignal.timeout(3500),
-  )
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const started = Promise.withResolvers<AbortSignal>()
+  checkPublicRateLimit.mockImplementationOnce((_request, signal) => {
+    started.resolve(signal)
+    return new Promise(() => {})
+  })
+  const responsePromise = post(rpc('tools/list'))
+  const limitSignal = await started.promise
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(limitSignal.aborted).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  const response = await responsePromise
   expect(response.status).toBe(503)
-  expect(checkPublicRateLimit.mock.calls[0]?.[1].aborted).toBe(true)
+  expect(limitSignal.aborted).toBe(true)
 })
 
-test('aborts a pending limiter when the client disconnects or the handler closes', async () => {
+test('aborts a pending limiter when the client disconnects', async () => {
   const started = Promise.withResolvers<AbortSignal>()
   checkPublicRateLimit.mockImplementationOnce((_request, signal) => {
     started.resolve(signal)
@@ -198,17 +205,6 @@ test('aborts a pending limiter when the client disconnects or the handler closes
   abort.abort()
   await expect(request).rejects.toMatchObject({ name: 'AbortError' })
   await vi.waitFor(() => expect(limitSignal.aborted).toBe(true), { timeout: 1000 })
-
-  const closing = Promise.withResolvers<AbortSignal>()
-  checkPublicRateLimit.mockImplementationOnce((_request, signal) => {
-    closing.resolve(signal)
-    return new Promise(() => {})
-  })
-  const interrupted = post(rpc('tools/list'), '/mcp/public', undefined, AbortSignal.timeout(3500))
-  const closingSignal = await closing.promise
-  await http.close()
-  expect(closingSignal.aborted).toBe(true)
-  expect((await interrupted).status).toBe(503)
 })
 
 test('requires an explicit limiter and refuses overlapping routes or a raised body cap', () => {
@@ -282,9 +278,11 @@ test('omits tools that read a caller-selected URL or touch a Workspace', async (
 test('bounds Robot list and help for both accepted name formats', async () => {
   const list = await call('transloadit_list_robots', { limit: 101 })
   expect((await list.json()).result).toMatchObject({ isError: true })
+  const array = await call('transloadit_get_robot_help', { robot_names: Array(100).fill(null) })
+  const arrayReply = await array.text()
+  expect(JSON.parse(arrayReply).result).toMatchObject({ isError: true })
+  expect(Buffer.byteLength(arrayReply)).toBeLessThan(1024)
   const names = Array.from({ length: 6 }, () => '/image/resize')
-  const array = await call('transloadit_get_robot_help', { robot_names: names })
-  expect((await array.json()).result).toMatchObject({ isError: true })
   const client = new Client({ name: 'robot-help-test', version: '1' })
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp/public`)))
@@ -297,6 +295,14 @@ test('bounds Robot list and help for both accepted name formats', async () => {
     ).resolves.toMatchObject({
       isError: true,
       content: [{ text: expect.stringContaining('at most five Robots') }],
+    })
+    await expect(
+      client.callTool({
+        name: 'transloadit_get_robot_help',
+        arguments: { robot_name: '/missing/robot' },
+      }),
+    ).resolves.toMatchObject({
+      structuredContent: { status: 'ok', robots: [], not_found: ['/missing/robot'] },
     })
   } finally {
     await client.close()
@@ -383,7 +389,10 @@ test('rejects batches and oversized lint input', async () => {
 })
 
 test('rejects oversized public lint fixes without reducing the plain lint limit', async () => {
-  const instructions = { steps: { main: { robot: '/image/resize', text: 'a'.repeat(9 * 1024) } } }
+  const instructions = {
+    steps: { ':original': { robot: '/upload/handle' } },
+    fields: { note: 'a'.repeat(9 * 1024) },
+  }
   const fix = await call('transloadit_lint_assembly_instructions', {
     instructions,
     return_fixed: true,
@@ -394,7 +403,19 @@ test('rejects oversized public lint fixes without reducing the plain lint limit'
   })
   const lint = await call('transloadit_lint_assembly_instructions', { instructions })
   expect((await lint.json()).result.structuredContent).toMatchObject({
+    status: 'ok',
     linting_issues: expect.any(Array),
+  })
+})
+
+test('returns a short syntax diagnostic for malformed public JSON strings', async () => {
+  const lint = await call('transloadit_lint_assembly_instructions', { instructions: '{"steps":}' })
+  expect((await lint.json()).result).toMatchObject({
+    isError: true,
+    structuredContent: {
+      status: 'error',
+      linting_issues: [{ message: 'The Instructions are not valid JSON.' }],
+    },
   })
 })
 
@@ -410,3 +431,52 @@ test('bounds lint diagnostics while retaining the original failure status', asyn
   expect(result).toMatchObject({ status: 'error', linting_issues_truncated: true })
   expect(Buffer.byteLength(JSON.stringify(result.linting_issues))).toBeLessThanOrEqual(32 * 1024)
 })
+
+test('closes pending public admission and body reads and rejects new public POSTs', async () => {
+  const path = '/mcp/closing'
+  const checking = Promise.withResolvers<AbortSignal>()
+  const reading = Promise.withResolvers<void>()
+  const limiter = vi.fn((req: IncomingMessage, signal: AbortSignal) => {
+    if (req.headers['content-length']) {
+      req.once('data', () => reading.resolve())
+      return Promise.resolve(null)
+    }
+    checking.resolve(signal)
+    return new Promise<null>(() => {})
+  })
+  const handler = createTransloaditMcpHttpHandler({
+    publicPath: path,
+    checkPublicRateLimit: limiter,
+  })
+  const listener = createServer(handler)
+  listener.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const address = listener.address()
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP listener')
+  const url = `http://127.0.0.1:${address.port}${path}`
+  const waiting = request(url, { method: 'POST' })
+  const partial = request(url, { method: 'POST', headers: { 'content-length': '20' } })
+  const waitingReply = once(waiting, 'response')
+  const partialReply = once(partial, 'response')
+  waiting.write('{')
+  partial.write('{')
+  try {
+    const [signal] = await Promise.all([checking.promise, reading.promise])
+    await handler.close()
+    expect(signal.aborted).toBe(true)
+    const [admission, body] = await Promise.all([waitingReply, partialReply])
+    expect(admission[0].statusCode).toBe(503)
+    expect(body[0].statusCode).toBe(503)
+    admission[0].resume()
+    body[0].resume()
+    const denied = await fetch(url, { method: 'POST' })
+    expect(denied.status).toBe(503)
+    expect(limiter).toHaveBeenCalledTimes(2)
+  } finally {
+    waiting.destroy()
+    partial.destroy()
+    listener.closeAllConnections()
+    listener.close()
+    await handler.close()
+  }
+}, 3500)
