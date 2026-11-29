@@ -1,6 +1,6 @@
 {
   "name": "@transloadit/viewer",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Alpha: native responsive images from Transloadit Storage and Smart CDN Templates",
   "type": "module",
   "license": "MIT",
