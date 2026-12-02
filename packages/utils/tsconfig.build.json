@@ -1,4 +1,5 @@
 {
+  "references": [{ "path": "./tsconfig.catalog.json" }],
   "include": ["src"],
   "exclude": ["dist", "test"],
   "compilerOptions": {

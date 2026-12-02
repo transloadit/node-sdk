@@ -11,35 +11,22 @@ import {
 
 import { isOpaqueImageBackground, transparentImageBackground } from './imageBackground.ts'
 import { getStorageImageReference, snapshotImageSource } from './imageSource.ts'
+import {
+  assertSupportedStoragePreviewTemplate,
+  isVersionedStorageTemplate,
+  transloaditStoragePreviewTemplate,
+} from './storageTemplates.ts'
 
 export type { SignSmartCdnImageRequest, SmartCdnImageSignRequest } from '@transloadit/utils'
 
 export type { TransloaditImageSource } from './imageSource.ts'
 
-/** Signed Built-in used by default for Transloadit Storage previews. */
-export const transloaditStoragePreviewTemplate = 'builtin/storage-preview@0.0.4'
-/** Unsigned Built-in, served only under a server-declared public Storage prefix. */
-export const transloaditPublicStoragePreviewTemplate = 'builtin/public-preview@0.0.3'
-
-/** Storage Built-ins supported by this Viewer version use immutable asset/version inputs. */
-export function isVersionedStorageTemplate(template: string): boolean {
-  return (
-    template === transloaditStoragePreviewTemplate ||
-    template === transloaditPublicStoragePreviewTemplate
-  )
-}
-
-/** Reject unsupported Storage pins instead of treating them as path-based customer Templates. */
-export function assertSupportedStoragePreviewTemplate(template: string): void {
-  if (
-    /^builtin\/(?:storage|public)-preview(?:@|$)/.test(template) &&
-    !isVersionedStorageTemplate(template)
-  ) {
-    throw new TypeError(
-      'Remove the Storage preview template override to use the current Viewer default',
-    )
-  }
-}
+export {
+  assertSupportedStoragePreviewTemplate,
+  isVersionedStorageTemplate,
+  transloaditPublicStoragePreviewTemplate,
+  transloaditStoragePreviewTemplate,
+} from './storageTemplates.ts'
 
 /** A rendition resolver receives the snapshotted source as context for authorization routes. */
 export type ResolveTransloaditImage<Expiry extends number | undefined = number> = (
@@ -95,7 +82,7 @@ interface TransloaditImageModelConfiguration<Expiry extends number | undefined =
   formats?: StoragePreviewFormats
   /** Maximum candidate width, additionally bounded by the source and backend dimensions. */
   maximumWidth?: number
-  /** Trusted compatible signed Template. Defaults to `builtin/storage-preview@0.0.4`. */
+  /** Trusted compatible signed Template. Defaults to {@link transloaditStoragePreviewTemplate}. */
   template?: string
   /** Requested intrinsic candidate widths. Defaults to a conservative ladder up to the source. */
   widths?: readonly number[]

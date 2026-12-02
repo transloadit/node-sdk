@@ -20,6 +20,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./builtinTemplates": {
+      "types": "./dist/builtinTemplates/builtinTemplateCatalog.d.ts",
+      "default": "./dist/builtinTemplates/builtinTemplateCatalog.js"
+    },
     "./node": {
       "types": "./dist/node.d.ts",
       "default": "./dist/node.js"

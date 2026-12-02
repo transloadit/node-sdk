@@ -32,19 +32,25 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-test('the framework-neutral model sends the actual immutable reference', () => {
+test.each([
+  [undefined, 'builtin/storage-preview@0.0.4'],
+  ['builtin/file-preview@0.0.4', 'builtin/file-preview@0.0.4'],
+] as const)('signs the immutable reference with the selected preview (%s)', (template, expected) => {
   const sign = vi.fn(
     (_request: Parameters<Parameters<typeof createTransloaditImageModel>[1]>[0]) => '/preview.jpg',
   )
-  createTransloaditImageModel({ src: original, expiresAt: undefined }, sign)
+  createTransloaditImageModel({ src: original, expiresAt: undefined, template }, sign)
   expect(sign.mock.calls[0]?.[0]).toMatchObject({
     input: original.asset_id,
-    template: 'builtin/storage-preview@0.0.4',
+    template: expected,
     urlParams: { v: original.version_id },
   })
 })
 
 test.each([
+  'builtin/file-preview',
+  'builtin/file-preview@latest',
+  'builtin/file-preview@0.0.3',
   'builtin/storage-preview',
   'builtin/storage-preview@latest',
   'builtin/storage-preview@0.0.3',
