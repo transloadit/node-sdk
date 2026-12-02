@@ -37,6 +37,22 @@ function slideDeck(sparse = false, handbook = false): Buffer {
     const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>'
     objects.splice(2, objects.length - 2, ...Array<string>(125).fill(page))
     objects[4] = page.replace('595 842', '800 400')
+    const font = objects.length + 1
+    const content = [
+      '0.14 0.21 0.25 rg BT /F1 32 Tf 54 730 Td (Exhibition schedule) Tj ET',
+      '0.35 0.4 0.44 rg BT /F1 14 Tf 54 698 Td (Saturday, 12 December) Tj ET',
+      '0.65 0.69 0.70 RG 54 670 m 541 670 l S',
+      '0.14 0.21 0.25 rg BT /F1 16 Tf 54 624 Td (09:30     Gallery opens) Tj',
+      '0 -44 Td (11:00     Guided tour) Tj 0 -44 Td (14:00     Artist talk) Tj ET',
+    ].join('\n')
+    objects[2] = page.replace(
+      ' >>',
+      ` /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${font + 1} 0 R >>`,
+    )
+    objects.push(
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    )
     const kids = Array.from({ length: 125 }, (_, i) => `${i + 3} 0 R`).join(' ')
     objects[1] = `<< /Type /Pages /Kids [${kids}] /Count 125 >>`
   }
@@ -637,10 +653,14 @@ test('all toolbar controls fit a 322px reader under a host hidden reset', async 
   const nav = reader.getByRole('navigation')
   const previous = nav.getByRole('button', { name: 'Previous page' })
   const more = nav.getByRole('button', { name: 'More actions' })
-  await expect(previous.getByText('‹')).toBeVisible()
-  await expect(nav.getByRole('button', { name: 'Next page' }).getByText('›')).toBeVisible()
-  await expect(nav.getByRole('button', { name: 'Expand reader' }).getByText('⛶')).toBeVisible()
-  await expect(more.getByText('⋯')).toBeVisible()
+  await expect(previous).toHaveAttribute('title', 'Previous page')
+  await expect(previous.locator('svg')).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Next page' })).toHaveAttribute('title', 'Next page')
+  await expect(nav.getByRole('button', { name: 'Expand reader' })).toHaveAttribute(
+    'title',
+    'Expand reader',
+  )
+  await expect(more).toHaveAttribute('title', 'More actions')
   const buttons = await nav.getByRole('button').all()
   const bounds = await nav.boundingBox()
   if (!bounds) throw new Error('Missing toolbar')
@@ -872,6 +892,90 @@ test('fit page respects a clipping dialog around an auto-height reader', async (
     })
     .toBeLessThan(1)
 })
+
+test('Fit page follows a flex lightbox clipping an auto-height scroll container', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?lightbox')
+  const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+  const paper = reader.getByRole('img', { name: 'PDF page 1' })
+  const stage = page.getByRole('region', { name: 'Preview area' })
+  const fit = reader.getByRole('button', { name: 'Fit page' })
+  await fit.focus()
+  await fit.press('Enter')
+  await expect(fit).toBeFocused()
+  await expect(fit).toHaveCSS('outline-style', 'solid')
+  await expect(fit).toHaveAttribute('aria-pressed', 'true')
+  const checkFit = async (): Promise<void> => {
+    await expect(async () => {
+      const area = await stage.boundingBox()
+      const canvas = await paper.boundingBox()
+      const toolbar = await reader.getByRole('navigation').boundingBox()
+      if (!area || !canvas || !toolbar) throw new Error('Missing lightbox content')
+      expect(canvas.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height - 1)
+      expect(canvas.height).toBeCloseTo(area.height - toolbar.height, 0)
+      expect(canvas.y + canvas.height).toBeLessThanOrEqual(area.y + area.height + 0.5)
+    }).toPass({ timeout: 5000 })
+  }
+  await checkFit()
+  await stage.evaluate((el) => {
+    el.style.flex = '0 0 220px'
+  })
+  await checkFit()
+  await stage.evaluate((el) => {
+    el.style.flexBasis = '222px'
+  })
+  await checkFit()
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  for (const width of [390, 1280]) {
+    test(`PDF toolbar and paper in ${scheme} at ${width}px`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.setViewportSize({ width, height: width === 390 ? 720 : 800 })
+      await page.goto('/?lightbox')
+      const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+      const nav = reader.getByRole('navigation')
+      const status = reader.getByRole('status')
+      const more = nav.getByRole('button', { name: 'More actions' })
+      if (width === 390) await more.press('Enter')
+      await nav.getByRole('button', { name: 'Fit page' }).press('Enter')
+      await expect(status).toHaveText(/Page 1 of 125, \d+%/)
+      await expect(status).toHaveCSS('clip-path', 'inset(50%)')
+      await expect(nav.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+      await expect(reader.getByText('Exhibition schedule', { exact: true })).toBeVisible()
+      if (width === 390) {
+        await expect(more).toBeFocused()
+        if (scheme === 'dark') await more.press('Enter')
+      } else {
+        await expect(nav.getByRole('button', { name: 'Fit page', pressed: true })).toBeFocused()
+      }
+      const desk = reader.locator('.tl-pdf-viewport')
+      await expect(desk).toHaveCSS(
+        'background-color',
+        scheme === 'dark' ? 'rgb(32, 35, 39)' : 'rgb(230, 232, 235)',
+      )
+      const paper = reader.getByRole('img', { name: 'PDF page 1' })
+      await expect(async () => {
+        const canvas = await paper.boundingBox()
+        const stage = await page.getByRole('region', { name: 'Preview area' }).boundingBox()
+        if (!canvas || !stage) throw new Error('Missing lightbox content')
+        expect(canvas.y + canvas.height).toBeCloseTo(stage.y + stage.height, 0)
+      }).toPass({ timeout: 5000 })
+      await page.getByRole('dialog').screenshot({
+        path: testInfo.outputPath(`pdf-${scheme}-${width}.png`),
+        scale: 'css',
+      })
+      await reader.evaluate((el) => {
+        el.style.setProperty('--tl-viewer-desk', '#443322')
+        el.style.setProperty('--tl-viewer-toolbar-background', '#112233')
+      })
+      await expect(desk).toHaveCSS('background-color', 'rgb(68, 51, 34)')
+      await expect(nav).toHaveCSS('background-color', 'rgb(17, 34, 51)')
+    })
+  }
+}
 
 test('an auto-width modal reader opens and consumes Escape in More actions', async ({ page }) => {
   await page.goto('/')
