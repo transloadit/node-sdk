@@ -515,7 +515,7 @@ async function main(): Promise<void> {
         )
         assert(storageShell.includes('height:48px;width:48px'), 'Avatar CSS box is absent')
         assert(
-          !storageShell.includes('builtin%2Fstorage-preview%400.0.4'),
+          !storageShell.includes('builtin%2Ffile-preview%400.0.4'),
           'A signed Storage URL leaked into the prerendered shell',
         )
       }
@@ -540,10 +540,7 @@ async function main(): Promise<void> {
           'Responsive image preloads were not hoisted into the document head',
         )
         assert(imagePreloads[0]?.includes('imageSrcSet='), 'Responsive preload srcset is absent')
-        assert(
-          storageHtml.includes('builtin%2Fstorage-preview%400.0.4'),
-          'Storage Built-in is absent',
-        )
+        assert(storageHtml.includes('builtin%2Ffile-preview%400.0.4'), 'Storage Built-in is absent')
         const directCandidate = getFirstPictureCandidates(storageHtml)[0]
         assert(directCandidate !== undefined, 'Expected a direct preview candidate')
         const directParameters = new URL(directCandidate).searchParams
@@ -560,7 +557,7 @@ async function main(): Promise<void> {
           'Authorized Storage route is absent',
         )
         assert(
-          !redirectHtml.includes('builtin%2Fstorage-preview%400.0.4'),
+          !redirectHtml.includes('builtin%2Ffile-preview%400.0.4'),
           'Redirect markup contains a direct signed Storage URL',
         )
         assert(!storageHtml.includes(fixtureSecret), 'Secret leaked into Storage output')

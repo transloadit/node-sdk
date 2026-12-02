@@ -17,7 +17,7 @@ export type { SignSmartCdnImageRequest, SmartCdnImageSignRequest } from '@transl
 export type { TransloaditImageSource } from './imageSource.ts'
 
 /** Signed Built-in used by default for Transloadit Storage previews. */
-export const transloaditStoragePreviewTemplate = 'builtin/storage-preview@0.0.4'
+export const transloaditStoragePreviewTemplate = 'builtin/file-preview@0.0.4'
 /** Unsigned Built-in, served only under a server-declared public Storage prefix. */
 export const transloaditPublicStoragePreviewTemplate = 'builtin/public-preview@0.0.3'
 
@@ -25,6 +25,7 @@ export const transloaditPublicStoragePreviewTemplate = 'builtin/public-preview@0
 export function isVersionedStorageTemplate(template: string): boolean {
   return (
     template === transloaditStoragePreviewTemplate ||
+    template === 'builtin/storage-preview@0.0.4' ||
     template === transloaditPublicStoragePreviewTemplate
   )
 }
@@ -32,7 +33,7 @@ export function isVersionedStorageTemplate(template: string): boolean {
 /** Reject unsupported Storage pins instead of treating them as path-based customer Templates. */
 export function assertSupportedStoragePreviewTemplate(template: string): void {
   if (
-    /^builtin\/(?:storage|public)-preview(?:@|$)/.test(template) &&
+    /^builtin\/(?:file|storage|public)-preview(?:@|$)/.test(template) &&
     !isVersionedStorageTemplate(template)
   ) {
     throw new TypeError(
@@ -95,7 +96,7 @@ interface TransloaditImageModelConfiguration<Expiry extends number | undefined =
   formats?: StoragePreviewFormats
   /** Maximum candidate width, additionally bounded by the source and backend dimensions. */
   maximumWidth?: number
-  /** Trusted compatible signed Template. Defaults to `builtin/storage-preview@0.0.4`. */
+  /** Trusted compatible signed Template. Defaults to `builtin/file-preview@0.0.4`. */
   template?: string
   /** Requested intrinsic candidate widths. Defaults to a conservative ladder up to the source. */
   widths?: readonly number[]

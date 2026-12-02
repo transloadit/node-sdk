@@ -168,7 +168,7 @@ test.each([
   })
   expect(parseSmartCdnUrl(response.headers.get('location') ?? '')).toMatchObject({
     workspace: 'album',
-    template: 'builtin/storage-preview@0.0.4',
+    template: 'builtin/file-preview@0.0.4',
     input: receipt.asset_id,
     urlParams: {
       v: receipt.version_id,
@@ -196,7 +196,7 @@ test.each([
     const response = await handler.HEAD(request(url, method))
     expect(response.status).toBe(307)
     expect(parseSmartCdnUrl(response.headers.get('location') ?? '')).toMatchObject({
-      template: 'builtin/storage-serve@0.0.3',
+      template: 'builtin/file-serve@0.0.3',
       input: receipt.asset_id,
       urlParams: {
         v: receipt.version_id,

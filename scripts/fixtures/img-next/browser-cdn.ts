@@ -71,8 +71,8 @@ export async function startFixtureCdn(origin: string): Promise<FixtureCdn> {
     const mime = format === 'jpg' ? 'image/jpeg' : `image/${format}`
     const path = decodeURIComponent(url.pathname)
     const publicTemplate = '/file/fixture/builtin/public-preview@0.0.3/'
-    const privateTemplate = '/file/fixture/builtin/storage-preview@0.0.4/'
-    const originalTemplate = '/file/fixture/builtin/storage-serve@0.0.3/'
+    const privateTemplate = '/file/fixture/builtin/file-preview@0.0.4/'
+    const originalTemplate = '/file/fixture/builtin/file-serve@0.0.3/'
     const isOriginal = path.startsWith(originalTemplate)
     // Only these configured source adapters participate in the experiment. This is a delivery
     // protocol fake with real image bytes, not evidence of HTTP or S3 import execution by API2.

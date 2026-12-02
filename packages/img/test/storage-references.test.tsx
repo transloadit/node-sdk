@@ -39,12 +39,15 @@ test('the framework-neutral model sends the actual immutable reference', () => {
   createTransloaditImageModel({ src: original, expiresAt: undefined }, sign)
   expect(sign.mock.calls[0]?.[0]).toMatchObject({
     input: original.asset_id,
-    template: 'builtin/storage-preview@0.0.4',
+    template: 'builtin/file-preview@0.0.4',
     urlParams: { v: original.version_id },
   })
 })
 
 test.each([
+  'builtin/file-preview',
+  'builtin/file-preview@latest',
+  'builtin/file-preview@0.0.3',
   'builtin/storage-preview',
   'builtin/storage-preview@latest',
   'builtin/storage-preview@0.0.3',
@@ -60,6 +63,7 @@ test.each([
 })
 
 test.each([
+  { template: 'builtin/file-preview@0.0.3' },
   { template: 'builtin/storage-preview@0.0.3' },
   { publicTemplate: 'builtin/public-preview@0.0.2' },
 ])('rejects unsupported Storage overrides when creating the integration: %j', (overrides) => {

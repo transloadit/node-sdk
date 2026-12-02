@@ -367,7 +367,7 @@ test.each([
 
 test('documents the pinned alpha pipeline, public cache policy and combined credential contract', async () => {
   const readme = await imageDocumentation()
-  expect(readme).toContain('builtin/storage-preview@0.0.4')
+  expect(readme).toContain('builtin/file-preview@0.0.4')
   expect(readme).toContain('fallbackBackground')
   expect(readme).toContain('#00000000')
   expect(readme).toContain('Production Smart CDN uses Bunny')

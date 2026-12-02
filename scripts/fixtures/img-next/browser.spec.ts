@@ -705,7 +705,7 @@ for (const delivery of ['direct', 'redirect']) {
           avatar: await afterAvatar.boundingBox(),
         }
         const shell = await readFile('.next/server/app/storage-image.html', 'utf8')
-        expect(shell).not.toContain('builtin%2Fstorage-preview')
+        expect(shell).not.toContain('builtin%2Ffile-preview')
         // Use this window only after the real page is finished: fake bootstrap responses must
         // not contaminate its module cache, and extra windows can disturb WebKit rendering.
         await page.route('**/fixture/storage-image', (route) =>
@@ -1134,7 +1134,7 @@ test('unsigned public Built-ins refuse private paths and private Built-ins never
   expect((await context.request.get(publicUrl.href)).status()).toBe(403)
   publicUrl.pathname = `/file/fixture/builtin%2Fpublic-preview%400.0.3/${fixtureStorageIdentity('documents/private/hero.jpg').asset_id}`
   expect((await context.request.get(publicUrl.href)).status()).toBe(403)
-  publicUrl.pathname = `/file/fixture/builtin%2Fstorage-preview%400.0.4/${fixtureStorageIdentity('website/hero.jpg').asset_id}`
+  publicUrl.pathname = `/file/fixture/builtin%2Ffile-preview%400.0.4/${fixtureStorageIdentity('website/hero.jpg').asset_id}`
   publicUrl.searchParams.set('v', fixtureStorageIdentity('website/hero.jpg').version_id)
   expect((await context.request.get(publicUrl.href)).status()).toBe(403)
 })
@@ -1596,9 +1596,7 @@ test('dynamic React receipts decode and refresh after the signed CDN URL expires
   assert(location)
   const target = new URL(location)
   expect(target.origin).toBe(cdnOrigin)
-  expect(target.pathname.split('/').map(decodeURIComponent)).toContain(
-    'builtin/storage-preview@0.0.4',
-  )
+  expect(target.pathname.split('/').map(decodeURIComponent)).toContain('builtin/file-preview@0.0.4')
   expect(target.pathname.split('/').at(-1)).toBe(
     fixtureStorageIdentity('documents/avatar.jpg').asset_id,
   )

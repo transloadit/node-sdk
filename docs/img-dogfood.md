@@ -9,7 +9,7 @@ Kevin authorized the first Viewer alpha and the normal SDK release train on Sept
 Package publication does not deploy API2 or enable Storage. Device login, public Storage delivery
 and safe CLI-key revocation still need the coordinated API2 #9057 and Console rollout.
 Apply the CLI approval-key-identity migration before deploying API2; logout now signs explicit
-`action: 'revoke_auth_key'` intent. Native move responses and `builtin/storage-serve@0.0.3` must
+`action: 'revoke_auth_key'` intent. Native move responses and `builtin/file-serve@0.0.3` must
 be available before using those consumer helpers. Existing compatible HTTP/S3 image Templates
 can use Viewer without migrating to Storage. The first Viewer release is an images-only alpha.
 Production Bunny checks, independent backup/restore and app-owned access checks remain gates;
@@ -35,7 +35,7 @@ is for verifying unreleased changes and does not establish registry or productio
 
 This walkthrough uses Node.js 24.11 or newer and an existing Next.js 16 App Router app. The
 workspace must have Transloadit Storage writes enabled; package installation does not enable them.
-Private delivery requires `builtin/storage-preview@0.0.4`. Public delivery additionally requires
+Private delivery requires `builtin/file-preview@0.0.4`. Public delivery additionally requires
 `builtin/public-preview@0.0.3` and server-declared public prefixes. These versions take an asset ID
 and real version ID; recover older catalogs with `storage receipts sync` against their original API
 environment and rebuild the app to regenerate private capability-v2 URLs. Browser login and combined

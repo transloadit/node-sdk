@@ -68,7 +68,8 @@ export const { GET, HEAD } = createStorageRoute({
 
 `authorizeAsset({ request, asset_id, version_id, action })` must return the authorized canonical
 receipt or `null`, synchronously or asynchronously. Actions are `preview`, `original`, and
-`download`; authorize each separately. The route validates workspace, exact IDs, safe path, and
+`download`; authorize each separately. The route signs previews with `builtin/file-preview@0.0.4`
+and originals and downloads with `builtin/file-serve@0.0.3`. The route validates workspace, exact IDs, safe path, and
 preview geometry. Its structural receipt types describe the delivery fields; validate complete
 canonical receipts with Types/Zod at ingestion.
 

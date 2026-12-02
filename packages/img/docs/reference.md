@@ -786,7 +786,7 @@ existing redirect capabilities become invalid.
 ### Template migrations and revocation
 
 Capabilities bind the payload-contract version, workspace and route/basePath, not the default
-Built-in version. An SDK upgrade can pin a new compatible `storage-preview` without breaking old
+Built-in version. An SDK upgrade can pin a new compatible `file-preview` without breaking old
 private markup: the new handler signs with its current Built-in and rechecks current authorization.
 There are no `previousTemplates` options or time-window chores for consumers. This unpublished
 factory consolidation requires a one-time consumer update/rebuild; it is not a compatibility
@@ -813,11 +813,12 @@ a catalog or prefix is not an authorization decision. `authorize` adds `imageRou
 
 ### Format, width and lifetime policy
 
-Private delivery pins `builtin/storage-preview@0.0.4`; public delivery pins
-`builtin/public-preview@0.0.3`, which wraps `builtin/storage-preview@0.0.4`: the public URL pins
-its transformation pipeline version too. These direct-encode Built-ins require the corresponding
-API2 worker/FileInfoReader and uploader rollout before adoption. This alpha replaces the previous
-preview pins rather than adapting older versions; remove old Storage preview overrides when upgrading.
+Private previews pin `builtin/file-preview@0.0.4`. Public previews pin `builtin/public-preview@0.0.3`,
+which wraps the same transformation pipeline. These direct-encode Built-ins require the corresponding
+API2 worker/FileInfoReader and uploader rollout. An explicit `builtin/storage-preview@0.0.4` override
+still signs the asset ID and version ID. Remove overrides for older preview versions when upgrading.
+Switching to the canonical default changes the signed URL path, causing a one-time CDN cache miss
+for each previously cached rendition.
 AVIF quality 45 and WebP quality
 75 precede a JPEG quality 75 fallback. Formats use separate URLs, not unkeyed Accept negotiation.
 Candidate widths follow 320, 640, 960, 1280, 1920, 2560, 3840 plus intrinsic width, bounded by the

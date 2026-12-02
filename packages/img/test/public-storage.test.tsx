@@ -200,11 +200,15 @@ test('nondefault crop, background and quality remain explicit on compact Built-i
   })
 })
 
-test('a private redirect signs the compact parameters and retains authentication and expiry', async () => {
+test.each([
+  undefined,
+  'builtin/storage-preview@0.0.4',
+])('a private redirect signs compact versioned parameters with the configured template (%s)', async (template) => {
   const authorize = vi.fn(() => true)
   const { Image, imageRoute } = createImages({
     images,
     authorize,
+    template,
     authKey: 'signing-key',
     authSecret: 'signing-secret',
   })
@@ -224,7 +228,7 @@ test('a private redirect signs the compact parameters and retains authentication
       authSecret: 'signing-secret',
       expiresAt: parsed.auth.expiresAt,
       input: storageReference.asset_id,
-      template: 'builtin/storage-preview@0.0.4',
+      template: template ?? 'builtin/file-preview@0.0.4',
       urlParams: { w: 400, h: 300, v: storageReference.version_id },
     }),
   )
@@ -357,7 +361,7 @@ test('mixed public/private uses unsigned public delivery and a signed authorized
   const target = response.headers.get('location')
   if (target === null) throw new Error('Expected authorized redirect')
   expect(parseSmartCdnUrl(target).auth?.key).toBe('combined-key')
-  expect(parseSmartCdnUrl(target).template).toBe('builtin/storage-preview@0.0.4')
+  expect(parseSmartCdnUrl(target).template).toBe('builtin/file-preview@0.0.4')
   expect(new URL(target).searchParams.get('v')).toBe(storageReference.version_id)
   expect(authorize).toHaveBeenCalledOnce()
   expect(response.headers.get('cache-control')).toBe('private, no-store')
@@ -381,7 +385,7 @@ test('pinning a private Template does not replace the public Built-in', () => {
   const { Image } = createImages({
     images,
     public: ['website/'],
-    template: 'builtin/storage-preview@0.0.4',
+    template: 'builtin/file-preview@0.0.4',
   })
   const url = imageUrl(renderToStaticMarkup(<Image src="website/hero.jpg" alt="Hero" />))
   expect(parseSmartCdnUrl(url).template).toBe('builtin/public-preview@0.0.3')
