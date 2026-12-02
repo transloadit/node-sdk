@@ -76,24 +76,6 @@
   white-space: pre;
   overflow-x: auto;
 }
-[data-tl-viewer="pdf"] input {
-  appearance: textfield;
-  box-sizing: border-box;
-  inline-size: max(44px, calc(3ch + 1.5rem));
-  padding-inline: 0.25rem;
-  text-align: center;
-  min-block-size: 44px;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-}
-[data-tl-viewer="pdf"] input::-webkit-inner-spin-button,
-[data-tl-viewer="pdf"] input::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-.tl-pdf-count {
-  white-space: nowrap;
-}
 /* PDF.js TextLayer sets page-relative positions and per-run font metrics. */
 .tl-pdf-text {
   position: absolute;
@@ -150,6 +132,12 @@
 }
 
 [data-tl-viewer="pdf"] {
+  --tl-pdf-toolbar: var(--tl-viewer-toolbar-background, var(--tl-viewer-background, #fff));
+  --tl-pdf-ink: var(--tl-viewer-color, #283341);
+  --tl-pdf-line: var(--tl-viewer-border, #cdd3da);
+  --tl-pdf-control-border: var(--tl-viewer-control-border, #79838e);
+  --tl-pdf-desk: var(--tl-viewer-desk, var(--tl-viewer-background, #e6e8eb));
+  --tl-pdf-accent: var(--tl-viewer-focus, #2563eb);
   box-sizing: border-box;
   container-type: inline-size;
   contain-intrinsic-inline-size: min(32rem, 92vw);
@@ -161,8 +149,18 @@
   min-inline-size: 0;
   position: relative;
 }
+@media (prefers-color-scheme: dark) {
+  [data-tl-viewer="pdf"] {
+    --tl-pdf-toolbar: var(--tl-viewer-toolbar-background, var(--tl-viewer-background, #292d33));
+    --tl-pdf-ink: var(--tl-viewer-color, #eff1f4);
+    --tl-pdf-line: var(--tl-viewer-border, #555c65);
+    --tl-pdf-control-border: var(--tl-viewer-control-border, #7c8591);
+    --tl-pdf-desk: var(--tl-viewer-desk, var(--tl-viewer-background, #202327));
+    --tl-pdf-accent: var(--tl-viewer-focus, #9dc1ff);
+  }
+}
 [data-tl-viewer="pdf"]:focus {
-  outline: 2px solid var(--tl-viewer-focus, #2563eb);
+  outline: 2px solid var(--tl-pdf-accent);
   outline-offset: -2px;
 }
 [data-tl-viewer="pdf"]:focus::after {
@@ -177,26 +175,107 @@
 [data-tl-viewer="pdf"] nav {
   position: relative;
   flex: none;
-  gap: 0.25rem;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 5px;
+  background: var(--tl-pdf-toolbar);
+  color: var(--tl-pdf-ink);
+  border-block-end: 1px solid var(--tl-pdf-line);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.tl-pdf-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 0.5rem;
+  border-inline-end: 1px solid var(--tl-pdf-line);
 }
 .tl-pdf-download,
 .tl-pdf-actions {
   display: contents;
 }
-.tl-pdf-more,
-.tl-pdf-icon {
+[data-tl-viewer="pdf"] nav :is(button, input) {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  margin: 0;
+  padding: 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+[data-tl-viewer="pdf"] nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  color: var(--tl-viewer-link, var(--tl-pdf-accent));
+}
+[data-tl-viewer="pdf"] nav button {
+  cursor: pointer;
+}
+[data-tl-viewer="pdf"] nav input {
+  appearance: textfield;
+  inline-size: max(44px, 4.5ch);
+  border-color: var(--tl-pdf-control-border);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+[data-tl-viewer="pdf"] input::-webkit-inner-spin-button,
+[data-tl-viewer="pdf"] input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.tl-pdf-count {
+  padding-inline: 0.25rem;
+  white-space: nowrap;
+}
+[data-tl-viewer="pdf"] nav button:hover:enabled:not([aria-disabled="true"]) {
+  background: color-mix(in srgb, currentColor 9%, var(--tl-pdf-toolbar));
+}
+[data-tl-viewer="pdf"] nav button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--tl-pdf-accent) 14%, var(--tl-pdf-toolbar));
+  border-color: var(--tl-pdf-accent);
+}
+[data-tl-viewer="pdf"] nav button:is(:disabled, [aria-disabled="true"]) {
+  cursor: default;
+  opacity: 0.4;
+}
+[data-tl-viewer="pdf"] nav :focus-visible {
+  outline: 2px solid var(--tl-pdf-accent);
+  outline-offset: 1px;
+}
+[data-tl-viewer="pdf"] nav .tl-pdf-more,
+.tl-pdf-label {
   display: none;
 }
-[data-tl-viewer="pdf"] button[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 2px currentColor;
+.tl-pdf-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .tl-pdf-viewport {
+  background: var(--tl-pdf-desk);
+  color: var(--tl-pdf-ink);
   inline-size: 100%;
   min-block-size: 0;
   flex: 1 1 auto;
 }
 .tl-pdf-page {
   display: flex;
+  margin-block-start: var(--tl-pdf-visible-top, 0);
   min-block-size: min(100%, var(--tl-pdf-visible-height, 100%));
 }
 .tl-pdf-sheet {
@@ -230,42 +309,74 @@
 @container (max-width: 52rem) {
   [data-tl-viewer="pdf"] nav {
     flex-wrap: nowrap;
-    gap: min(0.4cqi, 4px);
+    gap: min(0.5cqi, 4px);
+    padding: 0;
+    border-block-end: 0;
+    box-shadow: inset 0 -1px var(--tl-pdf-line);
   }
-  [data-tl-viewer="pdf"] nav :is(button, input) {
-    box-sizing: border-box;
-    min-inline-size: 44px;
+  [data-tl-viewer="pdf"] nav :focus-visible {
+    outline-offset: -3px;
   }
-  [data-tl-viewer="pdf"] nav > button {
-    width: 44px;
-    padding-inline: 0;
+  [data-tl-viewer="pdf"] nav .tl-pdf-more {
+    display: inline-flex;
   }
-  .tl-pdf-more,
-  .tl-pdf-icon {
-    display: inline-block;
+  .tl-pdf-group {
+    gap: 0;
+    padding-inline-end: min(1cqi, 6px);
   }
-  .tl-pdf-icon {
-    font-size: 1.35em;
-    line-height: 1;
-  }
-  .tl-pdf-label,
   .tl-pdf-actions {
     display: none;
   }
   .tl-pdf-actions[data-open] {
     display: grid;
+    gap: 0.25rem;
     position: absolute;
-    inset: 100% 0 auto auto;
+    inset-block-start: 100%;
+    inset-inline-end: 0.25rem;
     z-index: 2;
-    padding: 0.25rem;
-    background: var(--tl-viewer-background, Canvas);
-    border: 1px solid var(--tl-viewer-border, GrayText);
+    max-inline-size: calc(100% - 0.5rem);
+    padding: 0.375rem;
+    border: 1px solid var(--tl-pdf-control-border);
+    border-radius: 8px;
+    background: var(--tl-pdf-toolbar);
+    box-shadow: 0 4px 16px #0003;
+  }
+  .tl-pdf-actions .tl-pdf-group {
+    display: grid;
+    padding: 0;
+    border: 0;
+  }
+  .tl-pdf-actions .tl-pdf-group + .tl-pdf-group {
+    padding-block-start: 0.25rem;
+    border-block-start: 1px solid var(--tl-pdf-line);
+  }
+  [data-tl-viewer="pdf"] .tl-pdf-actions button {
+    justify-content: start;
+    gap: 0.625rem;
+    padding-inline: 0.625rem;
+  }
+  .tl-pdf-actions .tl-pdf-label {
+    display: inline;
   }
 }
-/* The status line still announces the total when only the five controls fit. */
+/* Stack the total inside the page field when only the five touch targets fit. */
 @container (max-width: 280px) {
+  .tl-pdf-group:first-child:has(input) {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+  }
+  [data-tl-viewer="pdf"] nav input {
+    grid-area: 1 / 2;
+    padding-block-end: 1rem;
+  }
   .tl-pdf-count {
-    display: none;
+    grid-area: 1 / 2;
+    align-self: end;
+    justify-self: center;
+    z-index: 1;
+    padding: 0 0 2px;
+    font-size: 0.75em;
+    pointer-events: none;
   }
 }
 [data-tl-viewer="pdf"][data-page-sized] {

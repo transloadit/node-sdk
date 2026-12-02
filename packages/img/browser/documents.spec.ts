@@ -9,6 +9,25 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { test as base, expect } from '@playwright/test'
 import { build } from 'esbuild'
 
+function luminance(rgb: number[]): number {
+  const [r, g, b] = rgb.map((channel) => {
+    const s = channel / 255
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  function opaqueLuminance(color: string): number {
+    const channels = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+    if (!channels) throw new Error(`Expected an opaque RGB color, got ${color}`)
+    return luminance(channels.slice(1).map(Number))
+  }
+  const fg = opaqueLuminance(foreground)
+  const bg = opaqueLuminance(background)
+  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+}
+
 // Paint solid colors so the test can distinguish rasterized pages from blank or stale canvases.
 function slideDeck(sparse = false, handbook = false): Buffer {
   const scan = '36FFFF001001>'
@@ -37,6 +56,22 @@ function slideDeck(sparse = false, handbook = false): Buffer {
     const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>'
     objects.splice(2, objects.length - 2, ...Array<string>(125).fill(page))
     objects[4] = page.replace('595 842', '800 400')
+    const font = objects.length + 1
+    const content = [
+      '0.14 0.21 0.25 rg BT /F1 32 Tf 54 730 Td (Exhibition schedule) Tj ET',
+      '0.35 0.4 0.44 rg BT /F1 14 Tf 54 698 Td (Saturday, 12 December) Tj ET',
+      '0.65 0.69 0.70 RG 54 670 m 541 670 l S',
+      '0.14 0.21 0.25 rg BT /F1 16 Tf 54 624 Td (09:30     Gallery opens) Tj',
+      '0 -44 Td (11:00     Guided tour) Tj 0 -44 Td (14:00     Artist talk) Tj ET',
+    ].join('\n')
+    objects[2] = page.replace(
+      ' >>',
+      ` /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${font + 1} 0 R >>`,
+    )
+    objects.push(
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    )
     const kids = Array.from({ length: 125 }, (_, i) => `${i + 3} 0 R`).join(' ')
     objects[1] = `<< /Type /Pages /Kids [${kids}] /Count 125 >>`
   }
@@ -637,10 +672,14 @@ test('all toolbar controls fit a 322px reader under a host hidden reset', async 
   const nav = reader.getByRole('navigation')
   const previous = nav.getByRole('button', { name: 'Previous page' })
   const more = nav.getByRole('button', { name: 'More actions' })
-  await expect(previous.getByText('‹')).toBeVisible()
-  await expect(nav.getByRole('button', { name: 'Next page' }).getByText('›')).toBeVisible()
-  await expect(nav.getByRole('button', { name: 'Expand reader' }).getByText('⛶')).toBeVisible()
-  await expect(more.getByText('⋯')).toBeVisible()
+  await expect(previous).toHaveAttribute('title', 'Previous page')
+  await expect(previous.locator('svg')).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Next page' })).toHaveAttribute('title', 'Next page')
+  await expect(nav.getByRole('button', { name: 'Expand reader' })).toHaveAttribute(
+    'title',
+    'Expand reader',
+  )
+  await expect(more).toHaveAttribute('title', 'More actions')
   const buttons = await nav.getByRole('button').all()
   const bounds = await nav.boundingBox()
   if (!bounds) throw new Error('Missing toolbar')
@@ -873,6 +912,171 @@ test('fit page respects a clipping dialog around an auto-height reader', async (
     .toBeLessThan(1)
 })
 
+test('Fit page follows a flex lightbox clipping an auto-height scroll container', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?lightbox')
+  const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+  const paper = reader.getByRole('img', { name: 'PDF page 1' })
+  const stage = page.getByRole('region', { name: 'Preview area' })
+  const fit = reader.getByRole('button', { name: 'Fit page' })
+  await fit.focus()
+  await fit.press('Enter')
+  await expect(fit).toBeFocused()
+  await expect(fit).toHaveCSS('outline-style', 'solid')
+  await expect(fit).toHaveAttribute('aria-pressed', 'true')
+  const checkFit = async (): Promise<void> => {
+    await expect(async () => {
+      const area = await stage.boundingBox()
+      const canvas = await paper.boundingBox()
+      const toolbar = await reader.getByRole('navigation').boundingBox()
+      if (!area || !canvas || !toolbar) throw new Error('Missing lightbox content')
+      expect(canvas.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height - 1)
+      expect(canvas.height).toBeCloseTo(area.y + area.height - toolbar.y - toolbar.height, 0)
+      expect(canvas.y + canvas.height).toBeLessThanOrEqual(area.y + area.height + 0.5)
+    }).toPass({ timeout: 5000 })
+  }
+  await checkFit()
+  await stage.evaluate((el) => {
+    el.style.flex = '0 0 220px'
+  })
+  await checkFit()
+  await stage.evaluate((el) => {
+    el.style.flexBasis = '222px'
+  })
+  await checkFit()
+  await stage.evaluate((el) => {
+    el.scrollTop = 1
+  })
+  await expect.poll(() => stage.evaluate((el) => el.scrollTop)).toBe(1)
+  await checkFit()
+  await page.getByRole('dialog').evaluate((dialog) => {
+    dialog.style.transform = 'scale(0.75)'
+    dialog.style.transformOrigin = 'top left'
+  })
+  await stage.evaluate((el) => {
+    el.style.flexBasis = '240px'
+  })
+  await checkFit()
+})
+
+test('Fit page refreshes its intersection once per frame during a scroll burst', async ({
+  page,
+}) => {
+  await page.goto('/?lightbox')
+  await expect(page.getByText('Exhibition schedule', { exact: true })).toBeVisible()
+  const stage = page.getByRole('region', { name: 'Preview area' })
+  const counts = await stage.evaluate(async (el) => {
+    const nextFrame = (): Promise<void> =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve()))
+    await nextFrame()
+    let refreshes = 0
+    const original = IntersectionObserver.prototype.unobserve
+    IntersectionObserver.prototype.unobserve = function (target) {
+      refreshes++
+      original.call(this, target)
+    }
+    try {
+      el.dispatchEvent(new Event('scroll'))
+      document.dispatchEvent(new Event('scroll'))
+      const beforeFrame = refreshes
+      await nextFrame()
+      const afterFrame = refreshes
+      el.dispatchEvent(new Event('scroll'))
+      await nextFrame()
+      return [beforeFrame, afterFrame, refreshes]
+    } finally {
+      IntersectionObserver.prototype.unobserve = original
+    }
+  })
+  expect(counts).toEqual([0, 1, 2])
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`PDF control borders have 3:1 contrast in ${scheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 390, height: 720 })
+    await page.goto('/?lightbox')
+    const toolbar = page.getByRole('navigation', { name: 'PDF pages' })
+    const input = toolbar.getByRole('spinbutton', { name: 'Page number' })
+    await toolbar.getByRole('button', { name: 'More actions' }).click()
+    const popover = toolbar.locator('.tl-pdf-actions')
+    await expect(popover).toBeVisible()
+    const toolbarColor = await toolbar.evaluate((el) => getComputedStyle(el).backgroundColor)
+    const inputBorder = await input.evaluate((el) => getComputedStyle(el).borderTopColor)
+    const [popoverBorder, popoverColor] = await popover.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return [style.borderTopColor, style.backgroundColor]
+    })
+    await expect(input).toHaveCSS('border-top-width', '1px')
+    await expect(popover).toHaveCSS('border-top-width', '1px')
+    expect(contrastRatio(inputBorder, toolbarColor)).toBeGreaterThanOrEqual(3)
+    expect(contrastRatio(popoverBorder, popoverColor)).toBeGreaterThanOrEqual(3)
+
+    await page.getByRole('dialog').evaluate((el) => {
+      el.style.setProperty('--tl-viewer-control-border', '#abcded')
+    })
+    await expect(input).toHaveCSS('border-top-color', 'rgb(171, 205, 237)')
+    await expect(popover).toHaveCSS('border-top-color', 'rgb(171, 205, 237)')
+  })
+
+  for (const width of [390, 1280]) {
+    test(`PDF toolbar and paper in ${scheme} at ${width}px`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.setViewportSize({ width, height: width === 390 ? 720 : 800 })
+      await page.goto('/?lightbox')
+      const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+      const nav = reader.getByRole('navigation')
+      const status = reader.getByRole('status')
+      const more = nav.getByRole('button', { name: 'More actions' })
+      if (width === 390) await more.press('Enter')
+      await nav.getByRole('button', { name: 'Fit page' }).press('Enter')
+      await expect(status).toHaveText(/Page 1 of 125, \d+%/)
+      await expect(status).toHaveCSS('clip-path', 'inset(50%)')
+      await expect(nav.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+      await expect(reader.getByText('Exhibition schedule', { exact: true })).toBeVisible()
+      if (width === 390) {
+        await expect(more).toBeFocused()
+        if (scheme === 'dark') await more.press('Enter')
+      } else {
+        await expect(nav.getByRole('button', { name: 'Fit page', pressed: true })).toBeFocused()
+      }
+      const expand = await nav.getByRole('button', { name: 'Expand reader' }).boundingBox()
+      expect(expand?.width).toBeGreaterThanOrEqual(44)
+      expect(expand?.height).toBeGreaterThanOrEqual(44)
+      const desk = reader.locator('.tl-pdf-viewport')
+      await expect(desk).toHaveCSS(
+        'background-color',
+        scheme === 'dark' ? 'rgb(32, 35, 39)' : 'rgb(230, 232, 235)',
+      )
+      const paper = reader.getByRole('img', { name: 'PDF page 1' })
+      await expect(async () => {
+        const canvas = await paper.boundingBox()
+        const stage = await page.getByRole('region', { name: 'Preview area' }).boundingBox()
+        if (!canvas || !stage) throw new Error('Missing lightbox content')
+        expect(canvas.y + canvas.height).toBeCloseTo(stage.y + stage.height, 0)
+      }).toPass({ timeout: 5000 })
+      await page.getByRole('dialog').screenshot({
+        path: testInfo.outputPath(`pdf-${scheme}-${width}.png`),
+        scale: 'css',
+      })
+      await page.getByRole('dialog').evaluate((el) => {
+        el.style.setProperty('--tl-viewer-background', '#181818')
+        el.style.setProperty('--tl-viewer-color', '#f4f4f4')
+      })
+      await expect(desk).toHaveCSS('background-color', 'rgb(24, 24, 24)')
+      await expect(nav).toHaveCSS('color', 'rgb(244, 244, 244)')
+      await page.getByRole('dialog').evaluate((el) => {
+        el.style.setProperty('--tl-viewer-desk', '#443322')
+        el.style.setProperty('--tl-viewer-toolbar-background', '#112233')
+      })
+      await expect(desk).toHaveCSS('background-color', 'rgb(68, 51, 34)')
+      await expect(nav).toHaveCSS('background-color', 'rgb(17, 34, 51)')
+    })
+  }
+}
+
 test('an auto-width modal reader opens and consumes Escape in More actions', async ({ page }) => {
   await page.goto('/')
   const reader = page.getByRole('region', { name: 'Lecture slides' })
@@ -930,20 +1134,11 @@ test('dark mode keeps paper light and remaps only low-contrast themed RTF text',
     'color',
     'rgb(137, 137, 137)',
   )
-  const contrast = await maroon.evaluate((el) => {
-    function luminance(rgb: string): number {
-      const [r, g, b] = (rgb.match(/\d+/g) ?? [])
-        .map(Number)
-        .map((byte) => byte / 255)
-        .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    return (
-      (luminance(getComputedStyle(el).color) + 0.05) /
-      (luminance(getComputedStyle(el.ownerDocument.body).backgroundColor) + 0.05)
-    )
-  })
-  expect(contrast).toBeGreaterThanOrEqual(4.5)
+  const [ink, background] = await maroon.evaluate((el) => [
+    getComputedStyle(el).color,
+    getComputedStyle(el.ownerDocument.body).backgroundColor,
+  ])
+  expect(contrastRatio(ink, background)).toBeGreaterThanOrEqual(4.5)
 })
 
 test('a wide Markdown table scrolls independently and keeps ordinary words intact', async ({
@@ -1032,6 +1227,7 @@ test('the compact page field fits 25 and 125 alongside the total', async ({ page
   })
   await expect(nav.getByRole('button', { name: 'More actions' })).toBeInViewport()
   expect(await nav.evaluate((el) => el.scrollWidth)).toBe(240)
+  await expect(nav.getByText('/ 125', { exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Handbook' }).getByRole('status')).toContainText(
     'of 125',
   )
@@ -1209,13 +1405,6 @@ test('light paper has a 3:1 edge and keyboard focus paints above the full-width 
       el.getBoundingClientRect().left - (el.closest('section')?.getBoundingClientRect().left ?? 0),
     ),
   )
-  function luminance(rgb: number[]): number {
-    const [r, g, b] = rgb.map((channel) => {
-      const s = channel / 255
-      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-    })
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
   const fitted = await pixelRow()
   const darkest = Math.min(...fitted.slice(edge - 1, edge + 2).map(luminance))
   expect((luminance(fitted[5]) + 0.05) / (darkest + 0.05)).toBeGreaterThanOrEqual(3)

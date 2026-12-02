@@ -317,6 +317,12 @@ test('a new renewal callback preserves the grant already adopted for this source
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([source, fresh, fresh])
 })
 
+function button(label: string): HTMLButtonElement {
+  const element = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  if (!element) throw new Error(`Missing ${label} button`)
+  return element
+}
+
 test('controlled zoom reports user choices and follows the host value', async () => {
   getDocument.mockReturnValue({
     promise: Promise.resolve({ numPages: 1 }),
@@ -325,13 +331,6 @@ test('controlled zoom reports user choices and follows the host value', async ()
   const onZoomChange = vi.fn()
   const options: Partial<PdfViewerProps> = { zoom: 0.25, onZoomChange }
   await show(undefined, undefined, options)
-  const button = (label: string) => {
-    const element = Array.from(container.querySelectorAll('button')).find(
-      (el) => el.textContent === label,
-    )
-    if (!element) throw new Error(`Missing ${label} button`)
-    return element
-  }
   await vi.waitFor(() => expect(button('Zoom in').disabled).toBe(false))
   await act(() => button('Zoom in').click())
   expect(onZoomChange).toHaveBeenLastCalledWith(0.3125)
@@ -346,4 +345,24 @@ test('controlled zoom reports user choices and follows the host value', async ()
   expect(button('Fit page').getAttribute('aria-pressed')).toBe('false')
   await show(undefined, undefined, { ...options, zoom: 'page' })
   expect(button('Fit page').getAttribute('aria-pressed')).toBe('true')
+})
+
+test('localized icon controls retain their names, tooltips and page boundary states', async () => {
+  getDocument.mockReturnValue({
+    promise: Promise.resolve({ numPages: 2 }),
+    destroy: () => Promise.resolve(),
+  })
+  const onPageChange = vi.fn()
+  await show(undefined, undefined, {
+    labels: { previous: 'Vorige', next: 'Volgende' },
+    onPageChange,
+  })
+  await vi.waitFor(() => expect(button('Vorige').title).toBe('Vorige'))
+  expect(button('Vorige').getAttribute('aria-disabled')).toBe('true')
+  await act(() => button('Vorige').click())
+  expect(onPageChange).not.toHaveBeenCalled()
+  await act(() => button('Volgende').click())
+  expect(onPageChange).toHaveBeenLastCalledWith(2)
+  expect(button('Volgende').getAttribute('aria-disabled')).toBe('true')
+  expect(button('Vorige').getAttribute('aria-disabled')).toBe('false')
 })
