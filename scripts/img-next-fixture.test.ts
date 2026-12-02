@@ -80,6 +80,7 @@ test('scaffold helpers load in a cold checkout without built workspace packages'
 })
 
 interface PackageManifest {
+  version: string
   description?: string
   engines?: { node?: string }
   files?: string[]
@@ -94,7 +95,9 @@ test('Viewer alpha is publishable with explicit release metadata and registry de
   expect(manifest.private).not.toBe(true)
   expect(manifest.description).toMatch(/\balpha\b/i)
   expect(manifest.publishConfig).toEqual({ access: 'public', tag: 'alpha' })
-  expect(manifest.dependencies?.['@transloadit/utils']).toMatch(/^\^\d+\.\d+\.\d+$/)
+  // The installed catalog determines the template IDs and must match Viewer's build.
+  const utils = await readManifest(resolve(import.meta.dirname, '../packages/utils/package.json'))
+  expect(manifest.dependencies?.['@transloadit/utils']).toBe(utils.version)
   const readme = await readFile(resolve(import.meta.dirname, '../packages/img/README.md'), 'utf8')
   expect(readme).toContain('Alpha')
   expect(readme).toContain('API may change')
