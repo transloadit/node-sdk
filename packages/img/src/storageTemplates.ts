@@ -4,28 +4,32 @@ import {
   canonicalBuiltinName,
 } from '@transloadit/utils/builtinTemplates'
 
-/** Sign the first (original) catalog spelling until API2's canonical names are fully deployed. */
-function signedStorageTemplate<Alias extends string, Version extends string>(entry: {
-  aliases: readonly [Alias, ...string[]]
-  recommendedVersion: Version
-}): `builtin/${Alias}@${Version}` {
-  return `builtin/${entry.aliases[0]}@${entry.recommendedVersion}`
+type Catalog = typeof builtinTemplateCatalog
+
+function signedStorageTemplate<Slug extends 'file-preview' | 'file-serve'>(slug: Slug) {
+  const entry = builtinTemplateCatalog[slug]
+  // Keep the original spelling until API2's canonical names are fully deployed.
+  const name: Catalog[Slug]['aliases'][0] = entry.aliases[0]
+  const version: Catalog[Slug]['recommendedVersion'] = entry.recommendedVersion
+  return `builtin/${name}@${version}` as const
 }
 
 /** Signed Built-in used by default for Transloadit Storage previews. */
-export const transloaditStoragePreviewTemplate = signedStorageTemplate(
-  builtinTemplateCatalog['file-preview'],
-)
-export const storageServeTemplate = signedStorageTemplate(builtinTemplateCatalog['file-serve'])
+export const transloaditStoragePreviewTemplate = signedStorageTemplate('file-preview')
+/** Signed Built-in used for originals and downloads from Transloadit Storage. */
+export const storageServeTemplate = signedStorageTemplate('file-serve')
 /** Unsigned Built-in, served only under a server-declared public Storage prefix. */
 export const transloaditPublicStoragePreviewTemplate = builtinTemplateId('public-preview')
 
-const canonicalPreview = builtinTemplateId('file-preview')
 const supportedPreviewIds = new Set<string>([
-  canonicalPreview,
+  builtinTemplateId('file-preview'),
   transloaditPublicStoragePreviewTemplate,
 ])
-const previewNames = new Set([...supportedPreviewIds].map((id) => id.split('@', 1)[0]))
+// Other explicit canonical pins historically pass through as custom Templates (e.g. path-based previews).
+const guardedPreviewNames = new Set([
+  ...builtinTemplateCatalog['file-preview'].aliases.map((alias) => `builtin/${alias}`),
+  transloaditPublicStoragePreviewTemplate.split('@', 1)[0],
+])
 
 /** Storage Built-ins supported by this Viewer version use immutable asset/version inputs. */
 export function isVersionedStorageTemplate(template: string): boolean {
@@ -34,8 +38,8 @@ export function isVersionedStorageTemplate(template: string): boolean {
 
 /** Reject unsupported Storage pins instead of treating them as path-based customer Templates. */
 export function assertSupportedStoragePreviewTemplate(template: string): void {
-  const canonical = canonicalBuiltinName(template)
-  if (previewNames.has(canonical.split('@', 1)[0]) && !supportedPreviewIds.has(canonical)) {
+  if (typeof template !== 'string') return
+  if (guardedPreviewNames.has(template.split('@', 1)[0]) && !isVersionedStorageTemplate(template)) {
     throw new TypeError(
       'Remove the Storage preview template override to use the current Viewer default',
     )

@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.build.json",
+  // Compile the single synced source into the published utils tarball.
   "include": ["../node/src/alphalib/types/builtinTemplateCatalog.ts"],
   "compilerOptions": {
     "rootDir": "../node/src/alphalib/types",

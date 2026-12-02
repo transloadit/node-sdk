@@ -38,6 +38,13 @@ const url = await getSignedSmartCdnUrl({
 })
 ```
 
+### Builtin Template catalog
+
+Import `builtinTemplateId` from `@transloadit/utils/builtinTemplates` to get the recommended pin
+for a canonical `BuiltinSlug`. For names supplied at runtime, check membership with
+`Object.hasOwn(builtinTemplateCatalog, slug)` before building the ID. `canonicalBuiltinName`
+resolves an alias and preserves its version suffix.
+
 ### Smart CDN URL grammar
 
 For a verified Storage receipt under an explicitly published prefix, use

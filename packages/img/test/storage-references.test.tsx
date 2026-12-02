@@ -47,10 +47,25 @@ test.each([
   })
 })
 
+test('an explicit path-based canonical preview keeps its Storage path', () => {
+  const sign = vi.fn(() => '/preview.jpg')
+  createTransloaditImageModel(
+    {
+      src: original.path,
+      width: original.width,
+      height: original.height,
+      expiresAt: undefined,
+      template: 'builtin/file-preview@0.0.2',
+    },
+    sign,
+  )
+  expect(sign).toHaveBeenCalledWith(
+    expect.objectContaining({ input: original.path, template: 'builtin/file-preview@0.0.2' }),
+    expect.anything(),
+  )
+})
+
 test.each([
-  'builtin/file-preview',
-  'builtin/file-preview@latest',
-  'builtin/file-preview@0.0.3',
   'builtin/storage-preview',
   'builtin/storage-preview@latest',
   'builtin/storage-preview@0.0.3',

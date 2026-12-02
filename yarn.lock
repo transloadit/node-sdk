@@ -1827,7 +1827,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@transloadit/utils@npm:^4.10.1, @transloadit/utils@npm:^4.11.0, @transloadit/utils@npm:^4.3.0, @transloadit/utils@workspace:packages/utils":
+"@transloadit/utils@npm:4.11.0, @transloadit/utils@npm:^4.11.0, @transloadit/utils@npm:^4.3.0, @transloadit/utils@workspace:packages/utils":
   version: 0.0.0-use.local
   resolution: "@transloadit/utils@workspace:packages/utils"
   dependencies:
@@ -1841,7 +1841,7 @@ __metadata:
   dependencies:
     "@noble/ciphers": "npm:^1.3.0"
     "@playwright/test": "npm:1.64.0"
-    "@transloadit/utils": "npm:^4.10.1"
+    "@transloadit/utils": "npm:4.11.0"
     "@types/react": "npm:^19.2.14"
     "@types/react-dom": "npm:^19.2.3"
     core-js: "npm:^3.51.0"
