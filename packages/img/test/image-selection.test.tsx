@@ -216,6 +216,18 @@ test('a catalog-free template route denies requests without a source selector', 
   expect(project.authorize).not.toHaveBeenCalled()
 })
 
+test('a redirect selecting an unsupported File Library preview pin is denied', async () => {
+  project.authorize = vi.fn(() => true)
+  const { GET } = await import('../src/next/route.ts')
+  const url = new URL('https://app.example/api/storage-images')
+  url.searchParams.set('workspace', 'catalog-shop')
+  url.searchParams.set('template', 'builtin/file-preview@0.0.2')
+  const response = await GET(new Request(url))
+  expect(response.status).toBe(404)
+  expect(response.headers.get('cache-control')).toBe('private, no-store')
+  expect(project.authorize).not.toHaveBeenCalled()
+})
+
 test('custom template names must fit the redirect selector limit before rendering', async () => {
   project.authorize = vi.fn(() => true)
   const { Image } = await import('../src/next/react-server.tsx')

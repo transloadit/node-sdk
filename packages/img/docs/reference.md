@@ -444,6 +444,10 @@ export const authorize: AuthorizeTransloaditImage = async ({ path, request, temp
 ```
 
 `request` is a standard Web `Request`; read the browser's native cookie through your session library.
+The authorizer receives the exact configured Template name. With an explicit
+`builtin/storage-preview@0.0.4` override, compare against that same pin. With Viewer’s default,
+compare against `transloaditStoragePreviewTemplate` as shown above.
+
 This example serves one configured Storage workspace. When adding custom Templates, authorize
 their workspace, template and path explicitly; a matching Storage path is not the same asset.
 Export in `app/api/storage-images/route.ts` (prefix source paths with `src/` if your app uses it):
@@ -800,7 +804,8 @@ provided `asset_id` and `version_id`; the path is the receipt's location when ma
 not a fresh catalog lookup. Custom Templates retain their path input contract.
 
 An explicitly configured `template` is bound to the capability. Coordinate custom Template changes
-with a cached-markup rebuild. Payload-contract changes also require a capability-version bump and
+with a cached-markup rebuild. This also applies if you explicitly set
+`template: transloaditStoragePreviewTemplate` and an upgrade changes its value. Payload-contract changes also require a capability-version bump and
 rebuild; ordinary Built-in updates do not. Rotating the signing secret invalidates existing
 capabilities. Already-issued or cached CDN grants remain usable until their own expiry.
 Public pinned Built-ins must remain served while their permanent URLs are in circulation; coordinate

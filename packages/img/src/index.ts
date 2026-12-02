@@ -11,31 +11,25 @@ import {
 
 import { isOpaqueImageBackground, transparentImageBackground } from './imageBackground.ts'
 import { getStorageImageReference, snapshotImageSource } from './imageSource.ts'
+import {
+  isUnsupportedStoragePreviewTemplate,
+  isVersionedStorageTemplate,
+  transloaditStoragePreviewTemplate,
+} from './previewUrlParams.ts'
 
 export type { SignSmartCdnImageRequest, SmartCdnImageSignRequest } from '@transloadit/utils'
 
 export type { TransloaditImageSource } from './imageSource.ts'
 
-/** Signed Built-in used by default for Transloadit Storage previews. */
-export const transloaditStoragePreviewTemplate = 'builtin/file-preview@0.0.4'
-/** Unsigned Built-in, served only under a server-declared public Storage prefix. */
-export const transloaditPublicStoragePreviewTemplate = 'builtin/public-preview@0.0.3'
-
-/** Storage Built-ins supported by this Viewer version use immutable asset/version inputs. */
-export function isVersionedStorageTemplate(template: string): boolean {
-  return (
-    template === transloaditStoragePreviewTemplate ||
-    template === 'builtin/storage-preview@0.0.4' ||
-    template === transloaditPublicStoragePreviewTemplate
-  )
-}
+export {
+  isVersionedStorageTemplate,
+  transloaditPublicStoragePreviewTemplate,
+  transloaditStoragePreviewTemplate,
+} from './previewUrlParams.ts'
 
 /** Reject unsupported Storage pins instead of treating them as path-based customer Templates. */
 export function assertSupportedStoragePreviewTemplate(template: string): void {
-  if (
-    /^builtin\/(?:file|storage|public)-preview(?:@|$)/.test(template) &&
-    !isVersionedStorageTemplate(template)
-  ) {
+  if (isUnsupportedStoragePreviewTemplate(template)) {
     throw new TypeError(
       'Remove the Storage preview template override to use the current Viewer default',
     )

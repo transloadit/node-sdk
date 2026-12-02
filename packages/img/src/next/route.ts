@@ -3,6 +3,7 @@ import 'server-only'
 import catalog from '@transloadit/viewer/next/catalog'
 import options from '@transloadit/viewer/next/options'
 
+import { isUnsupportedStoragePreviewTemplate } from '../previewUrlParams.ts'
 import { getProjectImages, getProjectTemplateImages } from './project.ts'
 import { isImageSourceSelector } from './source.ts'
 
@@ -19,7 +20,8 @@ export async function GET(request: Request): Promise<Response> {
     templates.length > 1 ||
     workspaces.length > 1 ||
     (template === undefined) !== (workspace === undefined) ||
-    (template !== undefined && !isImageSourceSelector(template)) ||
+    (template !== undefined &&
+      (!isImageSourceSelector(template) || isUnsupportedStoragePreviewTemplate(template))) ||
     (workspace !== undefined && !isImageSourceSelector(workspace)) ||
     (workspace !== undefined && defaultWorkspace !== undefined && workspace !== defaultWorkspace) ||
     (template === undefined && catalog === undefined)

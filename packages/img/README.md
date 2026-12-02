@@ -78,7 +78,8 @@ below, checking workspace, template and path. [Setup, metadata and defaults](./d
 
 ## Private
 
-Wire `getSession` to your application's session and per-object permissions; it is not an SDK helper:
+Wire `getSession` to your application's session and per-object permissions. This example uses the
+default preview Template. If you override it, compare against your configured Template name.
 
 ```ts
 // transloadit.authorize.ts, beside next.config.ts
