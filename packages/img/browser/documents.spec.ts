@@ -9,6 +9,25 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { test as base, expect } from '@playwright/test'
 import { build } from 'esbuild'
 
+function luminance(rgb: number[]): number {
+  const [r, g, b] = rgb.map((channel) => {
+    const s = channel / 255
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  function opaqueLuminance(color: string): number {
+    const channels = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+    if (!channels) throw new Error(`Expected an opaque RGB color, got ${color}`)
+    return luminance(channels.slice(1).map(Number))
+  }
+  const fg = opaqueLuminance(foreground)
+  const bg = opaqueLuminance(background)
+  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+}
+
 // Paint solid colors so the test can distinguish rasterized pages from blank or stale canvases.
 function slideDeck(sparse = false, handbook = false): Buffer {
   const scan = '36FFFF001001>'
@@ -942,7 +961,66 @@ test('Fit page follows a flex lightbox clipping an auto-height scroll container'
   await checkFit()
 })
 
+test('Fit page refreshes its intersection once per frame during a scroll burst', async ({
+  page,
+}) => {
+  await page.goto('/?lightbox')
+  await expect(page.getByText('Exhibition schedule', { exact: true })).toBeVisible()
+  const stage = page.getByRole('region', { name: 'Preview area' })
+  const counts = await stage.evaluate(async (el) => {
+    const nextFrame = (): Promise<void> =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve()))
+    await nextFrame()
+    let refreshes = 0
+    const original = IntersectionObserver.prototype.unobserve
+    IntersectionObserver.prototype.unobserve = function (target) {
+      refreshes++
+      original.call(this, target)
+    }
+    try {
+      el.dispatchEvent(new Event('scroll'))
+      document.dispatchEvent(new Event('scroll'))
+      const beforeFrame = refreshes
+      await nextFrame()
+      const afterFrame = refreshes
+      el.dispatchEvent(new Event('scroll'))
+      await nextFrame()
+      return [beforeFrame, afterFrame, refreshes]
+    } finally {
+      IntersectionObserver.prototype.unobserve = original
+    }
+  })
+  expect(counts).toEqual([0, 1, 2])
+})
+
 for (const scheme of ['light', 'dark'] as const) {
+  test(`PDF control borders have 3:1 contrast in ${scheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 390, height: 720 })
+    await page.goto('/?lightbox')
+    const toolbar = page.getByRole('navigation', { name: 'PDF pages' })
+    const input = toolbar.getByRole('spinbutton', { name: 'Page number' })
+    await toolbar.getByRole('button', { name: 'More actions' }).click()
+    const popover = toolbar.locator('.tl-pdf-actions')
+    await expect(popover).toBeVisible()
+    const toolbarColor = await toolbar.evaluate((el) => getComputedStyle(el).backgroundColor)
+    const inputBorder = await input.evaluate((el) => getComputedStyle(el).borderTopColor)
+    const [popoverBorder, popoverColor] = await popover.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return [style.borderTopColor, style.backgroundColor]
+    })
+    await expect(input).toHaveCSS('border-top-width', '1px')
+    await expect(popover).toHaveCSS('border-top-width', '1px')
+    expect(contrastRatio(inputBorder, toolbarColor)).toBeGreaterThanOrEqual(3)
+    expect(contrastRatio(popoverBorder, popoverColor)).toBeGreaterThanOrEqual(3)
+
+    await page.getByRole('dialog').evaluate((el) => {
+      el.style.setProperty('--tl-viewer-control-border', '#abcded')
+    })
+    await expect(input).toHaveCSS('border-top-color', 'rgb(171, 205, 237)')
+    await expect(popover).toHaveCSS('border-top-color', 'rgb(171, 205, 237)')
+  })
+
   for (const width of [390, 1280]) {
     test(`PDF toolbar and paper in ${scheme} at ${width}px`, async ({ page }, testInfo) => {
       await page.emulateMedia({ colorScheme: scheme })
@@ -1056,20 +1134,11 @@ test('dark mode keeps paper light and remaps only low-contrast themed RTF text',
     'color',
     'rgb(137, 137, 137)',
   )
-  const contrast = await maroon.evaluate((el) => {
-    function luminance(rgb: string): number {
-      const [r, g, b] = (rgb.match(/\d+/g) ?? [])
-        .map(Number)
-        .map((byte) => byte / 255)
-        .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    return (
-      (luminance(getComputedStyle(el).color) + 0.05) /
-      (luminance(getComputedStyle(el.ownerDocument.body).backgroundColor) + 0.05)
-    )
-  })
-  expect(contrast).toBeGreaterThanOrEqual(4.5)
+  const [ink, background] = await maroon.evaluate((el) => [
+    getComputedStyle(el).color,
+    getComputedStyle(el.ownerDocument.body).backgroundColor,
+  ])
+  expect(contrastRatio(ink, background)).toBeGreaterThanOrEqual(4.5)
 })
 
 test('a wide Markdown table scrolls independently and keeps ordinary words intact', async ({
@@ -1336,13 +1405,6 @@ test('light paper has a 3:1 edge and keyboard focus paints above the full-width 
       el.getBoundingClientRect().left - (el.closest('section')?.getBoundingClientRect().left ?? 0),
     ),
   )
-  function luminance(rgb: number[]): number {
-    const [r, g, b] = rgb.map((channel) => {
-      const s = channel / 255
-      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-    })
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
   const fitted = await pixelRow()
   const darkest = Math.min(...fitted.slice(edge - 1, edge + 2).map(luminance))
   expect((luminance(fitted[5]) + 0.05) / (darkest + 0.05)).toBeGreaterThanOrEqual(3)

@@ -135,6 +135,7 @@
   --tl-pdf-toolbar: var(--tl-viewer-toolbar-background, var(--tl-viewer-background, #fff));
   --tl-pdf-ink: var(--tl-viewer-color, #283341);
   --tl-pdf-line: var(--tl-viewer-border, #cdd3da);
+  --tl-pdf-control-border: var(--tl-viewer-control-border, #79838e);
   --tl-pdf-desk: var(--tl-viewer-desk, var(--tl-viewer-background, #e6e8eb));
   --tl-pdf-accent: var(--tl-viewer-focus, #2563eb);
   box-sizing: border-box;
@@ -153,6 +154,7 @@
     --tl-pdf-toolbar: var(--tl-viewer-toolbar-background, var(--tl-viewer-background, #292d33));
     --tl-pdf-ink: var(--tl-viewer-color, #eff1f4);
     --tl-pdf-line: var(--tl-viewer-border, #555c65);
+    --tl-pdf-control-border: var(--tl-viewer-control-border, #7c8591);
     --tl-pdf-desk: var(--tl-viewer-desk, var(--tl-viewer-background, #202327));
     --tl-pdf-accent: var(--tl-viewer-focus, #9dc1ff);
   }
@@ -224,7 +226,7 @@
 [data-tl-viewer="pdf"] nav input {
   appearance: textfield;
   inline-size: max(44px, 4.5ch);
-  border-color: var(--tl-pdf-line);
+  border-color: var(--tl-pdf-control-border);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -334,7 +336,7 @@
     z-index: 2;
     max-inline-size: calc(100% - 0.5rem);
     padding: 0.375rem;
-    border: 1px solid var(--tl-pdf-line);
+    border: 1px solid var(--tl-pdf-control-border);
     border-radius: 8px;
     background: var(--tl-pdf-toolbar);
     box-shadow: 0 4px 16px #0003;

@@ -313,12 +313,18 @@ export function PdfReader({
       intersection.unobserve(element)
       intersection.observe(element)
     }
+    let scrollFrame: number | undefined
     const onScroll = (event: Event): void => {
+      if (scrollFrame !== undefined) return
       if (
-        event.target === document ||
-        (event.target instanceof HTMLElement && ancestors.includes(event.target))
+        event.target !== document &&
+        !(event.target instanceof HTMLElement && ancestors.includes(event.target))
       )
+        return
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = undefined
         refresh()
+      })
     }
     document.addEventListener('scroll', onScroll, { capture: true, passive: true })
     intersection.observe(element)
@@ -327,6 +333,7 @@ export function PdfReader({
     for (const ancestor of ancestors) resize.observe(ancestor)
     return () => {
       document.removeEventListener('scroll', onScroll, true)
+      if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame)
       resize.disconnect()
       intersection.disconnect()
     }
