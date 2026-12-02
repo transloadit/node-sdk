@@ -68,6 +68,48 @@ function Fixture() {
       </>
     )
   }
+  if (params.has('lightbox'))
+    return (
+      <dialog
+        open
+        aria-label="Album preview"
+        style={{
+          position: 'fixed',
+          inset: '0 0 auto',
+          margin: 0,
+          boxSizing: 'border-box',
+          width: '100%',
+          maxWidth: 'none',
+          height: 'auto',
+          maxHeight: 'none',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+          padding: 16,
+          border: 0,
+          colorScheme: 'light dark',
+          background: 'Canvas',
+          color: 'CanvasText',
+          font: '14px system-ui',
+        }}
+      >
+        <header>Exhibition schedule.pdf</header>
+        <section
+          aria-label="Preview area"
+          style={{ flex: '0 1 68dvh', minHeight: 0, overflow: 'hidden' }}
+        >
+          <div style={{ overflow: 'auto' }}>
+            <Viewer
+              kind="pdf"
+              mode="pdfjs"
+              title="Exhibition schedule"
+              src={`${fileOrigin}/handbook`}
+            />
+          </div>
+        </section>
+        <footer>Album item 1 of 17</footer>
+      </dialog>
+    )
   if (params.has('handbook'))
     return (
       <div style={{ width: large ? 700 : 322 }}>

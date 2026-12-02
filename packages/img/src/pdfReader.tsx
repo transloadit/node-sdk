@@ -97,19 +97,42 @@ function clampPage(value: number | undefined, count?: number): number {
   )
 }
 
+const iconPaths = {
+  previous: 'm14 5-7 7 7 7',
+  next: 'm10 5 7 7-7 7',
+  zoomOut: 'M5 12h14',
+  zoomIn: 'M5 12h14m-7-7v14',
+  fitWidth: 'M3 5v14M21 5v14M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3',
+  fitPage: 'M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M9 7h6v10H9z',
+  expand: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  collapse: 'M9 3v6H3m12-6v6h6m0 6h-6v6M3 15h6v6',
+  more: 'M5 12h.1m6.9 0h.1m6.9 0h.1',
+}
+
 function Action({
   name,
   icon,
   ...props
 }: ComponentPropsWithRef<'button'> & {
   name: string
-  icon: string
+  icon: keyof typeof iconPaths
 }): ReactNode {
   return (
     <button type="button" aria-label={name} title={name} {...props}>
-      <span className="tl-pdf-icon" aria-hidden="true">
-        {icon}
-      </span>
+      <svg
+        aria-hidden="true"
+        focusable="false"
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={icon === 'more' ? 3.5 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d={iconPaths[icon]} />
+      </svg>
       <span className="tl-pdf-label">{name}</span>
     </button>
   )
@@ -249,50 +272,64 @@ export function PdfReader({
       if (entry)
         setSize({
           width: Math.floor(entry.contentRect.width),
-          height: Math.floor(entry.contentRect.height),
+          height: entry.contentRect.height,
         })
     })
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
 
-  // Fit page waits for the first clipping measurement before accepting a zoom step.
-  const [visibleHeight, setVisibleHeight] = useState(0)
+  const [clip, setClip] = useState({ top: 0, height: 1 })
   useLayoutEffect(() => {
     const element = viewport.current
     if (expanded || !element) return
-    // A scrollable dialog or sidebar can clip an otherwise auto-height reader.
-    let root = element.parentElement
-    while (root && !['auto', 'scroll', 'overlay'].includes(getComputedStyle(root).overflowY))
-      root = root.parentElement
-    function measure(top: number, bottom: number, height: number, visible: boolean): void {
-      // Ignore clipping at the top as the host scrolls past the reader.
-      const available = bottom - top
-      setVisibleHeight(
-        visible && available < height
-          ? Math.max(1, Math.floor(available))
-          : Number.POSITIVE_INFINITY,
-      )
+    const ancestors: HTMLElement[] = []
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      ancestors.push(parent)
     }
-    const bounds = element.getBoundingClientRect()
-    const bottom = root
-      ? root.getBoundingClientRect().top + root.clientTop + root.clientHeight
-      : document.documentElement.clientHeight
-    measure(bounds.top, bottom, bounds.height, bottom > bounds.top)
-    const observer = new IntersectionObserver(
+
+    // The browser accounts for nested clips, transforms, and dialogs in the top layer.
+    // Fractions convert its visual coordinates back to the reader’s layout dimensions.
+    const intersection = new IntersectionObserver(
       ([entry]) => {
-        if (entry)
-          measure(
-            entry.boundingClientRect.top,
-            entry.intersectionRect.bottom,
-            entry.boundingClientRect.height,
-            entry.intersectionRect.height > 0,
-          )
+        if (!entry) return
+        const bounds = entry.boundingClientRect
+        const visible = entry.intersectionRect
+        let top = 0
+        let height = 1
+        if (visible.height > 0 && bounds.height > 0) {
+          // Let a host scroll past the top of a fitted page without chasing that scroll.
+          if (!ancestors.some((ancestor) => ancestor.scrollTop > 0)) {
+            top = Math.max(0, (visible.top - bounds.top) / bounds.height)
+          }
+          height = Math.min(1, (visible.bottom - bounds.top) / bounds.height) - top
+        }
+        setClip((last) => (last.top === top && last.height === height ? last : { top, height }))
       },
-      { root, threshold: Array.from({ length: 101 }, (_, index) => index / 100) },
+      { threshold: Array.from({ length: 101 }, (_, index) => index / 100) },
     )
-    observer.observe(element)
-    return () => observer.disconnect()
+    const refresh = (): void => {
+      // Even a small stage resize can move the page edge without crossing a threshold.
+      intersection.unobserve(element)
+      intersection.observe(element)
+    }
+    const onScroll = (event: Event): void => {
+      if (
+        event.target === document ||
+        (event.target instanceof HTMLElement && ancestors.includes(event.target))
+      )
+        refresh()
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    intersection.observe(element)
+    const resize = new ResizeObserver(refresh)
+    resize.observe(element)
+    for (const ancestor of ancestors) resize.observe(ancestor)
+    return () => {
+      document.removeEventListener('scroll', onScroll, true)
+      resize.disconnect()
+      intersection.disconnect()
+    }
   }, [expanded])
 
   const go = useCallback(
@@ -500,7 +537,7 @@ export function PdfReader({
     changeZoom(mode)
     closeMenu()
   }
-  const height = fitPage && !expanded ? Math.min(size.height, visibleHeight) : size.height
+  const height = fitPage && !expanded ? size.height * clip.height : size.height
   const currentScale =
     typeof zoom === 'number'
       ? zoom
@@ -519,8 +556,8 @@ export function PdfReader({
     aspectRatio: painted ? painted.original.width / painted.original.height : 1,
     overflow: 'auto',
     blockSize: 'var(--tl-pdf-block-size, var(--tl-viewer-pdf-height, 70dvh))',
-    '--tl-pdf-visible-height':
-      fitPage && !expanded && Number.isFinite(visibleHeight) ? `${visibleHeight}px` : undefined,
+    '--tl-pdf-visible-height': fitPage && !expanded ? `${height}px` : undefined,
+    '--tl-pdf-visible-top': fitPage && !expanded ? `${size.height * clip.top}px` : undefined,
   } as const
   const compact = size.width > 0 && size.width <= 512 && !expanded
   useLayoutEffect(() => {
@@ -646,51 +683,46 @@ export function PdfReader({
             if (!event.currentTarget.contains(event.relatedTarget)) setMenu(false)
           }}
         >
-          <Action
-            name={labels?.previous ?? 'Previous page'}
-            icon="‹"
-            aria-disabled={!!reason || number === 1}
-            onClick={() => go(number - 1)}
-          />
-          <input
-            aria-label={labels?.pageInput ?? 'Page number'}
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={count}
-            disabled={!!reason}
-            value={input}
-            onChange={(event) => {
-              const value = event.target.value
-              setInput(value)
-              clearTimeout(editTimer.current)
-              if (value) editTimer.current = setTimeout(() => go(Number(value)), 350)
-            }}
-            onBlur={() => go(Number(input || number))}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') go(Number(input || number))
-            }}
-          />
-          <span className="tl-pdf-count">/ {count}</span>
-          <Action
-            name={labels?.next ?? 'Next page'}
-            icon="›"
-            aria-disabled={!!reason || number === count}
-            onClick={() => go(number + 1)}
-          />
-          <Action
-            ref={expand}
-            name={expandName}
-            icon={expanded ? '⤡' : '⛶'}
-            aria-pressed={expanded}
-            onClick={expanded ? leave : enter}
-          />
+          <div className="tl-pdf-group">
+            <Action
+              name={labels?.previous ?? 'Previous page'}
+              icon="previous"
+              aria-disabled={!!reason || number === 1}
+              onClick={() => go(number - 1)}
+            />
+            <input
+              aria-label={labels?.pageInput ?? 'Page number'}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={count}
+              disabled={!!reason}
+              value={input}
+              onChange={(event) => {
+                const value = event.target.value
+                setInput(value)
+                clearTimeout(editTimer.current)
+                if (value) editTimer.current = setTimeout(() => go(Number(value)), 350)
+              }}
+              onBlur={() => go(Number(input || number))}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') go(Number(input || number))
+              }}
+            />
+            <span className="tl-pdf-count">/ {count}</span>
+            <Action
+              name={labels?.next ?? 'Next page'}
+              icon="next"
+              aria-disabled={!!reason || number === count}
+              onClick={() => go(number + 1)}
+            />
+          </div>
           <Action
             ref={more}
             aria-controls={actionsId}
             className="tl-pdf-more"
             name={labels?.more ?? 'More actions'}
-            icon="⋯"
+            icon="more"
             aria-expanded={menu}
             onClick={() => setMenu(!menu)}
           />
@@ -700,48 +732,55 @@ export function PdfReader({
             className="tl-pdf-actions"
             data-open={menu || undefined}
           >
-            <button
-              type="button"
-              disabled={!!reason}
-              aria-disabled={!currentScale || smaller >= currentScale}
-              onClick={() => {
-                if (smaller < currentScale) magnify(smaller)
-              }}
-            >
-              {labels?.zoomOut ?? 'Zoom out'}
-            </button>
-            <button
-              type="button"
-              disabled={!!reason}
-              aria-disabled={!currentScale || larger <= currentScale}
-              onClick={() => {
-                if (larger > currentScale) magnify(larger)
-              }}
-            >
-              {labels?.zoomIn ?? 'Zoom in'}
-            </button>
-            <button
-              type="button"
-              disabled={!!reason}
-              aria-pressed={zoom === 'width'}
-              onClick={() => fit('width')}
-            >
-              {labels?.fitWidth ?? 'Fit width'}
-            </button>
-            <button
-              type="button"
-              disabled={!!reason}
-              aria-pressed={fitPage}
-              onClick={() => fit('page')}
-            >
-              {labels?.fitPage ?? 'Fit page'}
-            </button>
+            <div className="tl-pdf-group">
+              <Action
+                name={labels?.zoomOut ?? 'Zoom out'}
+                icon="zoomOut"
+                disabled={!!reason}
+                aria-disabled={!currentScale || smaller >= currentScale}
+                onClick={() => {
+                  if (smaller < currentScale) magnify(smaller)
+                }}
+              />
+              <Action
+                name={labels?.zoomIn ?? 'Zoom in'}
+                icon="zoomIn"
+                disabled={!!reason}
+                aria-disabled={!currentScale || larger <= currentScale}
+                onClick={() => {
+                  if (larger > currentScale) magnify(larger)
+                }}
+              />
+            </div>
+            <div className="tl-pdf-group">
+              <Action
+                name={labels?.fitWidth ?? 'Fit width'}
+                icon="fitWidth"
+                disabled={!!reason}
+                aria-pressed={zoom === 'width'}
+                onClick={() => fit('width')}
+              />
+              <Action
+                name={labels?.fitPage ?? 'Fit page'}
+                icon="fitPage"
+                disabled={!!reason}
+                aria-pressed={fitPage}
+                onClick={() => fit('page')}
+              />
+            </div>
             {originalLink && <span className="tl-pdf-download">{originalLink}</span>}
           </div>
+          <Action
+            ref={expand}
+            name={expandName}
+            icon={expanded ? 'collapse' : 'expand'}
+            aria-pressed={expanded}
+            onClick={expanded ? leave : enter}
+          />
         </nav>
       )}
       {(!reason || count !== undefined) && (
-        <div role="status">
+        <div role="status" className={painted || reason ? 'tl-pdf-status' : undefined}>
           {count && painted
             ? (labels?.position?.(statusPage, count, Math.round(painted.scale * 100)) ??
               `Page ${statusPage} of ${count}, ${Math.round(painted.scale * 100)}%`)
