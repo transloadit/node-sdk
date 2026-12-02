@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 
 import nock from 'nock'
 import ts from 'typescript'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { ZodError } from 'zod'
 
 import { Transloadit } from '../../src/Transloadit.ts'
@@ -250,6 +250,14 @@ test('refuses mixed-Workspace metadata from a catalog page', async () => {
       next_cursor: null,
     })
   await expect(client.listStoredAssets()).rejects.toThrow(/Workspace/)
+})
+
+test('preserves the exact signed Storage URL and signature at a fixed time', () => {
+  using clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(1_900_000_000_000)
+  expect(client.getStoredAssetUrl(asset)).toBe(
+    `https://my-app.tlcdn.com/builtin%2Fstorage-serve%400.0.3/${asset.asset_id}?auth_key=key&exp=1900000260000&v=${asset.version_id}&sig=sha256%3A3fc80e1cd33ccf28795210a38e4545776a160b75471ba2be53510d14456e1d0e`,
+  )
 })
 
 test('signs original media and attachment delivery for an exact version without geometry', () => {

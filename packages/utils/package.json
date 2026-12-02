@@ -10,23 +10,24 @@
     "directory": "packages/utils"
   },
   "files": [
-    "dist",
+    "dist/node",
+    "dist/utils",
     "README.md"
   ],
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/utils/src/index.js",
+  "types": "./dist/utils/src/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "types": "./dist/utils/src/index.d.ts",
+      "default": "./dist/utils/src/index.js"
     },
     "./builtinTemplates": {
-      "types": "./dist/builtinTemplates/builtinTemplateCatalog.d.ts",
-      "default": "./dist/builtinTemplates/builtinTemplateCatalog.js"
+      "types": "./dist/utils/src/builtinTemplates.d.ts",
+      "default": "./dist/utils/src/builtinTemplates.js"
     },
     "./node": {
-      "types": "./dist/node.d.ts",
-      "default": "./dist/node.js"
+      "types": "./dist/utils/src/node.d.ts",
+      "default": "./dist/utils/src/node.js"
     },
     "./package.json": "./package.json"
   },

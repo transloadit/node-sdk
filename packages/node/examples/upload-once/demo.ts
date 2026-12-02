@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
+import { originalBuiltinTemplateId } from '@transloadit/utils/builtinTemplates'
 import { execa } from 'execa'
 import { z } from 'zod'
 
@@ -111,7 +112,8 @@ async function main(): Promise<void> {
       ['auth', 'smart-cdn'],
       JSON.stringify({
         workspace: image.workspace,
-        template: 'builtin/storage-preview@0.0.3',
+        // API2 still needs the original Storage spelling and this demo's 0.0.3 pipeline.
+        template: originalBuiltinTemplateId('file-preview', '0.0.3'),
         input: image.asset_id,
         expire_at_ms: expiresAt,
         url_params: { v: image.version_id, w, h, f, r, q: 75 },

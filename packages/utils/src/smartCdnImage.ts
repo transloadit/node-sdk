@@ -1,3 +1,13 @@
+import { originalBuiltinTemplateId } from './builtinTemplates.ts'
+
+// Only these releases have the reviewed dimension and quality bounds.
+const boundedPublicPreviewTemplates = new Set<string>([
+  originalBuiltinTemplateId('public-preview', '0.0.1'),
+  originalBuiltinTemplateId('public-preview', '0.0.2'),
+  originalBuiltinTemplateId('public-preview', '0.0.3'),
+  originalBuiltinTemplateId('public-preview', '0.0.4'),
+])
+
 const defaultSmartCdnImageFormats: SmartCdnImageFormats = { avif: 45, webp: 75 }
 const minimumMillisecondTimestamp = 1_000_000_000_000
 const smartCdnImageFormats: readonly SmartCdnImageFormat[] = ['avif', 'webp', 'png']
@@ -11,11 +21,7 @@ export function getSmartCdnImageLimits(template: string): {
   maxDimension: number
   maxQuality: number
 } {
-  // Do not assume customer Templates or future Built-in versions share this public contract.
-  return template === 'builtin/public-preview@0.0.1' ||
-    template === 'builtin/public-preview@0.0.2' ||
-    template === 'builtin/public-preview@0.0.3' ||
-    template === 'builtin/public-preview@0.0.4'
+  return boundedPublicPreviewTemplates.has(template)
     ? { maxDimension: 4096, maxQuality: 85 }
     : { maxDimension: smartCdnImageMaxDimension, maxQuality: 100 }
 }

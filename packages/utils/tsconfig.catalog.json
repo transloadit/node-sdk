@@ -3,9 +3,7 @@
   // Compile the single synced source into the published utils tarball.
   "include": ["../node/src/alphalib/types/builtinTemplateCatalog.ts"],
   "compilerOptions": {
-    "rootDir": "../node/src/alphalib/types",
-    "outDir": "dist/builtinTemplates",
-    "tsBuildInfoFile": "tsconfig.catalog.tsbuildinfo",
+    "tsBuildInfoFile": "dist/tsconfig.catalog.tsbuildinfo",
     "lib": ["ES2022"],
     "types": []
   }

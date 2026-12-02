@@ -5,6 +5,8 @@ import type {
 } from './alphalib/types/storageResults.ts'
 import type { Transloadit } from './Transloadit.ts'
 
+import { originalBuiltinTemplateId } from '@transloadit/utils/builtinTemplates'
+
 import { ApiError } from './ApiError.ts'
 import { robotFileServeInstructionsSchema } from './alphalib/types/robots/file-serve.ts'
 import { storedAssetSchema } from './alphalib/types/storageAsset.ts'
@@ -45,7 +47,8 @@ export function getStoredAssetUrl(
   const expiresAt = Math.floor(Date.now() / rotationMs) * rotationMs + lifetimeMs
   return client.getSignedSmartCDNUrl({
     workspace: asset.workspace,
-    template: 'builtin/storage-serve@0.0.3',
+    // Keep the signed path stable while API2 rolls out the canonical spelling.
+    template: originalBuiltinTemplateId('file-serve'),
     input: asset.asset_id,
     urlParams: { v: asset.version_id, ...(typeof download === 'string' ? { download } : {}) },
     expiresAt,

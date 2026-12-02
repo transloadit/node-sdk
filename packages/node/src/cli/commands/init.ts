@@ -43,6 +43,7 @@ export class InitCommand extends UnauthenticatedCommand {
       dependencies: {
         // The linked node/legacy release group has packed-fixture coverage for version parity.
         '@transloadit/node': packageJson.version,
+        '@transloadit/utils': packageJson.dependencies['@transloadit/utils'],
         execa: packageJson.dependencies.execa,
         zod: packageJson.dependencies.zod,
       },

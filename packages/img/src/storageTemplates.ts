@@ -2,22 +2,13 @@ import {
   builtinTemplateCatalog,
   builtinTemplateId,
   canonicalBuiltinName,
+  originalBuiltinTemplateId,
 } from '@transloadit/utils/builtinTemplates'
 
-type Catalog = typeof builtinTemplateCatalog
-
-function signedStorageTemplate<Slug extends 'file-preview' | 'file-serve'>(slug: Slug) {
-  const entry = builtinTemplateCatalog[slug]
-  // Keep the original spelling until API2's canonical names are fully deployed.
-  const name: Catalog[Slug]['aliases'][0] = entry.aliases[0]
-  const version: Catalog[Slug]['recommendedVersion'] = entry.recommendedVersion
-  return `builtin/${name}@${version}` as const
-}
-
 /** Signed Built-in used by default for Transloadit Storage previews. */
-export const transloaditStoragePreviewTemplate = signedStorageTemplate('file-preview')
+export const transloaditStoragePreviewTemplate = originalBuiltinTemplateId('file-preview')
 /** Signed Built-in used for originals and downloads from Transloadit Storage. */
-export const storageServeTemplate = signedStorageTemplate('file-serve')
+export const storageServeTemplate = originalBuiltinTemplateId('file-serve')
 /** Unsigned Built-in, served only under a server-declared public Storage prefix. */
 export const transloaditPublicStoragePreviewTemplate = builtinTemplateId('public-preview')
 

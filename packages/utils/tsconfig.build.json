@@ -14,8 +14,10 @@
     "types": ["node"],
     "noImplicitOverride": true,
     "rewriteRelativeImportExtensions": true,
+    // Mirror the source layout so relative catalog imports also resolve in the tarball.
     "outDir": "dist",
-    "rootDir": "src",
+    "tsBuildInfoFile": "dist/tsconfig.build.tsbuildinfo",
+    "rootDir": "..",
     "resolveJsonModule": true,
     "strict": true
   }

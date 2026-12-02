@@ -2,6 +2,8 @@ import type { z } from 'zod'
 
 import type { RobotMetaInput } from '../alphalib/types/robots/_instructions-primitives.ts'
 
+import { originalBuiltinTemplateId } from '@transloadit/utils/builtinTemplates'
+
 import {
   robotAudioWaveformInstructionsSchema,
   meta as robotAudioWaveformMeta,
@@ -268,7 +270,7 @@ export const intentCatalog = [
   }),
   defineTemplateIntent({
     kind: 'template',
-    templateId: 'builtin/encode-hls-video@latest',
+    templateId: originalBuiltinTemplateId('encode-hls-video', 'latest'),
     paths: ['video', 'encode-hls'],
     outputMode: 'directory',
   }),

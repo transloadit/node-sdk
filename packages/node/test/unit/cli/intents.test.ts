@@ -1291,6 +1291,13 @@ describe('intent commands', () => {
     )
   })
 
+  it('keeps the floating HLS selector in the intent catalog', () => {
+    expect(findIntentDefinitionByPaths(['video', 'encode-hls'])).toMatchObject({
+      kind: 'template',
+      templateId: 'builtin/encode-hls-video@latest',
+    })
+  })
+
   it('maps video encode-hls to the builtin template', async () => {
     const { createSpy } = await runIntentCommand([
       'video',
