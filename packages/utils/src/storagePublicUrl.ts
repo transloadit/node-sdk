@@ -1,5 +1,6 @@
 import type { SmartCdnUrlParams } from './smartCdn.ts'
 
+import { originalBuiltinTemplateId } from './builtinTemplates.ts'
 import { getSmartCdnUrl } from './smartCdn.ts'
 
 const previewFormats = ['avif', 'gif', 'jpeg', 'jpg', 'png', 'webp'] as const
@@ -60,7 +61,7 @@ export function getPublicStoredAssetUrl(
     throw new TypeError('download must be a boolean; public filenames come from Storage')
   }
   const urlParams: SmartCdnUrlParams = { v: asset.version_id }
-  let template = 'builtin/public-serve@0.0.3'
+  let template: string = originalBuiltinTemplateId('public-serve')
   if (options.preview !== undefined) {
     if (options.download !== undefined)
       throw new TypeError('A preview cannot be an original download')
@@ -91,7 +92,7 @@ export function getPublicStoredAssetUrl(
       !/^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$/.test(preview.background)
     )
       throw new TypeError('background must be #rrggbb or #rrggbbaa')
-    template = 'builtin/public-preview@0.0.4'
+    template = originalBuiltinTemplateId('public-preview', '0.0.4')
     const fields = {
       w: preview.width,
       h: preview.height,

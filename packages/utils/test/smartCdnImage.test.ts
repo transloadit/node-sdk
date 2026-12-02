@@ -4,9 +4,26 @@ import { describe, expect, test, vi } from 'vitest'
 
 import {
   createSmartCdnImageCandidates,
+  getSmartCdnImageLimits,
   resolveSmartCdnImageFormats,
   resolveSmartCdnImageWidths,
 } from '../src/smartCdnImage.ts'
+
+test.each([
+  'builtin/public-preview@0.0.1',
+  'builtin/public-preview@0.0.2',
+  'builtin/public-preview@0.0.3',
+  'builtin/public-preview@0.0.4',
+])('keeps the public image limits on %s', (template) => {
+  expect(getSmartCdnImageLimits(template)).toEqual({ maxDimension: 4096, maxQuality: 85 })
+})
+
+test.each([
+  'builtin/public-preview@latest',
+  'builtin/public-preview@0.0.5',
+])('uses general image limits on unreviewed selector %s', (template) => {
+  expect(getSmartCdnImageLimits(template)).toEqual({ maxDimension: 8000, maxQuality: 100 })
+})
 
 describe('createSmartCdnImageCandidates', () => {
   test('shares normalized format and width policy with framework packages', () => {

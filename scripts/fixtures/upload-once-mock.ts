@@ -7,6 +7,8 @@ const packagePath = process.env.TRANSLOADIT_INIT_FIXTURE_PACKAGE
 const tracePath = process.env.TRANSLOADIT_INIT_FIXTURE_TRACE
 if (!packagePath || !tracePath) throw new Error('Missing packed-example fixture paths')
 const { Transloadit } = await import(pathToFileURL(packagePath).href)
+// Fix the demo's hourly expiry so the packed fixture can compare all three signatures.
+Date.now = () => 1_900_000_000_000
 globalThis.fetch = async (input, options) => {
   const url = new URL(input instanceof Request ? input.url : input)
   if (

@@ -818,6 +818,10 @@ Private delivery pins `builtin/storage-preview@0.0.4`; public delivery pins
 its transformation pipeline version too. These direct-encode Built-ins require the corresponding
 API2 worker/FileInfoReader and uploader rollout before adoption. This alpha replaces the previous
 preview pins rather than adapting older versions; remove old Storage preview overrides when upgrading.
+Viewer also accepts the canonical `builtin/file-preview@0.0.4` override with the same asset and
+version IDs. It signs that spelling verbatim, so use the override only after all serving API2
+workers support it.
+
 AVIF quality 45 and WebP quality
 75 precede a JPEG quality 75 fallback. Formats use separate URLs, not unkeyed Accept negotiation.
 Candidate widths follow 320, 640, 960, 1280, 1920, 2560, 3840 plus intrinsic width, bounded by the

@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.build.json",
+  // Compile the single synced source into the published utils tarball.
+  "include": ["../node/src/alphalib/types/builtinTemplateCatalog.ts"],
+  "compilerOptions": {
+    "tsBuildInfoFile": "dist/tsconfig.catalog.tsbuildinfo",
+    "lib": ["ES2022"],
+    "types": []
+  }
+}

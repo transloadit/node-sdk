@@ -96,7 +96,7 @@
   },
   "dependencies": {
     "@noble/ciphers": "^1.3.0",
-    "@transloadit/utils": "^4.10.1",
+    "@transloadit/utils": "4.11.0",
     "hast-util-to-jsx-runtime": "^2.3.0",
     "hls.js": "^1.6.16",
     "remark-gfm": "^4.0.1",

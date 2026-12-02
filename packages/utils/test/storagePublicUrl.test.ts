@@ -4,6 +4,15 @@ import { getPublicStoredAssetUrl, parseSmartCdnUrl } from '../src/index.ts'
 
 const asset = { workspace: 'my-app', asset_id: 'A'.repeat(22), version_id: `${'B'.repeat(21)}A` }
 
+test('preserves the original public delivery URL bytes', () => {
+  expect(getPublicStoredAssetUrl(asset)).toBe(
+    `https://my-app.tlcdn.com/builtin%2Fpublic-serve%400.0.3/${asset.asset_id}?v=${asset.version_id}`,
+  )
+  expect(getPublicStoredAssetUrl(asset, { preview: {} })).toBe(
+    `https://my-app.tlcdn.com/builtin%2Fpublic-preview%400.0.4/${asset.asset_id}?v=${asset.version_id}`,
+  )
+})
+
 test('builds stable original and download URLs without credentials or mutable filenames', () => {
   expect(parseSmartCdnUrl(getPublicStoredAssetUrl(asset))).toMatchObject({
     workspace: 'my-app',

@@ -182,14 +182,16 @@ async function main(): Promise<void> {
     )
     const html = await readFile(join(project, 'gallery.html'), 'utf8')
     assert.equal([...html.matchAll(/<img /g)].length, 3)
-    const urls = [...html.matchAll(/src="([^"]+)"/g)].map(
-      (match) => new URL(match[1].replaceAll('&amp;', '&')),
+    const urls = [...html.matchAll(/src="([^"]+)"/g)].map((match) =>
+      match[1].replaceAll('&amp;', '&'),
     )
-    for (const url of urls) {
-      assert(decodeURIComponent(url.pathname).includes('builtin/storage-preview@0.0.3'))
-      assert.equal(url.searchParams.get('v'), `${'B'.repeat(21)}A`)
-      assert(url.searchParams.has('sig'))
-    }
+    const prefix = `https://init-fixture.tlcdn.com/builtin%2Fstorage-preview%400.0.3/${'A'.repeat(22)}?auth_key=fixture-key&exp=1900004400000`
+    const version = `${'B'.repeat(21)}A`
+    assert.deepEqual(urls, [
+      `${prefix}&f=webp&h=480&q=75&r=pad&v=${version}&w=640&sig=sha256%3A396d481f13bf0cc1b25a3775acf9a98dd2301271812be97b66a8519963c65520`,
+      `${prefix}&f=avif&h=480&q=75&r=pad&v=${version}&w=480&sig=sha256%3A1a527de705e5f8c5373ea00096089cd4c6ca7579b1a52206a031002703e2a252`,
+      `${prefix}&f=jpg&h=180&q=75&r=fillcrop&v=${version}&w=320&sig=sha256%3A0158abb97a793f5763f0fd787b15f2708290773e39c11a71797b8daa2f76dca4`,
+    ])
     assert(!html.includes('fixture-secret'))
     assert(
       !`${first.all ?? first.stdout}${first.stderr}${repeated.stdout}${repeated.stderr}`.includes(

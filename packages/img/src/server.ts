@@ -11,6 +11,7 @@ import {
 } from './imageSource.ts'
 import { previewUrlParams } from './previewUrlParams.ts'
 import { createStorageModel, snapshotStoragePolicy } from './storage.ts'
+import { storageServeTemplate } from './storageTemplates.ts'
 
 export type {
   StorageAction,
@@ -211,7 +212,7 @@ export function createStorageRoute(options: StorageRouteOptions): StorageRoute {
           )
             return respond(request, 404, 'Not found')
           rendition = {
-            template: 'builtin/storage-serve@0.0.3',
+            template: storageServeTemplate,
             input: asset_id,
             urlParams: { v: version_id, ...(filename === undefined ? {} : { download: filename }) },
           }

@@ -60,6 +60,7 @@ test('creates the shipped source and compatible manifest without credentials or 
     scripts: { demo: 'node demo.ts' },
     dependencies: {
       '@transloadit/node': packageJson.version,
+      '@transloadit/utils': packageJson.dependencies['@transloadit/utils'],
       execa: packageJson.dependencies.execa,
     },
   })
