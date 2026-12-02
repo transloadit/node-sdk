@@ -1,5 +1,11 @@
 # @transloadit/utils
 
+## 4.12.0
+
+### Minor Changes
+
+- 008e261: Expose Builtin Template names, aliases, and recommended versions through `@transloadit/utils/builtinTemplates`. The SDK, CLI, upload-once example and Viewer use the catalog while preserving existing delivery URLs, signatures and the HLS command’s floating version. Viewer also accepts the canonical preview pin.
+
 ## 4.11.0
 
 ### Minor Changes

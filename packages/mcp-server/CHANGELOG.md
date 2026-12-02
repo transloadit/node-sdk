@@ -1,5 +1,14 @@
 # @transloadit/mcp-server
 
+## 0.9.3
+
+### Patch Changes
+
+- 008e261: Contract: sync the Builtin Template catalog from [API2 #11913](https://github.com/transloadit/api2/pull/11913). The generated types expose `BuiltinSlug`, and the Zod package entry points expose the catalog and its selector helpers.
+- Updated dependencies [008e261]
+  - @transloadit/node@6.12.0
+  - @transloadit/zod@7.8.0
+
 ## 0.9.2
 
 ### Patch Changes

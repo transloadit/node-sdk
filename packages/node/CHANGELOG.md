@@ -1,5 +1,16 @@
 # @transloadit/node
 
+## 6.12.0
+
+### Minor Changes
+
+- 008e261: Contract: sync the Builtin Template catalog from [API2 #11913](https://github.com/transloadit/api2/pull/11913). The generated types expose `BuiltinSlug`, and the Zod package entry points expose the catalog and its selector helpers.
+
+### Patch Changes
+
+- Updated dependencies [008e261]
+  - @transloadit/utils@4.12.0
+
 ## 6.11.0
 
 ### Minor Changes
