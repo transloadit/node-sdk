@@ -10,8 +10,8 @@
     "directory": "packages/utils"
   },
   "files": [
-    "dist/node",
-    "dist/utils",
+    "dist",
+    "!dist/*.tsbuildinfo",
     "README.md"
   ],
   "main": "./dist/utils/src/index.js",
