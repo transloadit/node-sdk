@@ -1,5 +1,14 @@
 # @transloadit/viewer
 
+## 0.5.1
+
+### Patch Changes
+
+- 348df05: Style the PDF reader controls and paper surface for light and dark themes. Keep page and zoom announcements available to screen readers and fit the page within a clipped lightbox as it resizes.
+- 008e261: Expose Builtin Template names, aliases, and recommended versions through `@transloadit/utils/builtinTemplates`. The SDK, CLI, upload-once example and Viewer use the catalog while preserving existing delivery URLs, signatures and the HLS command’s floating version. Viewer also accepts the canonical preview pin.
+- Updated dependencies [008e261]
+  - @transloadit/utils@4.12.0
+
 ## 0.5.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@transloadit/viewer",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Alpha: native responsive images from Transloadit Storage and Smart CDN Templates",
   "type": "module",
   "license": "MIT",
@@ -96,7 +96,7 @@
   },
   "dependencies": {
     "@noble/ciphers": "^1.3.0",
-    "@transloadit/utils": "4.11.0",
+    "@transloadit/utils": "4.12.0",
     "hast-util-to-jsx-runtime": "^2.3.0",
     "hls.js": "^1.6.16",
     "remark-gfm": "^4.0.1",
