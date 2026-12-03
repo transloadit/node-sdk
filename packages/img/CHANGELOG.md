@@ -1,5 +1,11 @@
 # @transloadit/viewer
 
+## 0.5.2
+
+### Patch Changes
+
+- 09253ed: Open PDFs at Fit page in wide readers and Fit width in portrait readers. Show the zoom percentage, label the page counter, and distinguish keyboard focus from the selected fit mode in the toolbar and More actions.
+
 ## 0.5.1
 
 ### Patch Changes
