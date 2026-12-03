@@ -201,6 +201,48 @@ export async function searchTransloaditDocs(
   return docsSearchResponseSchema.parse(body).results
 }
 
+const publicSearchCache = new Map<string, { expiresAt: number; results: DocsSearchResult[] }>()
+const publicSearchInFlight = new Map<string, Promise<DocsSearchResult[]>>()
+
+/** Bound outbound search work across the stateless public server instances. */
+export async function searchPublicTransloaditDocs(
+  query: string,
+  section: string | undefined,
+  limit: number,
+): Promise<DocsSearchResult[]> {
+  const key = JSON.stringify([query, section, limit])
+  const cached = publicSearchCache.get(key)
+  publicSearchCache.delete(key)
+  if (cached && cached.expiresAt > Date.now()) {
+    publicSearchCache.set(key, cached)
+    return cached.results
+  }
+
+  const pending = publicSearchInFlight.get(key)
+  if (pending) return pending
+  if (publicSearchInFlight.size >= 10) {
+    throw new DocsError(
+      'mcp_docs_unavailable',
+      'Documentation search is busy. Try again shortly.',
+      'public_search_busy',
+    )
+  }
+
+  // The shared request uses the upstream deadline so one caller's departure cannot cancel it
+  // for the other callers waiting for the same results.
+  const request = searchTransloaditDocs(query, section, limit)
+  publicSearchInFlight.set(key, request)
+  try {
+    const results = await request
+    const oldest = publicSearchCache.keys().next().value
+    if (publicSearchCache.size >= 500 && oldest !== undefined) publicSearchCache.delete(oldest)
+    publicSearchCache.set(key, { expiresAt: Date.now() + 5 * 60_000, results })
+    return results
+  } finally {
+    publicSearchInFlight.delete(key)
+  }
+}
+
 /** Fetch a bounded page of Markdown. Pagination offsets count Unicode code points. */
 export async function getTransloaditDoc(
   pathOrUrl: string,

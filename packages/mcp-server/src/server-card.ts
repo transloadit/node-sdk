@@ -1,5 +1,6 @@
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 
+import type { TransloaditMcpServerOptions } from './server.ts'
 import type { ToolAuthMode, ToolName, ToolSecurityScheme } from './tool-metadata.ts'
 
 import { normalizeObjectSchema } from '@modelcontextprotocol/sdk/server/zod-compat.js'
@@ -40,8 +41,16 @@ type ServerCard = {
   iconUrl: string
   transport: { type: string; endpoint: string }
   authentication?: ServerCardAuthentication
-  capabilities: { tools: { listChanged: boolean }; resources: { listChanged: boolean } }
+  capabilities: { tools: { listChanged: boolean }; resources?: { listChanged: boolean } }
   tools: ServerCardToolDefinition[]
+}
+
+type ServerCardOptions = Pick<
+  TransloaditMcpServerOptions,
+  'authKey' | 'authSecret' | 'publicOnly' | 'publicDocsSearch' | 'resourceMetadataUrl'
+>
+type AccountServerCard = ServerCard & {
+  capabilities: { resources: { listChanged: boolean } }
 }
 
 /**
@@ -50,8 +59,15 @@ type ServerCard = {
  * own registry keeps the card from drifting from the live surface; auth options only change the
  * declared security schemes, so the server is built without them.
  */
-const buildTools = (mode: ToolAuthMode): ServerCardToolDefinition[] =>
-  [...listOwnTools(createTransloaditMcpServer())].map(([name, tool]) => {
+const buildTools = (mode: ToolAuthMode, publicDocsSearch?: boolean): ServerCardToolDefinition[] =>
+  [
+    ...listOwnTools(
+      createTransloaditMcpServer({
+        publicOnly: mode === 'public-only',
+        publicDocsSearch,
+      }),
+    ),
+  ].map(([name, tool]) => {
     const metadata = toolMetadata[name]
     const inputSchema = normalizeObjectSchema(tool.inputSchema)
     if (!inputSchema) throw new Error(`Tool ${name} has no object input schema.`)
@@ -66,14 +82,20 @@ const buildTools = (mode: ToolAuthMode): ServerCardToolDefinition[] =>
     }
   })
 
-export const buildServerCard = (
+export function buildServerCard(
   endpoint: string,
-  options: { authKey?: string; authSecret?: string; resourceMetadataUrl?: string } = {},
-): ServerCard => {
+  options?: ServerCardOptions & { publicOnly?: false },
+): AccountServerCard
+export function buildServerCard(endpoint: string, options: ServerCardOptions): ServerCard
+export function buildServerCard(endpoint: string, options: ServerCardOptions = {}): ServerCard {
   const hasCredentials = Boolean(options.authKey && options.authSecret)
-  const tools = buildTools(resolveToolAuthMode(options))
+  const tools = buildTools(resolveToolAuthMode(options), options.publicDocsSearch)
   // Hosted deployments hand out tokens through OAuth; self-hosted ones accept a static bearer.
-  const schemes = options.resourceMetadataUrl ? ['oauth2', 'bearer'] : ['bearer']
+  const schemes = options.publicOnly
+    ? []
+    : options.resourceMetadataUrl
+      ? ['oauth2', 'bearer']
+      : ['bearer']
 
   return {
     $schema: 'https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json',
@@ -85,8 +107,9 @@ export const buildServerCard = (
       version: packageJson.version,
     },
     // No Robot count here: a hand-kept number drifted from the catalog the website publishes.
-    description:
-      'Agent-native media processing with Transloadit Robots: video encoding, image manipulation, document conversion, and more.',
+    description: options.publicOnly
+      ? 'Public Transloadit Robot lookups and Assembly Instructions linting.'
+      : 'Agent-native media processing with Transloadit Robots: video encoding, image manipulation, document conversion, and more.',
     documentationUrl: 'https://transloadit.com/docs/sdks/mcp-server/',
     iconUrl: 'https://transloadit.com/favicon.ico',
     transport: {
@@ -94,13 +117,15 @@ export const buildServerCard = (
       endpoint,
     },
     authentication: {
-      required: !hasCredentials,
+      required: !options.publicOnly && !hasCredentials,
       schemes,
-      ...(options.resourceMetadataUrl ? { resourceMetadataUrl: options.resourceMetadataUrl } : {}),
+      ...(!options.publicOnly && options.resourceMetadataUrl
+        ? { resourceMetadataUrl: options.resourceMetadataUrl }
+        : {}),
     },
     capabilities: {
       tools: { listChanged: false },
-      resources: { listChanged: false },
+      ...(options.publicOnly ? {} : { resources: { listChanged: false } }),
     },
     tools,
   }

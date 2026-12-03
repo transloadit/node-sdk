@@ -15,11 +15,15 @@ import { createRequestTransport } from './request-transport.ts'
 import { createTransloaditMcpServer } from './server.ts'
 import { buildServerCard, serverCardPath } from './server-card.ts'
 
-export type TransloaditMcpExpressOptions = TransloaditMcpHttpOptions & {
-  path?: string
-}
+export type TransloaditMcpExpressOptions = Omit<
+  TransloaditMcpHttpOptions,
+  'publicPath' | 'publicDocsSearch' | 'publicMaxRequestBodyBytes' | 'checkPublicRateLimit'
+>
 
 export function createTransloaditMcpExpressRouter(options: TransloaditMcpExpressOptions = {}) {
+  if ('publicPath' in options && options.publicPath !== undefined) {
+    throw new Error('publicPath requires the Node HTTP handler.')
+  }
   assertHttpOptions(options)
   const router = express.Router()
   const routePath = options.path ?? '/mcp'

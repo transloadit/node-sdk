@@ -41,14 +41,17 @@ import {
   DocsError,
   docsSearchResultSchema,
   getTransloaditDoc,
+  searchPublicTransloaditDocs,
   searchTransloaditDocs,
 } from './docs.ts'
 import { buildBearerChallenge, extractBearerToken } from './http-helpers.ts'
+import { parseJson } from './json.ts'
 import { buildRedactor, getDiagnosticsLogger } from './logger.ts'
 import { assertServerOptions } from './options.ts'
 import { mirrorSecuritySchemes } from './tool-list.ts'
 import {
   buildToolMeta,
+  hostedPublicToolNames,
   resolveSecuritySchemes,
   resolveToolAuthMode,
   serverInstructions,
@@ -62,6 +65,10 @@ import {
 import { buildUploadInstructions, uploadInstructionSchema } from './upload-instructions.ts'
 
 export type TransloaditMcpServerOptions = {
+  /** Only register the tools reviewed for credential-free hosted use. */
+  publicOnly?: boolean
+  /** Enable first-party docs search in public-only mode. */
+  publicDocsSearch?: boolean
   authKey?: string
   authSecret?: string
   mcpToken?: string
@@ -235,6 +242,10 @@ const listRobotsOutputSchema = z.object({
   next_steps: z.array(z.string()).optional(),
 })
 
+const publicListRobotsInputSchema = listRobotsInputSchema.extend({
+  limit: z.number().int().positive().max(100).optional(),
+})
+
 const robotParamSchema = z.object({
   name: z.string(),
   type: z.string(),
@@ -246,6 +257,29 @@ const getRobotHelpInputSchema = z.object({
   robot_names: z.array(z.string()).optional(),
   // Backward compatible input; ignored on purpose (we always return full docs).
   detail_level: z.enum(['summary', 'params', 'examples']).optional(),
+})
+
+const splitRobotNames = (value: string): string[] =>
+  value
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+
+const publicRobotHelpInputSchema = getRobotHelpInputSchema.extend({
+  robot_name: z
+    .string()
+    .max(256)
+    .refine(
+      (value) => splitRobotNames(value).length <= 5,
+      'Request help for at most five Robots at a time.',
+    )
+    .optional(),
+  robot_names: z
+    .array(z.unknown())
+    .max(5)
+    .pipe(z.array(z.string().max(64)))
+    .meta({ items: { type: 'string', maxLength: 64 } })
+    .optional(),
 })
 
 const robotHelpOutputSchema = z.object({
@@ -413,6 +447,10 @@ const lintAssemblyOutputSchema = z.object({
   next_steps: z.array(z.string()).optional(),
 })
 
+const publicLintAssemblyOutputSchema = lintAssemblyOutputSchema.extend({
+  linting_issues_truncated: z.boolean().optional(),
+})
+
 const getProfileInputSchema = z.object({}).strict()
 
 // Shape ChatGPT expects from a profile tool: an opaque stable id plus optional display fields.
@@ -426,13 +464,63 @@ const getProfileOutputSchema = z
 
 type WorkspaceProfile = z.infer<typeof getProfileOutputSchema>
 
-const toLintIssues = (issues: LintAssemblyInstructionsResult['issues']): LintIssueOutput[] =>
-  issues.map((issue) => ({
-    path: issue.stepName ? `steps.${issue.stepName}` : 'instructions',
-    message: issue.summary,
-    severity: issue.type,
-    hint: issue.desc && issue.desc !== issue.summary ? issue.desc : undefined,
-  }))
+const toLintIssue = (issue: LintAssemblyInstructionsResult['issues'][number]): LintIssueOutput => ({
+  path: issue.stepName ? `steps.${issue.stepName}` : 'instructions',
+  message: issue.summary,
+  severity: issue.type,
+  hint: issue.desc && issue.desc !== issue.summary ? issue.desc : undefined,
+})
+
+const publicLintDiagnosticBudget = {
+  // The issue array is included in both structuredContent and the text fallback.
+  maxBytes: 32 * 1024,
+  measure: (issue: LintAssemblyInstructionsResult['issues'][number]) =>
+    Buffer.byteLength(JSON.stringify(toLintIssue(issue))),
+}
+
+function publicLintInputFitsBudget(instructions: string | object, fix: boolean): boolean {
+  let source: string
+  try {
+    source = typeof instructions === 'string' ? instructions : JSON.stringify(instructions)
+  } catch {
+    return false
+  }
+  if (Buffer.byteLength(source) > (fix ? 8 : 128) * 1024) return false
+
+  // Count raw JSON punctuation, including duplicate properties the linter needs to see.
+  // Auto-fixes can parse the entire document for each fixable property.
+  let inString = false
+  let depth = 0
+  let remaining = fix ? 256 : 2048
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i]
+    if (char === '"') inString = !inString
+    else if (inString && char === '\\') i++
+    else if (!inString) {
+      if (char === '{' || char === '[') depth++
+      if (char === '}' || char === ']') depth = Math.max(0, depth - 1)
+      if (depth > 32) return false
+      if ((char === ',' || char === ':' || char === '{' || char === '[') && --remaining < 0) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function publicLintInputError(instructions: string | object, fix: boolean): string | undefined {
+  if (!publicLintInputFitsBudget(instructions, fix)) {
+    return fix
+      ? 'Public lint fixes require simple Instructions of at most 8 KiB. Retry without return_fixed.'
+      : 'The Instructions exceed the public lint size or complexity limit.'
+  }
+  // Reject malformed strings before invoking the syntax diagnostic formatter. Keep the original
+  // source for valid JSON so the linter can still report duplicate properties.
+  if (typeof instructions === 'string' && parseJson(instructions) === undefined) {
+    return 'The Instructions are not valid JSON.'
+  }
+  return undefined
+}
 
 const safeJsonParse = (value: string): unknown => {
   try {
@@ -1372,7 +1460,11 @@ export const createTransloaditMcpServer = (
       name: options.serverName ?? 'Transloadit MCP',
       version: options.serverVersion ?? packageJson.version,
     },
-    { instructions: serverInstructions },
+    {
+      instructions: options.publicOnly
+        ? 'Look up Transloadit Robots or lint Assembly Instructions.'
+        : serverInstructions,
+    },
   )
 
   const authMode = resolveToolAuthMode(options)
@@ -1388,6 +1480,12 @@ export const createTransloaditMcpServer = (
     outputSchema: Output,
     callback: Callback,
   ): Callback => {
+    if (
+      options.publicOnly &&
+      (!hostedPublicToolNames.has(name) ||
+        (name === 'transloadit_search_docs' && options.publicDocsSearch !== true))
+    )
+      return callback
     const metadata = toolMetadata[name]
     const registered = server.registerTool(
       name,
@@ -1418,7 +1516,9 @@ export const createTransloaditMcpServer = (
             : error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)
               ? 'timeout'
               : 'network_or_stream_failure'
-    docsLogger.warn('Documentation %s failed: %s', operation, diagnostic)
+    if (diagnostic !== 'public_search_busy') {
+      docsLogger.warn('Documentation %s failed: %s', operation, diagnostic)
+    }
     const response =
       error instanceof DocsError
         ? buildToolError(error.code, error.message)
@@ -1433,12 +1533,15 @@ export const createTransloaditMcpServer = (
 
   register(
     'transloadit_search_docs',
-    searchDocsInputSchema,
+    options.publicOnly
+      ? searchDocsInputSchema.extend({ section: z.string().max(100).optional() })
+      : searchDocsInputSchema,
     searchDocsOutputSchema,
     async ({ query, section, limit }) => {
       try {
-        const results = await searchTransloaditDocs(query, section, limit)
-        const nextSteps = results.length > 0 ? ['transloadit_get_doc'] : []
+        const search = options.publicOnly ? searchPublicTransloaditDocs : searchTransloaditDocs
+        const results = await search(query, section, limit)
+        const nextSteps = !options.publicOnly && results.length > 0 ? ['transloadit_get_doc'] : []
         if (results.some((result) => new URL(result.url).pathname.startsWith('/docs/robots/'))) {
           nextSteps.push('transloadit_get_robot_help')
         }
@@ -1469,8 +1572,26 @@ export const createTransloaditMcpServer = (
   register(
     'transloadit_lint_assembly_instructions',
     lintAssemblyInputSchema,
-    lintAssemblyOutputSchema,
+    options.publicOnly ? publicLintAssemblyOutputSchema : lintAssemblyOutputSchema,
     async ({ instructions, strict, return_fixed }) => {
+      const inputError = options.publicOnly
+        ? publicLintInputError(instructions, return_fixed ?? false)
+        : undefined
+      if (inputError) {
+        return buildToolResponse(
+          {
+            status: 'error',
+            linting_issues: [
+              {
+                path: 'instructions',
+                severity: 'error',
+                message: inputError,
+              },
+            ],
+          },
+          { isError: true },
+        )
+      }
       const client = createLintClient(options)
       const assemblyInstructions =
         instructions as LintAssemblyInstructionsInput['assemblyInstructions']
@@ -1478,18 +1599,22 @@ export const createTransloaditMcpServer = (
         assemblyInstructions,
         fix: return_fixed ?? false,
         fatal: strict ? 'warning' : 'error',
+        ...(options.publicOnly ? { diagnosticBudget: publicLintDiagnosticBudget } : {}),
       })
 
       const payload: Record<string, unknown> = {
         status: result.success ? 'ok' : 'error',
-        linting_issues: toLintIssues(result.issues),
+        linting_issues: result.issues.map(toLintIssue),
+      }
+      if (result.diagnosticsTruncated) {
+        payload.linting_issues_truncated = true
       }
 
       if (return_fixed && result.fixedInstructions) {
         payload.normalized_instructions = safeJsonParse(result.fixedInstructions)
       }
       // Clean instructions are ready to run; with issues, the caller fixes and lints again.
-      if (result.success) {
+      if (result.success && !options.publicOnly) {
         payload.next_steps = ['transloadit_create_assembly']
       }
 
@@ -2235,10 +2360,15 @@ export const createTransloaditMcpServer = (
 
   register(
     'transloadit_list_robots',
-    listRobotsInputSchema,
+    options.publicOnly ? publicListRobotsInputSchema : listRobotsInputSchema,
     listRobotsOutputSchema,
     ({ category, search, limit, cursor }) => {
-      const result = listRobots({ category, search, limit, cursor })
+      const result = listRobots({
+        category,
+        search,
+        limit: limit ?? (options.publicOnly ? 100 : undefined),
+        cursor,
+      })
 
       return buildToolResponse({
         status: 'ok',
@@ -2252,15 +2382,11 @@ export const createTransloaditMcpServer = (
 
   register(
     'transloadit_get_robot_help',
-    getRobotHelpInputSchema,
-    getRobotHelpOutputSchema,
+    options.publicOnly ? publicRobotHelpInputSchema : getRobotHelpInputSchema,
+    options.publicOnly
+      ? getRobotHelpOutputSchema.extend({ errors: z.array(toolMessageSchema).optional() })
+      : getRobotHelpOutputSchema,
     ({ robot_name, robot_names }) => {
-      const splitComma = (value: string): string[] =>
-        value
-          .split(',')
-          .map((part) => part.trim())
-          .filter(Boolean)
-
       const prefersSingle =
         typeof robot_name === 'string' && robot_name.trim() !== '' && !robot_name.includes(',')
 
@@ -2268,11 +2394,12 @@ export const createTransloaditMcpServer = (
         robot_names && robot_names.length > 0
           ? robot_names
           : robot_name
-            ? splitComma(robot_name)
+            ? splitRobotNames(robot_name)
             : []
 
       if (requested.length === 0) {
-        return buildToolError('mcp_missing_args', 'Provide robot_name or robot_names.')
+        const error = buildToolError('mcp_missing_args', 'Provide robot_name or robot_names.')
+        return options.publicOnly ? { ...error, isError: true } : error
       }
 
       const robots: Array<{
@@ -2284,7 +2411,7 @@ export const createTransloaditMcpServer = (
       }> = []
       const notFound: string[] = []
 
-      for (const name of requested) {
+      for (const name of options.publicOnly ? new Set(requested) : requested) {
         if (!isKnownRobot(name)) {
           notFound.push(name)
           continue
@@ -2306,7 +2433,10 @@ export const createTransloaditMcpServer = (
       // Steps written from this help are linted before they run.
       const robotHelpNextSteps =
         robots.length > 0 ? ['transloadit_lint_assembly_instructions'] : undefined
-      if (prefersSingle) {
+      if (
+        prefersSingle &&
+        (!options.publicOnly || (requested.length === 1 && robots.length === 1))
+      ) {
         return buildToolResponse({
           status: 'ok',
           robot: robots[0],
@@ -2432,6 +2562,11 @@ export const createTransloaditMcpServer = (
     },
   )
 
+  if (options.publicOnly) {
+    server.server.registerCapabilities({ tools: { listChanged: false } })
+    mirrorSecuritySchemes(server)
+    return server
+  }
   registerAssemblyResultWidget(server, {
     resultDomains: options.resultDomains,
     widgetDomain: options.widgetDomain,
