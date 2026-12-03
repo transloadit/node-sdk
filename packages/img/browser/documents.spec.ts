@@ -369,8 +369,7 @@ test('zooms selectable text with the canvas and fits the available page height',
     return selection?.toString()
   })
   expect(selected).toBe('Lecture notes')
-  await expect(reader.getByRole('button', { name: 'Fit width', pressed: true })).toBeVisible()
-  await reader.getByRole('button', { name: 'Fit page' }).click()
+
   await expect(reader.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
   const canvas = reader.getByRole('img', { name: 'PDF page 1' })
   await expect(canvas).toHaveCSS('height', '120px')
@@ -839,6 +838,8 @@ test('a fresh edge gesture turns one page and trackpad momentum cannot turn anot
   const reader = page.getByRole('region', { name: 'Lecture slides' })
   await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '120px'))
   await expect(reader.getByRole('img', { name: 'PDF page 3' })).toBeVisible()
+  await reader.getByRole('button', { name: 'Fit width' }).click()
+  await expect(reader.getByRole('img')).toHaveCSS('width', '1084px')
   const input = reader.getByRole('spinbutton')
   const viewport = reader.locator('.tl-pdf-viewport')
   const startOutside = await viewport.evaluate((el) => {
@@ -912,6 +913,81 @@ test('fit page respects a clipping dialog around an auto-height reader', async (
     .toBeLessThan(1)
 })
 
+test('a narrow reader in a wide lightbox opens at Fit width and localizes the counter and zoom', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?lightbox&narrow&language=fr-FR')
+  const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+  const more = reader.getByRole('button', { name: 'More actions' })
+  await more.click()
+  await expect(reader.getByRole('button', { name: 'Fit width', pressed: true })).toBeVisible()
+  await expect(reader.getByRole('spinbutton')).toHaveAttribute('aria-valuetext', 'Page 1 sur 125')
+  const format = new Intl.NumberFormat('fr-FR', { style: 'percent' })
+  const scale = 322 / 595
+  await expect(reader.getByText(format.format(scale), { exact: true })).toBeVisible()
+  await reader.getByRole('button', { name: 'Zoom in' }).click()
+  const percentage = format.format(scale * 1.25)
+  await expect(reader.getByText(percentage, { exact: true })).toBeVisible()
+  await expect(reader.getByRole('status')).toContainText(percentage)
+  await reader.getByRole('button', { name: 'Next page' }).click()
+  await expect(reader.getByRole('spinbutton')).toHaveAttribute('aria-valuetext', 'Page 2 sur 125')
+  await reader.getByRole('spinbutton').fill('')
+  await expect(reader.getByRole('spinbutton')).not.toHaveAttribute('aria-valuetext', /.+/)
+  await reader.evaluate((el) => {
+    const host = el.closest<HTMLElement>('[lang]')
+    if (!host) throw new Error('Missing language on fixture')
+    host.lang = 'tr'
+  })
+  await more.click()
+  await expect(
+    reader.getByText(new Intl.NumberFormat('tr', { style: 'percent' }).format(scale * 1.25), {
+      exact: true,
+    }),
+  ).toBeVisible()
+})
+
+test('a landscape lightbox fits the whole page when it clips a taller reader', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  await page.goto('/?lightbox&shortStage')
+  const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+  await expect(reader.getByRole('img')).toBeVisible()
+  await reader.getByRole('button', { name: 'More actions' }).click()
+  await expect(reader.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+})
+
+test('a full-height loading indicator gives way to the fitted PDF', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?lightbox&fullLoader')
+  const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+  await expect(reader.getByRole('img')).toBeVisible()
+  await expect(reader.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+})
+
+test('an explicit Fit width overrides the wide reader default', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?lightbox&fitWidth')
+  await expect(page.getByRole('button', { name: 'Fit width', pressed: true })).toBeVisible()
+  await expect(page.getByRole('img')).toHaveCSS('width', '1248px')
+})
+
+test('opening by pointer or keyboard moves focus and preserves the keyboard ring', async ({
+  page,
+}) => {
+  await page.goto('/?lightbox&opener')
+  const open = page.getByRole('button', { name: 'Open PDF' })
+  const reader = page.getByRole('region', { name: 'Exhibition schedule' })
+  await open.click()
+  await expect(reader).toBeFocused()
+  await expect(reader).toHaveCSS('outline-style', 'none')
+  await expect(reader).toHaveCSS('content', 'none', { pseudo: 'after' })
+  await page.reload()
+  await open.press('Enter')
+  await expect(reader).toBeFocused()
+  await expect(reader).toHaveCSS('outline-style', 'solid')
+  await expect(reader).toHaveCSS('outline-style', 'solid', { pseudo: 'after' })
+})
+
 test('Fit page follows a flex lightbox clipping an auto-height scroll container', async ({
   page,
 }) => {
@@ -921,6 +997,7 @@ test('Fit page follows a flex lightbox clipping an auto-height scroll container'
   const paper = reader.getByRole('img', { name: 'PDF page 1' })
   const stage = page.getByRole('region', { name: 'Preview area' })
   const fit = reader.getByRole('button', { name: 'Fit page' })
+  await expect(fit).toHaveAttribute('aria-pressed', 'true')
   await fit.focus()
   await fit.press('Enter')
   await expect(fit).toBeFocused()
@@ -970,6 +1047,8 @@ test('Fit page refreshes its intersection once per frame during a scroll burst',
   const counts = await stage.evaluate(async (el) => {
     const nextFrame = (): Promise<void> =>
       new Promise((resolve) => requestAnimationFrame(() => resolve()))
+    // Let the resize observer process the portrait page's intrinsic height after first paint.
+    await nextFrame()
     await nextFrame()
     let refreshes = 0
     const original = IntersectionObserver.prototype.unobserve
@@ -1003,6 +1082,16 @@ for (const scheme of ['light', 'dark'] as const) {
     await toolbar.getByRole('button', { name: 'More actions' }).click()
     const popover = toolbar.locator('.tl-pdf-actions')
     await expect(popover).toBeVisible()
+    const fit = toolbar.getByRole('button', { name: 'Fit width', pressed: true })
+    await fit.press('ArrowDown')
+    await expect(fit).toBeFocused()
+    await expect(fit).toHaveCSS('outline-style', 'solid')
+    const ring = await fit.evaluate((el) => getComputedStyle(el).outlineColor)
+    const trigger = await toolbar.getByRole('button', { name: 'More actions' }).boundingBox()
+    const menu = await popover.boundingBox()
+    if (!trigger || !menu) throw new Error('Missing More actions')
+    expect(menu.x + menu.width).toBeCloseTo(trigger.x + trigger.width, 0)
+    await expect(fit).toHaveCSS('border-right-width', '2px', { pseudo: 'after' })
     const toolbarColor = await toolbar.evaluate((el) => getComputedStyle(el).backgroundColor)
     const inputBorder = await input.evaluate((el) => getComputedStyle(el).borderTopColor)
     const [popoverBorder, popoverColor] = await popover.evaluate((el) => {
@@ -1011,6 +1100,7 @@ for (const scheme of ['light', 'dark'] as const) {
     })
     await expect(input).toHaveCSS('border-top-width', '1px')
     await expect(popover).toHaveCSS('border-top-width', '1px')
+    expect(contrastRatio(ring, popoverColor)).toBeGreaterThanOrEqual(3)
     expect(contrastRatio(inputBorder, toolbarColor)).toBeGreaterThanOrEqual(3)
     expect(contrastRatio(popoverBorder, popoverColor)).toBeGreaterThanOrEqual(3)
 
@@ -1030,17 +1120,17 @@ for (const scheme of ['light', 'dark'] as const) {
       const nav = reader.getByRole('navigation')
       const status = reader.getByRole('status')
       const more = nav.getByRole('button', { name: 'More actions' })
-      if (width === 390) await more.press('Enter')
-      await nav.getByRole('button', { name: 'Fit page' }).press('Enter')
       await expect(status).toHaveText(/Page 1 of 125, \d+%/)
       await expect(status).toHaveCSS('clip-path', 'inset(50%)')
       await expect(nav.getByRole('button', { name: 'Previous page' })).toBeDisabled()
       await expect(reader.getByText('Exhibition schedule', { exact: true })).toBeVisible()
       if (width === 390) {
-        await expect(more).toBeFocused()
-        if (scheme === 'dark') await more.press('Enter')
+        await more.press('Enter')
+        await expect(nav.getByRole('button', { name: 'Fit width', pressed: true })).toBeVisible()
+        if (scheme === 'light') await more.press('Escape')
       } else {
-        await expect(nav.getByRole('button', { name: 'Fit page', pressed: true })).toBeFocused()
+        await expect(nav.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+        await nav.getByRole('button', { name: 'Fit width' }).press('ArrowDown')
       }
       const expand = await nav.getByRole('button', { name: 'Expand reader' }).boundingBox()
       expect(expand?.width).toBeGreaterThanOrEqual(44)
@@ -1055,7 +1145,8 @@ for (const scheme of ['light', 'dark'] as const) {
         const canvas = await paper.boundingBox()
         const stage = await page.getByRole('region', { name: 'Preview area' }).boundingBox()
         if (!canvas || !stage) throw new Error('Missing lightbox content')
-        expect(canvas.y + canvas.height).toBeCloseTo(stage.y + stage.height, 0)
+        if (width === 390) expect(canvas.width).toBeCloseTo(stage.width, 0)
+        else expect(canvas.y + canvas.height).toBeCloseTo(stage.y + stage.height, 0)
       }).toPass({ timeout: 5000 })
       await page.getByRole('dialog').screenshot({
         path: testInfo.outputPath(`pdf-${scheme}-${width}.png`),
@@ -1452,6 +1543,7 @@ test('a zoom step uses the selected fit while the previous canvas is still visib
   const reader = page.getByRole('region', { name: 'Lecture slides' })
   await reader.evaluate((el) => el.style.setProperty('--tl-viewer-pdf-height', '120px'))
   const canvas = reader.getByRole('img')
+  await reader.getByRole('button', { name: 'Fit width' }).click()
   await expect(canvas).toHaveCSS('width', '1084px')
   const resume = await page.evaluateHandle(() => {
     const requestFrame = window.requestAnimationFrame

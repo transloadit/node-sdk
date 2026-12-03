@@ -20,6 +20,7 @@ function Fixture() {
   const [missingWorker, setMissingWorker] = useState(params.has('missingWorker'))
   const [currentPage, setCurrentPage] = useState(2)
   const [zoom, setZoom] = useState<PdfZoom>('width')
+  const [open, setOpen] = useState(!params.has('opener'))
   const [large, setLarge] = useState(false)
   const [loaded, setLoaded] = useState(0)
   const preview = useDocumentPreview({ source, format: 'markdown' })
@@ -68,6 +69,13 @@ function Fixture() {
       </>
     )
   }
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)}>
+        Open PDF
+      </button>
+    )
+  }
   if (params.has('lightbox'))
     return (
       <dialog
@@ -96,13 +104,36 @@ function Fixture() {
         <header>Exhibition schedule.pdf</header>
         <section
           aria-label="Preview area"
-          style={{ flex: '0 1 68dvh', minHeight: 0, overflow: 'hidden' }}
+          style={{
+            flex: params.has('shortStage') ? '0 0 240px' : '0 1 68dvh',
+            minHeight: 0,
+            overflow: 'hidden',
+          }}
         >
-          <div style={{ overflow: 'auto' }}>
+          <div
+            lang={params.get('language') ?? undefined}
+            style={{
+              overflow: 'auto',
+              width: params.has('narrow') ? 322 : params.has('shortStage') ? 600 : undefined,
+              height: params.has('fullLoader') ? 300 : undefined,
+            }}
+          >
             <Viewer
               kind="pdf"
               mode="pdfjs"
               title="Exhibition schedule"
+              autoFocus={params.has('opener')}
+              loadingFallback={
+                params.has('fullLoader') ? (
+                  <div style={{ height: 300 }}>Opening schedule</div>
+                ) : undefined
+              }
+              zoom={params.has('fitWidth') ? 'width' : undefined}
+              labels={
+                params.has('language')
+                  ? { pageCount: (number, count) => `Page ${number} sur ${count}` }
+                  : undefined
+              }
               src={`${fileOrigin}/handbook`}
             />
           </div>

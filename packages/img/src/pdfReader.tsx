@@ -14,6 +14,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -41,11 +42,14 @@ export interface PdfViewerProps {
   autoFocus?: boolean
   timeoutMs?: number
   originalLink?: ReactNode
+  /** Language for PDF controls and zoom percentages. Defaults to the inherited HTML language. */
+  locale?: string
   labels?: {
     navigation?: string
     previous?: string
     next?: string
     pageInput?: string
+    pageCount?: (number: number, count: number) => string
     zoomIn?: string
     zoomOut?: string
     fitWidth?: string
@@ -148,6 +152,7 @@ export function PdfReader({
   expandOnPageTap = false,
   autoFocus,
   labels,
+  locale,
   title,
   originalLink,
   className,
@@ -175,12 +180,12 @@ export function PdfReader({
   const [position, setPosition] = useState(() => clampPage(initialPage))
   const number = clampPage(page ?? position, count)
   const [input, setInput] = useState(String(number))
-  const [localZoom, setLocalZoom] = useState<PdfZoom>('width')
+  const [localZoom, setLocalZoom] = useState<PdfZoom>()
   const controlledZoom =
     typeof requestedZoom === 'number' && (!Number.isFinite(requestedZoom) || requestedZoom <= 0)
       ? 'width'
       : requestedZoom
-  const zoom = controlledZoom ?? localZoom
+  const zoom = controlledZoom ?? localZoom ?? 'width'
   const [stepOrigin, setStepOrigin] = useState<{ zoom: number; origin: number }>()
   const beforeFullscreen = useRef<{
     zoom: PdfZoom
@@ -206,6 +211,29 @@ export function PdfReader({
     original: PdfDimensions
   }>()
   const [size, setSize] = useState({ width: 0, height: 0 })
+  const [inheritedLocale, setInheritedLocale] = useState<string>()
+  useLayoutEffect(() => {
+    const element = reader.current
+    if (locale !== undefined || !element) return
+    const update = (): void => {
+      setInheritedLocale(element.closest<HTMLElement>('[lang]')?.lang || undefined)
+    }
+    update()
+    const observer = new MutationObserver(update)
+    for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
+      observer.observe(ancestor, { attributeFilter: ['lang'] })
+    }
+    return () => observer.disconnect()
+  }, [locale])
+  const percent = useMemo(() => {
+    try {
+      return new Intl.NumberFormat(locale ?? inheritedLocale, { style: 'percent' })
+    } catch (error) {
+      // HTML language tags supplied by the host can be malformed.
+      if (!(error instanceof RangeError)) throw error
+      return new Intl.NumberFormat(undefined, { style: 'percent' })
+    }
+  }, [locale, inheritedLocale])
   const lastDrawn = useRef<number>(undefined)
   const pending = useRef(true)
   const deadline = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -269,11 +297,11 @@ export function PdfReader({
     const element = viewport.current
     if (!element) return
     const observer = new ResizeObserver(([entry]) => {
-      if (entry)
-        setSize({
-          width: Math.floor(entry.contentRect.width),
-          height: entry.contentRect.height,
-        })
+      if (!entry) return
+      setSize({
+        width: Math.floor(entry.contentRect.width),
+        height: entry.contentRect.height,
+      })
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -295,6 +323,15 @@ export function PdfReader({
         if (!entry) return
         const bounds = entry.boundingClientRect
         const visible = entry.intersectionRect
+        // A loading fallback can fill the viewport. Fit width can paint the first page
+        // at zero height, freeing the space we need to choose the initial fit.
+        const container = reader.current
+        if (count && container && visible.width > 0 && visible.height > 0) {
+          const readerHeight =
+            container.getBoundingClientRect().height - bounds.height + visible.height
+          const initialFit = visible.width > readerHeight ? 'page' : 'width'
+          setLocalZoom((selected) => selected ?? initialFit)
+        }
         let top = 0
         let height = 1
         if (visible.height > 0 && bounds.height > 0) {
@@ -337,7 +374,7 @@ export function PdfReader({
       resize.disconnect()
       intersection.disconnect()
     }
-  }, [expanded])
+  }, [count, expanded])
 
   const go = useCallback(
     (value: number) => {
@@ -633,6 +670,8 @@ export function PdfReader({
       cancel()
     }
   }, [compact, enter, expandOnPageTap, menu])
+  const zoomPercent = Math.round((painted?.scale ?? 0) * 100)
+  const formattedZoom = percent.format(zoomPercent / 100)
   const statusPage = reason ? number : (painted?.number ?? number)
   const expandName = expanded
     ? (labels?.collapse ?? 'Exit fullscreen')
@@ -681,6 +720,7 @@ export function PdfReader({
     >
       {count !== undefined && (
         <nav
+          lang={locale}
           aria-label={labels?.navigation ?? 'PDF pages'}
           onClickCapture={(event) => {
             if (event.target instanceof Element && event.target.closest('.tl-pdf-download'))
@@ -699,6 +739,12 @@ export function PdfReader({
             />
             <input
               aria-label={labels?.pageInput ?? 'Page number'}
+              aria-valuetext={
+                input === String(number)
+                  ? (labels?.pageCount?.(number, count) ??
+                    (labels?.pageInput ? undefined : `Page ${number} of ${count}`))
+                  : undefined
+              }
               type="number"
               inputMode="numeric"
               min={1}
@@ -724,58 +770,61 @@ export function PdfReader({
               onClick={() => go(number + 1)}
             />
           </div>
-          <Action
-            ref={more}
-            aria-controls={actionsId}
-            className="tl-pdf-more"
-            name={labels?.more ?? 'More actions'}
-            icon="more"
-            aria-expanded={menu}
-            onClick={() => setMenu(!menu)}
-          />
-          <div
-            ref={actions}
-            id={actionsId}
-            className="tl-pdf-actions"
-            data-open={menu || undefined}
-          >
-            <div className="tl-pdf-group">
-              <Action
-                name={labels?.zoomOut ?? 'Zoom out'}
-                icon="zoomOut"
-                disabled={!!reason}
-                aria-disabled={!currentScale || smaller >= currentScale}
-                onClick={() => {
-                  if (smaller < currentScale) magnify(smaller)
-                }}
-              />
-              <Action
-                name={labels?.zoomIn ?? 'Zoom in'}
-                icon="zoomIn"
-                disabled={!!reason}
-                aria-disabled={!currentScale || larger <= currentScale}
-                onClick={() => {
-                  if (larger > currentScale) magnify(larger)
-                }}
-              />
+          <div className="tl-pdf-action-anchor">
+            <Action
+              ref={more}
+              aria-controls={actionsId}
+              className="tl-pdf-more"
+              name={labels?.more ?? 'More actions'}
+              icon="more"
+              aria-expanded={menu}
+              onClick={() => setMenu(!menu)}
+            />
+            <div
+              ref={actions}
+              id={actionsId}
+              className="tl-pdf-actions"
+              data-open={menu || undefined}
+            >
+              <div className="tl-pdf-group">
+                <Action
+                  name={labels?.zoomOut ?? 'Zoom out'}
+                  icon="zoomOut"
+                  disabled={!!reason}
+                  aria-disabled={!currentScale || smaller >= currentScale}
+                  onClick={() => {
+                    if (smaller < currentScale) magnify(smaller)
+                  }}
+                />
+                <span className="tl-pdf-zoom">{painted && formattedZoom}</span>
+                <Action
+                  name={labels?.zoomIn ?? 'Zoom in'}
+                  icon="zoomIn"
+                  disabled={!!reason}
+                  aria-disabled={!currentScale || larger <= currentScale}
+                  onClick={() => {
+                    if (larger > currentScale) magnify(larger)
+                  }}
+                />
+              </div>
+              <div className="tl-pdf-group">
+                <Action
+                  name={labels?.fitWidth ?? 'Fit width'}
+                  icon="fitWidth"
+                  disabled={!!reason}
+                  aria-pressed={zoom === 'width'}
+                  onClick={() => fit('width')}
+                />
+                <Action
+                  name={labels?.fitPage ?? 'Fit page'}
+                  icon="fitPage"
+                  disabled={!!reason}
+                  aria-pressed={fitPage}
+                  onClick={() => fit('page')}
+                />
+              </div>
+              {originalLink && <span className="tl-pdf-download">{originalLink}</span>}
             </div>
-            <div className="tl-pdf-group">
-              <Action
-                name={labels?.fitWidth ?? 'Fit width'}
-                icon="fitWidth"
-                disabled={!!reason}
-                aria-pressed={zoom === 'width'}
-                onClick={() => fit('width')}
-              />
-              <Action
-                name={labels?.fitPage ?? 'Fit page'}
-                icon="fitPage"
-                disabled={!!reason}
-                aria-pressed={fitPage}
-                onClick={() => fit('page')}
-              />
-            </div>
-            {originalLink && <span className="tl-pdf-download">{originalLink}</span>}
           </div>
           <Action
             ref={expand}
@@ -787,10 +836,14 @@ export function PdfReader({
         </nav>
       )}
       {(!reason || count !== undefined) && (
-        <div role="status" className={painted || reason ? 'tl-pdf-status' : undefined}>
+        <div
+          role="status"
+          lang={locale}
+          className={painted || reason ? 'tl-pdf-status' : undefined}
+        >
           {count && painted
-            ? (labels?.position?.(statusPage, count, Math.round(painted.scale * 100)) ??
-              `Page ${statusPage} of ${count}, ${Math.round(painted.scale * 100)}%`)
+            ? (labels?.position?.(statusPage, count, zoomPercent) ??
+              `Page ${statusPage} of ${count}, ${formattedZoom}`)
             : reason
               ? (labels?.page?.(number) ?? `PDF page ${number}`)
               : (loadingFallback ?? 'Loading PDF…')}
