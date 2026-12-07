@@ -369,6 +369,12 @@ not fetch the Template named by `template_id`: resolve the Template and merge an
 replay overrides before linting. For example, an OCR Step that inherits `ocr_provider` must
 include that provider in the instructions passed to this tool.
 
+Hosted linting accepts up to 128 KiB of Instructions, 160 Steps, and 32 levels of JSON nesting,
+subject to a combined complexity limit. If the tool returns a limit response, you can lint larger
+Instructions locally with the Transloadit CLI. Responses include at most 50 diagnostics and 32 KiB
+of diagnostic JSON. The `linting_issues_truncated` flag indicates when some were omitted.
+Hosted HTTP batches support at most eight messages, including at most one lint call.
+
 `securitySchemes` depend on how the server runs: hosted (`TRANSLOADIT_MCP_RESOURCE_METADATA_URL`)
 declares `oauth2` with the scopes above for every tool; a server holding `TRANSLOADIT_KEY` and
 `TRANSLOADIT_SECRET` declares `noauth` everywhere; otherwise the account tools declare `oauth2` and

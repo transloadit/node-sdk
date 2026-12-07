@@ -7,9 +7,8 @@ import {
   addUseReference,
   botNeedsInput,
   doesStepRobotSupportUse,
-  getFirstStepNameThatDoesNotNeedInput,
+  getFirstStepNameThatDoesNotNeedInputFromSteps,
   getIndentation,
-  hasRobot,
   parseSafeTemplate,
 } from './stepParsing.ts'
 import { robotsMeta } from './types/robots/_index.ts'
@@ -221,17 +220,29 @@ function getASTValue(ast: ValueNode): unknown {
     }
     case 'Object': {
       const value: Record<string, unknown> = {}
-      const lines: Record<string, number> = {}
-      const columns: Record<string, number> = {}
+      const lines: Record<string, number> = Object.create(null)
+      const columns: Record<string, number> = Object.create(null)
 
       for (const property of ast.children) {
         if (property.key && property.value && property.value.loc) {
           // json-to-ast starts the line and column numbers at 1 but the
           // ace editor expects them to start at 0. To make up for that
           // difference we subtract 1.
-          value[property.key.value] = getASTValue(property.value)
-          lines[property.key.value] = property.value.loc.start.line - 1
-          columns[property.key.value] = property.value.loc.start.column - 1
+          const key = property.key.value
+          const child = getASTValue(property.value)
+          if (key === '__proto__') {
+            // Match JSON.parse and keep this key as data.
+            Object.defineProperty(value, key, {
+              value: child,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            })
+          } else {
+            value[key] = child
+          }
+          lines[key] = property.value.loc.start.line - 1
+          columns[key] = property.value.loc.start.column - 1
         }
       }
       Object.defineProperty(value, '__line', { value: lines })
@@ -340,7 +351,7 @@ function lintStackParameter(
 function lintUseArray(
   use: unknown,
   stepName: string,
-  stepNames: string[],
+  stepNames: Set<string>,
   result: AssemblyLinterResult[],
   row: number | undefined,
   column: number | undefined,
@@ -360,15 +371,36 @@ function lintUseArray(
   }
 
   use.forEach(
-    (obj: string | { name: string; __line?: number[]; __column?: number[] }, index: number) => {
-      let name: string | undefined
+    (
+      obj: string | {
+        name: unknown
+        __line?: Record<string, number>
+        __column?: Record<string, number>
+      },
+      index: number,
+    ) => {
+      let name: unknown
       if (typeof obj === 'object' && obj !== null) {
         name = obj.name
       } else if (typeof obj === 'string') {
         name = obj
       }
 
-      if (name && stepNames.indexOf(name) === -1) {
+      // The schema pass has always diagnosed absent and empty reference names. Keep those
+      // there so their diagnostics appear alongside other schema errors.
+      if (name && typeof name !== 'string') {
+        result.push({
+          code: 'wrong-use-type',
+          stepName,
+          type: 'error',
+          message: 'A Step reference name must be a string.',
+          row: typeof obj === 'object' ? (obj.__line?.name ?? row ?? 0) : (row ?? 0),
+          column: typeof obj === 'object' ? (obj.__column?.name ?? column ?? 0) : (column ?? 0),
+        })
+        return
+      }
+
+      if (typeof name === 'string' && name && !stepNames.has(name)) {
         result.push({
           code: 'undefined-step',
           stepName,
@@ -462,18 +494,12 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
     return result // Return here to avoid additional checks for empty steps
   }
 
-  if (!isObject(assembly.steps)) {
-    return result
-  }
-
   const steps = assembly.steps as StepsWithMetadata
-  const stepNames = Object.keys(steps).filter(
-    (key) => key !== '__line' && key !== '__column',
+  const stepNames = new Set(
+    Object.keys(steps).filter((key) => key !== '__line' && key !== '__column'),
   )
-  if (!stepNames.includes(':original')) {
-    // The step :original always exists automatically
-    stepNames.push(':original')
-  }
+  // The step :original always exists automatically
+  stepNames.add(':original')
 
   let hasFileServe = false
   let hasFieldsInput = false
@@ -497,7 +523,7 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
     }
 
     const typedStep = step as StepWithMetadata
-    if (!typedStep.robot) continue
+    if (typeof typedStep.robot !== 'string' || !typedStep.robot) continue
 
     // Check if we have a /file/serve robot anywhere
     if (typedStep.robot === '/file/serve') {
@@ -564,7 +590,7 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
 
     const typedStep = step as StepWithMetadata
 
-    if (!typedStep.robot) {
+    if (typeof typedStep.robot !== 'string' || !typedStep.robot) {
       result.push({
         code: 'missing-robot',
         stepName,
@@ -751,7 +777,7 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
 
         // Situation 3: use parameter is a string, for example
         // "use": "import"
-        if (stepNames.indexOf(typedStep.use) === -1) {
+        if (!stepNames.has(typedStep.use)) {
           result.push({
             code: 'undefined-step',
             stepName,
@@ -783,10 +809,21 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
     }
   }
 
+  // When schema diagnostics are needed, reuse their validation for storage detection.
+  // A missing input or an existing error suppresses schema diagnostics.
+  const schemaResult =
+    hasInputStep && !result.some((issue) => issue.type === 'error')
+      ? zodParseWithContext(assemblyInstructionsSchema, assembly)
+      : undefined
+
   // When the /file/serve robot is used for the UrlProxy, customers should not use a
   // storage robot, so we should not warn them about it.
   if (!hasFileServe) {
-    const hasStorageRobot = hasRobot(JSON.stringify(assembly), /\/store$/, true)
+    const hasStorageRobot =
+      (schemaResult?.success ?? assemblyInstructionsSchema.safeParse(assembly).success) &&
+      Object.values(steps).some(
+        (step) => isObject(step) && typeof step.robot === 'string' && step.robot.endsWith('/store'),
+      )
 
     if (!hasStorageRobot) {
       result.push({
@@ -826,54 +863,48 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
   // issues, for example, for ffmpeg_stack. Both the linter and the schema cover it.
   // @TODO: In the future we should delete Linter issues that are covered by the Schema.
   // It could result in just having only a few Linter issues left.
-  const cntErrors = result.filter((r) => r.type === 'error').length
-  // const cntWarnings = result.filter((r) => r.type === 'warning').length
+  if (schemaResult && !schemaResult.success) {
+    for (const zodIssue of schemaResult.errors) {
+      // Start with default values at the steps object level
+      let row = assembly.__line?.steps ?? 1
+      let column = assembly.__column?.steps ?? 1
+      const { path } = zodIssue
 
-  if (!cntErrors) {
-    const parsed = zodParseWithContext(assemblyInstructionsSchema, assembly)
-    if (!parsed.success) {
-      for (const zodIssue of parsed.errors) {
-        // Start with default values at the steps object level
-        let row = assembly.__line?.steps ?? 1
-        let column = assembly.__column?.steps ?? 1
-        const { path } = zodIssue
+      // Find the row and column of this path in the JSON string:
+      if (path.length > 0) {
+        let current: Record<string, unknown> = assembly
+        let metadata: Record<string, unknown> = assembly
 
-        // Find the row and column of this path in the JSON string:
-        if (path.length > 0) {
-          let current: Record<string, unknown> = assembly
-          let metadata: Record<string, unknown> = assembly
+        // Walk the path to find the deepest available line/column info
+        for (const segment of path) {
+          if (typeof segment === 'string' && current && typeof current === 'object') {
+            // Keep track of both the actual value and its metadata
+            current = current[segment] as Record<string, unknown>
 
-          // Walk the path to find the deepest available line/column info
-          for (const segment of path) {
-            if (typeof segment === 'string' && current && typeof current === 'object') {
-              // Keep track of both the actual value and its metadata
-              current = current[segment] as Record<string, unknown>
+            // The metadata contains __line and __column info
+            if (metadata && '__line' in metadata && '__column' in metadata) {
+              const lines = metadata.__line as Record<string, number>
+              const columns = metadata.__column as Record<string, number>
 
-              // The metadata contains __line and __column info
-              if (metadata && '__line' in metadata && '__column' in metadata) {
-                const lines = metadata.__line as Record<string, number>
-                const columns = metadata.__column as Record<string, number>
-
-                if (segment in lines && segment in columns) {
-                  row = lines[segment]
-                  column = columns[segment]
-                }
+              if (segment in lines && segment in columns) {
+                row = lines[segment]
+                column = columns[segment]
               }
-
-              // Update metadata pointer for next iteration
-              metadata = current
             }
+
+            // Update metadata pointer for next iteration
+            metadata = current
           }
         }
-
-        result.push({
-          code: 'schema-violation',
-          type: 'error',
-          row,
-          column,
-          message: zodIssue.humanReadable,
-        })
       }
+
+      result.push({
+        code: 'schema-violation',
+        type: 'error',
+        row,
+        column,
+        message: zodIssue.humanReadable,
+      })
     }
   }
 
@@ -886,7 +917,7 @@ function isInfiniteAssembly(
   isInfiniteAssembly: boolean,
   positionalInfo?: { line: number; column: number; stepName: string },
 ] {
-  if (!template.steps) return [false]
+  if (!isObject(template) || !isObject(template.steps)) return [false]
 
   const graph = new Map<string, string[]>()
   for (const [stepName, stepValue] of Object.entries(template.steps)) {
@@ -1154,30 +1185,40 @@ function lintSmartCdn(assembly: Record<string, unknown>): AssemblyLinterResult[]
   return results
 }
 
-export async function parseAndLint(json: string): Promise<AssemblyLinterResult[]> {
-  let ast: ValueNode
+export async function parseAndLint(
+  json: string,
+  parseFailed = false,
+): Promise<AssemblyLinterResult[]> {
+  let ast: ValueNode | undefined
   try {
     ast = parse(json, { loc: true })
   } catch (e) {
-    if (!(e instanceof Error)) {
+    if (isParseError(e) && e.name === 'SyntaxError') {
+      return [
+        {
+          code: 'invalid-json',
+          type: 'error',
+          row: e.line - 1,
+          column: e.column - 1,
+          message: e.rawMessage,
+        },
+      ]
+    }
+    if (!parseFailed) {
       throw e
     }
+  }
 
-    if (e.name !== 'SyntaxError') {
-      throw e
-    }
-
-    if (!isParseError(e)) {
-      throw e
-    }
-
+  // Retain positioned syntax diagnostics when available, but never validate Steps if
+  // native JSON parsing already determined that the Instructions are malformed.
+  if (parseFailed || !ast) {
     return [
       {
         code: 'invalid-json',
         type: 'error',
-        row: e.line - 1,
-        column: e.column - 1,
-        message: e.rawMessage,
+        row: 0,
+        column: 0,
+        message: 'The Instructions are not valid JSON.',
       },
     ]
   }
@@ -1211,119 +1252,179 @@ export async function parseAndLint(json: string): Promise<AssemblyLinterResult[]
   return annotations
 }
 
-function fixWrongStackVersion(content: string, fixData: FixDataWrongStackVersion): string {
-  // A wrong stack version is a violation of our schema so we cannot use parseSafeTemplate
-  // here.
+type SerializeFix = (value: object, indent: string) => string
+
+const stringifyFix: SerializeFix = (value, indent) => JSON.stringify(value, null, indent)
+
+class LintByteLimitExceeded extends Error {}
+
+/**
+ * Count the formatted JSON bytes before allocating a whole rewritten document. Fixes only work
+ * with JSON-parsed objects and arrays, so scalar values have the same representation as their
+ * JSON.stringify output, and there are no custom toJSON functions.
+ */
+function stringifyFixWithinLimit(value: object, indent: string, maxBytes: number): string {
+  const indentBytes = Buffer.byteLength(indent.slice(0, 10))
+  let remaining = maxBytes
+
+  const charge = (bytes: number) => {
+    remaining -= bytes
+    if (remaining < 0) throw new LintByteLimitExceeded()
+  }
+
+  function measure(value: unknown, depth: number): void {
+    const array = Array.isArray(value)
+    if (!array && !isObject(value)) {
+      charge(Buffer.byteLength(JSON.stringify(value) ?? 'null'))
+      return
+    }
+
+    charge(2) // Opening and closing delimiters.
+    let first = true
+    for (const [key, child] of Object.entries(value)) {
+      if (!array && child === undefined) continue
+      if (!first) charge(1) // Comma.
+      if (indentBytes) charge(1 + (depth + 1) * indentBytes)
+      if (!array) charge(Buffer.byteLength(JSON.stringify(key)) + 1 + Number(indentBytes > 0))
+      measure(child, depth + 1)
+      first = false
+    }
+    if (!first && indentBytes) charge(1 + depth * indentBytes)
+  }
+
+  measure(value, 0)
+  return stringifyFix(value, indent)
+}
+
+type StepFix = Extract<FixData, { fixId: 'fix-wrong-stack-version' | 'fix-missing-use' }>
+
+function applyStepFixes(content: string, fixes: StepFix[], serialize: SerializeFix): string {
   let parsed: unknown
-  let indent = '  '
   try {
     parsed = JSON.parse(content)
-    indent = getIndentation(content)
-  } catch (_e) {
+  } catch (_error) {
     return content
   }
+  if (!isObject(parsed)) return content
 
-  if (!isObject(parsed)) {
-    return content
-  }
+  const document = parsed as Record<string, unknown>
+  if (!isObject(document.steps)) return content
 
-  const parsedRecord = parsed as Record<string, unknown>
-  const stepsValue = parsedRecord.steps
-  if (!isObject(stepsValue)) {
-    return content
-  }
-
-  const stepsRecord = stepsValue as Record<string, unknown>
-  const newStepsEntries: [string, unknown][] = []
-
-  for (const [stepName2, step2] of Object.entries(stepsRecord)) {
-    if (typeof step2 !== 'object' || step2 === null) {
-      newStepsEntries.push([stepName2, step2])
+  let steps = document.steps as Record<string, unknown>
+  let copiedSteps = false
+  let rewritten = false
+  let firstInput: string | undefined
+  for (const fix of fixes) {
+    const { stepName } = fix.fixData
+    if (fix.fixId === 'fix-wrong-stack-version') {
+      if (!copiedSteps) {
+        // Preserve the single-fix copy of each Step, even for malformed Step values.
+        steps = Object.fromEntries(
+          Object.entries(steps).map(([name, step]) => [
+            name,
+            typeof step === 'object' && step !== null ? { ...step } : step,
+          ]),
+        )
+        copiedSteps = true
+      }
+      const step = Object.hasOwn(steps, stepName) ? steps[stepName] : undefined
+      if (isObject(step)) {
+        const { paramName, recommendedVersion } = fix.fixData
+        Object.assign(step, { [paramName]: recommendedVersion })
+      }
+      rewritten = true
       continue
     }
 
-    let newStep = { ...step2 }
-    if (fixData.stepName === stepName2) {
-      newStep = { ...step2, [fixData.paramName]: fixData.recommendedVersion }
+    const step = Object.hasOwn(steps, stepName) ? steps[stepName] : undefined
+    if (!isObject(step) || !('robot' in step)) continue
+
+    // A missing-use fix only updates dependent Steps, so the input Step stays the same.
+    firstInput ??= getFirstStepNameThatDoesNotNeedInputFromSteps(
+      steps as Record<string, StepInput>,
+    )
+    if (!firstInput) continue
+    const instruction = step as StepInput
+    if (doesStepRobotSupportUse(instruction)) instruction.use = firstInput
+    rewritten = true
+  }
+
+  return rewritten ? serialize({ ...document, steps }, getIndentation(content)) : content
+}
+
+/** Applies a lint pass's fixes in order, coalescing fixes that can share a document rewrite. */
+export function applyAssemblyFixes(
+  content: string,
+  issues: AssemblyLinterResult[],
+  maxBytes?: number,
+): string | undefined {
+  if (maxBytes !== undefined && Buffer.byteLength(content) > maxBytes) return undefined
+  const serialize: SerializeFix =
+    maxBytes === undefined
+      ? stringifyFix
+      : (value, indent) => stringifyFixWithinLimit(value, indent, maxBytes)
+  let fixedContent = content
+  const stepFixes: StepFix[] = []
+  let triedDuplicateFix = false
+
+  const flushStepFixes = () => {
+    if (stepFixes.length === 0) return
+    fixedContent = applyStepFixes(fixedContent, stepFixes, serialize)
+    stepFixes.length = 0
+  }
+
+  try {
+    for (const issue of issues) {
+      if (!issue.fixId || !issue.fixData) continue
+      if (issue.fixId === 'fix-missing-use') {
+        stepFixes.push({ fixId: issue.fixId, fixData: issue.fixData })
+        continue
+      }
+      if (issue.fixId === 'fix-wrong-stack-version') {
+        stepFixes.push({ fixId: issue.fixId, fixData: issue.fixData })
+        continue
+      }
+      if (issue.fixId === 'fix-duplicate-key-in-step') {
+        // The first successful JSON rewrite collapses duplicate keys throughout the document.
+        // A failed duplicate-key fix has nothing new to validate until a rewrite succeeds.
+        if (triedDuplicateFix) continue
+        triedDuplicateFix = true
+      }
+      flushStepFixes()
+      fixedContent = applyFix(fixedContent, issue.fixId, issue.fixData, serialize)
     }
 
-    newStepsEntries.push([stepName2, newStep])
+    flushStepFixes()
+    return fixedContent
+  } catch (error) {
+    if (error instanceof LintByteLimitExceeded) return undefined
+    throw error
   }
-
-  return JSON.stringify(
-    { ...parsedRecord, steps: Object.fromEntries(newStepsEntries) },
-    null,
-    indent,
-  )
 }
 
-function fixMissingUse(content: string, fixData: FixDataMissingUse): string {
-  // A missing use is a violation of our schema so we cannot use parseSafeTemplate
-  // here.
-  let parsed: unknown
-  let indent = '  '
-  try {
-    parsed = JSON.parse(content)
-    indent = getIndentation(content)
-  } catch (_e) {
-    return content
-  }
-
-  if (!isObject(parsed)) {
-    return content
-  }
-
-  const parsedRecord = parsed as Record<string, unknown>
-  const stepsValue = parsedRecord.steps
-  if (!isObject(stepsValue)) {
-    return content
-  }
-
-  const stepsRecord = stepsValue as Record<string, unknown>
-
-  // Get the step that needs fixing
-  const stepValue = stepsRecord[fixData.stepName]
-  if (!isObject(stepValue) || !('robot' in stepValue)) {
-    return content
-  }
-
-  const step = stepValue as StepInput
-
-  // Get the first upload or import step:
-  const firstInputStepName = getFirstStepNameThatDoesNotNeedInput(content)
-  if (!firstInputStepName) {
-    return content
-  }
-
-  // Add the use parameter pointing to :original only if the robot supports it:
-  if (doesStepRobotSupportUse(step)) {
-    step.use = firstInputStepName
-  }
-
-  parsedRecord.steps = stepsRecord
-
-  return JSON.stringify(parsedRecord, null, indent)
-}
-
-function fixDuplicateKeyInStep(content: string, _fixData: FixDataDuplicateKeyInStep): string {
+function fixDuplicateKeyInStep(
+  content: string,
+  _fixData: FixDataDuplicateKeyInStep,
+  serialize: SerializeFix,
+): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     // If parsing fails, return the original content
     return content
   }
 
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
-function fixMissingSteps(content: string): string {
+function fixMissingSteps(content: string, serialize: SerializeFix): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
-    return JSON.stringify({ steps: {} }, null, '  ')
+    return serialize({ steps: {} }, '  ')
   }
-  return JSON.stringify({ ...template, steps: {} }, null, indent)
+  return serialize({ ...template, steps: {} }, indent)
 }
 
-function fixMissingInput(content: string): string {
+function fixMissingInput(content: string, serialize: SerializeFix): string {
   // A missing input is a violation of our schema so we cannot use parseSafeTemplate
   // here.
   let parsed: unknown
@@ -1364,10 +1465,10 @@ function fixMissingInput(content: string): string {
 
   parsedRecord.steps = stepsRecord
 
-  return JSON.stringify(parsedRecord, null, indent)
+  return serialize(parsedRecord, indent)
 }
 
-function fixInvalidStepsType(content: string): string {
+function fixInvalidStepsType(content: string, serialize: SerializeFix): string {
   let parsed: unknown
   let indent = '  '
   try {
@@ -1386,10 +1487,10 @@ function fixInvalidStepsType(content: string): string {
     parsedRecord.steps = {}
   }
 
-  return JSON.stringify(parsedRecord, null, indent)
+  return serialize(parsedRecord, indent)
 }
 
-function fixEmptySteps(content: string): string {
+function fixEmptySteps(content: string, serialize: SerializeFix): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     return content
@@ -1403,10 +1504,10 @@ function fixEmptySteps(content: string): string {
     }
   }
 
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
-function fixMissingOriginalStorage(content: string): string {
+function fixMissingOriginalStorage(content: string, serialize: SerializeFix): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     return content
@@ -1421,11 +1522,15 @@ function fixMissingOriginalStorage(content: string): string {
     }
   }
 
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
 // Add new fix function
-function fixSmartCdnInputField(content: string, fixData: FixDataSmartCdnInputField): string {
+function fixSmartCdnInputField(
+  content: string,
+  fixData: FixDataSmartCdnInputField,
+  serialize: SerializeFix,
+): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     return content
@@ -1444,38 +1549,47 @@ function fixSmartCdnInputField(content: string, fixData: FixDataSmartCdnInputFie
   httpImportStep.url = 'https://demos.transloadit.com/${fields.input}'
 
   // Stringify back with the same indentation
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
 export function applyFix<T extends FixData['fixId']>(
   content: string,
   fixId: T,
   fixData?: Extract<FixData, { fixId: T }>['fixData'],
+  serialize: SerializeFix = stringifyFix,
 ): string {
   switch (fixId) {
     case 'fix-wrong-stack-version':
-      return fixWrongStackVersion(content, fixWrongStackVersionSchema.parse(fixData))
+      return applyStepFixes(
+        content,
+        [{ fixId, fixData: fixWrongStackVersionSchema.parse(fixData) }],
+        serialize,
+      )
     case 'fix-missing-use':
-      return fixMissingUse(content, fixMissingUseSchema.parse(fixData))
+      return applyStepFixes(
+        content,
+        [{ fixId, fixData: fixMissingUseSchema.parse(fixData) }],
+        serialize,
+      )
     case 'fix-duplicate-key-in-step':
-      return fixDuplicateKeyInStep(content, fixDuplicateKeyInStepSchema.parse(fixData))
+      return fixDuplicateKeyInStep(content, fixDuplicateKeyInStepSchema.parse(fixData), serialize)
     case 'fix-missing-input':
       fixMissingInputSchema.parse(fixData)
-      return fixMissingInput(content)
+      return fixMissingInput(content, serialize)
     case 'fix-missing-steps':
       fixMissingStepsSchema.parse(fixData)
-      return fixMissingSteps(content)
+      return fixMissingSteps(content, serialize)
     case 'fix-invalid-steps-type':
       fixInvalidStepsTypeSchema.parse(fixData)
-      return fixInvalidStepsType(content)
+      return fixInvalidStepsType(content, serialize)
     case 'fix-empty-steps':
       fixEmptyStepsSchema.parse(fixData)
-      return fixEmptySteps(content)
+      return fixEmptySteps(content, serialize)
     case 'fix-missing-original-storage':
       fixMissingOriginalStorageSchema.parse(fixData)
-      return fixMissingOriginalStorage(content)
+      return fixMissingOriginalStorage(content, serialize)
     case 'fix-smart-cdn-input-field':
-      return fixSmartCdnInputField(content, fixSmartCdnInputFieldSchema.parse(fixData))
+      return fixSmartCdnInputField(content, fixSmartCdnInputFieldSchema.parse(fixData), serialize)
     default:
       throw new Error(`Unknown fixId: ${fixId satisfies never}`)
   }

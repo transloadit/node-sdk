@@ -417,7 +417,7 @@ export const getIndentation = (templateContent: string) => {
   let baseIndent = ''
   let firstContentLine = ''
   for (const line of lines) {
-    const trimmed = line.trim()
+    const trimmed = line.trimStart()
     if (trimmed.length > 0) {
       firstContentLine = line
       baseIndent = line.slice(0, line.length - trimmed.length)
@@ -429,7 +429,7 @@ export const getIndentation = (templateContent: string) => {
   let nestedIndent = ''
   let foundNested = false
   for (const line of lines) {
-    const trimmed = line.trim()
+    const trimmed = line.trimStart()
     if (trimmed.length === 0) continue
 
     // Skip the first content line
@@ -590,7 +590,8 @@ export function getFirstStepNameThatDoesNotNeedInput(
   return getFirstStepNameThatDoesNotNeedInputFromSteps(stepsRecord, excludeBots)
 }
 
-const getFirstStepNameThatDoesNotNeedInputFromSteps = (
+/** Finds the first independent input Step in an already parsed document. */
+export const getFirstStepNameThatDoesNotNeedInputFromSteps = (
   steps: Record<string, StepInputRecord>,
   excludeBots: string[] = [],
 ): string => {

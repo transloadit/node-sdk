@@ -1,8 +1,107 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { assemblyInstructionsSchema } from '../../src/alphalib/types/template.ts'
 import { lintAssemblyInstructions } from '../../src/lintAssemblyInstructions.ts'
 
 describe('lintAssemblyInstructions', () => {
+  it.each([
+    undefined,
+    14,
+  ])('shares the schema pass for storage and diagnostics (%s)', async (notifyUrl) => {
+    const validate = vi.spyOn(assemblyInstructionsSchema, 'safeParse')
+    const { result, schemaPasses } = await lintAssemblyInstructions({
+      assemblyInstructions: JSON.stringify({
+        notify_url: notifyUrl,
+        steps: {
+          ':original': { robot: '/upload/handle' },
+          stored: { robot: '/transloadit/store', use: ':original' },
+        },
+      }),
+      fatal: 'warning',
+    })
+      .then((result) => ({ result, schemaPasses: validate.mock.calls.length }))
+      .finally(() => validate.mockRestore())
+    expect(schemaPasses).toBe(1)
+    expect(result.success).toBe(notifyUrl === undefined)
+    if (notifyUrl !== undefined) {
+      expect(result.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ code: 'schema-violation' })]),
+      )
+    }
+  })
+
+  it('recognizes a storage Step whose name is a JSON property', async () => {
+    const result = await lintAssemblyInstructions({
+      assemblyInstructions: JSON.stringify({
+        steps: {
+          ':original': { robot: '/upload/handle' },
+          ['__proto__']: { robot: '/transloadit/store', use: ':original' },
+        },
+      }),
+      fatal: 'warning',
+    })
+    expect(result.success).toBe(true)
+    expect(result.issues).toEqual([])
+  })
+
+  it('stops auto-fixes when the normalized document exceeds its work limit', async () => {
+    const assemblyInstructions = `{"steps":{
+":original":{"robot":"/upload/handle"},
+"resize":{"robot":"/image/resize","width":10},
+"stored":{"robot":"/transloadit/store","use":":original","use":":original"}
+}}`
+    const maxLintBytes = Buffer.byteLength(assemblyInstructions)
+    const parse = vi.spyOn(JSON, 'parse')
+    const stringify = vi.spyOn(JSON, 'stringify')
+    const { result, oversizedParses, oversizedSerializations } = await lintAssemblyInstructions({
+      assemblyInstructions,
+      maxLintBytes,
+      fix: true,
+    })
+      .then((result) => ({
+        result,
+        oversizedParses: parse.mock.calls.filter(
+          ([source]) => source.includes('"resize"') && Buffer.byteLength(source) > maxLintBytes,
+        ).length,
+        oversizedSerializations: stringify.mock.results.filter(
+          ({ value }) =>
+            typeof value === 'string' &&
+            value.includes('"resize"') &&
+            Buffer.byteLength(value) > maxLintBytes,
+        ).length,
+      }))
+      .finally(() => {
+        parse.mockRestore()
+        stringify.mockRestore()
+      })
+    expect(oversizedParses).toBe(0)
+    expect(oversizedSerializations).toBe(0)
+    expect(result).toMatchObject({ success: false, workLimitExceeded: true })
+    expect(result.fixedInstructions).toBeUndefined()
+  })
+
+  it('counts formatted fix bytes including Unicode and escaped JSON strings', async () => {
+    const assemblyInstructions = JSON.stringify({
+      fields: { 'greeting"': ['你好', 'a\tb', null, true, { emoji: '👋' }] },
+      steps: {
+        ':original': { robot: '/upload/handle' },
+        resize: { robot: '/image/resize', width: 100 },
+        stored: { robot: '/transloadit/store', use: ':original' },
+      },
+    })
+    const options = { assemblyInstructions, fix: true }
+    const unbounded = await lintAssemblyInstructions(options)
+    if (!unbounded.fixedInstructions) throw new Error('Expected fixed Instructions')
+    const maxLintBytes = Buffer.byteLength(unbounded.fixedInstructions)
+    expect(await lintAssemblyInstructions({ ...options, maxLintBytes })).toEqual(unbounded)
+    expect(
+      await lintAssemblyInstructions({ ...options, maxLintBytes: maxLintBytes - 1 }),
+    ).toMatchObject({
+      workLimitExceeded: true,
+      success: false,
+    })
+  })
+
   it('accepts document extraction without errors or warnings', async () => {
     const result = await lintAssemblyInstructions({
       assemblyInstructions: {

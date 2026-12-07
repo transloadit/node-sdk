@@ -2064,12 +2064,18 @@ The `options` object accepts:
 - `templateId` - Optional template ID to merge before linting.
 - `fatal` - `'error' | 'warning'` (default: `'error'`). When set to `'warning'`, warnings are treated as fatal.
 - `fix` - Apply auto-fixes where possible. If `true`, the result includes `fixedInstructions`.
+- `maxLintBytes` - Optional maximum UTF-8 bytes of the normalized Instructions and each fix rewrite.
+- `diagnosticBudget` - Optional `{ maxIssues, maxBytes, measure? }` limit for returned diagnostics.
+  The byte limit includes the JSON array brackets and separators. An optional `measure(issue)`
+  callback returns the number of bytes for an issue when using a different JSON representation.
 
 The method returns:
 
-- `success` - `true` when no fatal issues are found.
+- `success` - `true` when linting completes and no fatal issues are found.
 - `issues` - Array of lint issues (each includes `code`, `type`, `row`, `column`, and `desc`).
-- `fixedInstructions` - The fixed JSON string when `fix` is `true` (steps-only inputs return steps-only JSON).
+- `fixedInstructions` - The fixed JSON string when `fix` is `true` and linting completes (steps-only inputs return steps-only JSON).
+- `diagnosticsTruncated` - `true` when the diagnostic budget omits some issues. The success verdict still uses the complete set of issues.
+- `workLimitExceeded` - `true` when the lint byte limit prevents a complete verdict. `success` is false and `issues` is empty in this case.
 
 Example:
 
