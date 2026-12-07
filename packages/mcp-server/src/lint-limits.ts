@@ -90,6 +90,7 @@ export function hostedLintInputError(instructions: string | object): string | un
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
       // Surface the location without returning an error message that may include input text.
+      // Some native syntax errors have no location; use a neutral message in that case.
       const position = /\(line (\d+) column (\d+)\)$/.exec(error.message)
       return position
         ? `The Instructions are not valid JSON (line ${position[1]}, column ${position[2]}).`
