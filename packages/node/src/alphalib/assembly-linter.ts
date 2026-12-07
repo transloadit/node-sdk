@@ -386,7 +386,9 @@ function lintUseArray(
         name = obj
       }
 
-      if (name !== undefined && typeof name !== 'string') {
+      // The schema pass has always diagnosed absent and empty reference names. Keep those
+      // there so their diagnostics appear alongside other schema errors.
+      if (name && typeof name !== 'string') {
         result.push({
           code: 'wrong-use-type',
           stepName,

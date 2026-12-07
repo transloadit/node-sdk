@@ -257,6 +257,25 @@ describe('hosted lint over HTTP', () => {
     )
   })
 
+  it('retains unrelated schema diagnostics for a null reference name', async () => {
+    const { structuredContent } = await lint({
+      steps: {
+        ...cleanInstructions.steps,
+        resized: { ...cleanInstructions.steps.resized, use: [{ name: null }] },
+      },
+      notify_url: 14,
+    })
+    expect(structuredContent.status).toBe('error')
+    expect(structuredContent.linting_issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: 'error',
+          message: expect.stringContaining('notify_url'),
+        }),
+      ]),
+    )
+  })
+
   it('accepts a large Template with joined and chained dependencies', async () => {
     const resizeSteps = Object.fromEntries(
       Array.from({ length: 79 }, (_, index) => {
