@@ -98,12 +98,36 @@ describe('hosted lint over HTTP', () => {
           {
             path: 'instructions',
             severity: 'error',
-            message: 'The Instructions are not valid JSON.',
+            message: 'The Instructions are not valid JSON (line 1, column 48).',
           },
         ],
       },
     })
     expect(result.structuredContent.next_steps).toBeUndefined()
+  })
+
+  it('preserves Step names in a steps-only object when returning fixes', async () => {
+    const instructions = {
+      ':original': { robot: '/upload/handle' },
+      ['__proto__']: { robot: '/transloadit/store', use: ':original' },
+    }
+    const { structuredContent } = await lint(instructions, true)
+    expect(structuredContent).toEqual({
+      status: 'ok',
+      linting_issues: [],
+      normalized_instructions: instructions,
+      next_steps: ['transloadit_create_assembly'],
+    })
+  })
+
+  it('normalizes CRLF Steps without changing the lint result', async () => {
+    const instructions = JSON.stringify(cleanInstructions.steps, null, 2).replaceAll('\n', '\r\n')
+    expect((await lint(instructions, true)).structuredContent).toEqual({
+      status: 'ok',
+      linting_issues: [],
+      normalized_instructions: cleanInstructions.steps,
+      next_steps: ['transloadit_create_assembly'],
+    })
   })
 
   it.each(['object', 'text'])('returns a limit response for deeply nested %s', async (format) => {

@@ -25,7 +25,8 @@ describe('lintAssemblyInstructions', () => {
 }}`
     const maxLintBytes = Buffer.byteLength(assemblyInstructions)
     const parse = vi.spyOn(JSON, 'parse')
-    const { result, oversizedParses } = await lintAssemblyInstructions({
+    const stringify = vi.spyOn(JSON, 'stringify')
+    const { result, oversizedParses, oversizedSerializations } = await lintAssemblyInstructions({
       assemblyInstructions,
       maxLintBytes,
       fix: true,
@@ -35,11 +36,43 @@ describe('lintAssemblyInstructions', () => {
         oversizedParses: parse.mock.calls.filter(
           ([source]) => source.includes('"resize"') && Buffer.byteLength(source) > maxLintBytes,
         ).length,
+        oversizedSerializations: stringify.mock.results.filter(
+          ({ value }) =>
+            typeof value === 'string' &&
+            value.includes('"resize"') &&
+            Buffer.byteLength(value) > maxLintBytes,
+        ).length,
       }))
-      .finally(() => parse.mockRestore())
+      .finally(() => {
+        parse.mockRestore()
+        stringify.mockRestore()
+      })
     expect(oversizedParses).toBe(0)
+    expect(oversizedSerializations).toBe(0)
     expect(result).toMatchObject({ success: false, workLimitExceeded: true })
     expect(result.fixedInstructions).toBeUndefined()
+  })
+
+  it('counts formatted fix bytes including Unicode and escaped JSON strings', async () => {
+    const assemblyInstructions = JSON.stringify({
+      fields: { 'greeting"': ['你好', 'a\tb', null, true, { emoji: '👋' }] },
+      steps: {
+        ':original': { robot: '/upload/handle' },
+        resize: { robot: '/image/resize', width: 100 },
+        stored: { robot: '/transloadit/store', use: ':original' },
+      },
+    })
+    const options = { assemblyInstructions, fix: true }
+    const unbounded = await lintAssemblyInstructions(options)
+    if (!unbounded.fixedInstructions) throw new Error('Expected fixed Instructions')
+    const maxLintBytes = Buffer.byteLength(unbounded.fixedInstructions)
+    expect(await lintAssemblyInstructions({ ...options, maxLintBytes })).toEqual(unbounded)
+    expect(
+      await lintAssemblyInstructions({ ...options, maxLintBytes: maxLintBytes - 1 }),
+    ).toMatchObject({
+      workLimitExceeded: true,
+      success: false,
+    })
   })
 
   it('accepts document extraction without errors or warnings', async () => {

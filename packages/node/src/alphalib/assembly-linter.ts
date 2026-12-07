@@ -1219,9 +1219,53 @@ export async function parseAndLint(json: string): Promise<AssemblyLinterResult[]
   return annotations
 }
 
+type SerializeFix = (value: object, indent: string) => string
+
+const stringifyFix: SerializeFix = (value, indent) => JSON.stringify(value, null, indent)
+
+class LintByteLimitExceeded extends Error {}
+
+/**
+ * Count the formatted JSON bytes before allocating a whole rewritten document. Fixes only work
+ * with JSON-parsed objects and arrays, so scalar values have the same representation as their
+ * JSON.stringify output, and there are no custom toJSON functions.
+ */
+function stringifyFixWithinLimit(value: object, indent: string, maxBytes: number): string {
+  const indentBytes = Buffer.byteLength(indent.slice(0, 10))
+  let remaining = maxBytes
+
+  const charge = (bytes: number) => {
+    remaining -= bytes
+    if (remaining < 0) throw new LintByteLimitExceeded()
+  }
+
+  function measure(value: unknown, depth: number): void {
+    const array = Array.isArray(value)
+    if (!array && !isObject(value)) {
+      charge(Buffer.byteLength(JSON.stringify(value) ?? 'null'))
+      return
+    }
+
+    charge(2) // Opening and closing delimiters.
+    let first = true
+    for (const [key, child] of Object.entries(value)) {
+      if (!array && child === undefined) continue
+      if (!first) charge(1) // Comma.
+      if (indentBytes) charge(1 + (depth + 1) * indentBytes)
+      if (!array) charge(Buffer.byteLength(JSON.stringify(key)) + 1 + Number(indentBytes > 0))
+      measure(child, depth + 1)
+      first = false
+    }
+    if (!first && indentBytes) charge(1 + depth * indentBytes)
+  }
+
+  measure(value, 0)
+  return stringifyFix(value, indent)
+}
+
 type StepFix = Extract<FixData, { fixId: 'fix-wrong-stack-version' | 'fix-missing-use' }>
 
-function applyStepFixes(content: string, fixes: StepFix[]): string {
+function applyStepFixes(content: string, fixes: StepFix[], serialize: SerializeFix): string {
   let parsed: unknown
   try {
     parsed = JSON.parse(content)
@@ -1272,7 +1316,7 @@ function applyStepFixes(content: string, fixes: StepFix[]): string {
     rewritten = true
   }
 
-  return rewritten ? JSON.stringify({ ...document, steps }, null, getIndentation(content)) : content
+  return rewritten ? serialize({ ...document, steps }, getIndentation(content)) : content
 }
 
 /** Applies a lint pass's fixes in order, coalescing fixes that can share a document rewrite. */
@@ -1281,62 +1325,73 @@ export function applyAssemblyFixes(
   issues: AssemblyLinterResult[],
   maxBytes?: number,
 ): string | undefined {
+  if (maxBytes !== undefined && Buffer.byteLength(content) > maxBytes) return undefined
+  const serialize: SerializeFix =
+    maxBytes === undefined
+      ? stringifyFix
+      : (value, indent) => stringifyFixWithinLimit(value, indent, maxBytes)
   let fixedContent = content
   const stepFixes: StepFix[] = []
   let triedDuplicateFix = false
 
-  const withinLimit = () => maxBytes === undefined || Buffer.byteLength(fixedContent) <= maxBytes
-  const flushStepFixes = (): boolean => {
-    if (stepFixes.length !== 0) {
-      fixedContent = applyStepFixes(fixedContent, stepFixes)
-      stepFixes.length = 0
-    }
-    return withinLimit()
+  const flushStepFixes = () => {
+    if (stepFixes.length === 0) return
+    fixedContent = applyStepFixes(fixedContent, stepFixes, serialize)
+    stepFixes.length = 0
   }
 
-  for (const issue of issues) {
-    if (!issue.fixId || !issue.fixData) continue
-    if (issue.fixId === 'fix-missing-use') {
-      stepFixes.push({ fixId: issue.fixId, fixData: issue.fixData })
-      continue
+  try {
+    for (const issue of issues) {
+      if (!issue.fixId || !issue.fixData) continue
+      if (issue.fixId === 'fix-missing-use') {
+        stepFixes.push({ fixId: issue.fixId, fixData: issue.fixData })
+        continue
+      }
+      if (issue.fixId === 'fix-wrong-stack-version') {
+        stepFixes.push({ fixId: issue.fixId, fixData: issue.fixData })
+        continue
+      }
+      if (issue.fixId === 'fix-duplicate-key-in-step') {
+        // The first successful JSON rewrite collapses duplicate keys throughout the document.
+        // A failed duplicate-key fix has nothing new to validate until a rewrite succeeds.
+        if (triedDuplicateFix) continue
+        triedDuplicateFix = true
+      }
+      flushStepFixes()
+      fixedContent = applyFix(fixedContent, issue.fixId, issue.fixData, serialize)
     }
-    if (issue.fixId === 'fix-wrong-stack-version') {
-      stepFixes.push({ fixId: issue.fixId, fixData: issue.fixData })
-      continue
-    }
-    if (issue.fixId === 'fix-duplicate-key-in-step') {
-      // The first successful JSON rewrite collapses duplicate keys throughout the document.
-      // A failed duplicate-key fix has nothing new to validate until a rewrite succeeds.
-      if (triedDuplicateFix) continue
-      triedDuplicateFix = true
-    }
-    if (!flushStepFixes()) return undefined
-    fixedContent = applyFix(fixedContent, issue.fixId, issue.fixData)
-    if (!withinLimit()) return undefined
-  }
 
-  return flushStepFixes() ? fixedContent : undefined
+    flushStepFixes()
+    return fixedContent
+  } catch (error) {
+    if (error instanceof LintByteLimitExceeded) return undefined
+    throw error
+  }
 }
 
-function fixDuplicateKeyInStep(content: string, _fixData: FixDataDuplicateKeyInStep): string {
+function fixDuplicateKeyInStep(
+  content: string,
+  _fixData: FixDataDuplicateKeyInStep,
+  serialize: SerializeFix,
+): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     // If parsing fails, return the original content
     return content
   }
 
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
-function fixMissingSteps(content: string): string {
+function fixMissingSteps(content: string, serialize: SerializeFix): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
-    return JSON.stringify({ steps: {} }, null, '  ')
+    return serialize({ steps: {} }, '  ')
   }
-  return JSON.stringify({ ...template, steps: {} }, null, indent)
+  return serialize({ ...template, steps: {} }, indent)
 }
 
-function fixMissingInput(content: string): string {
+function fixMissingInput(content: string, serialize: SerializeFix): string {
   // A missing input is a violation of our schema so we cannot use parseSafeTemplate
   // here.
   let parsed: unknown
@@ -1377,10 +1432,10 @@ function fixMissingInput(content: string): string {
 
   parsedRecord.steps = stepsRecord
 
-  return JSON.stringify(parsedRecord, null, indent)
+  return serialize(parsedRecord, indent)
 }
 
-function fixInvalidStepsType(content: string): string {
+function fixInvalidStepsType(content: string, serialize: SerializeFix): string {
   let parsed: unknown
   let indent = '  '
   try {
@@ -1399,10 +1454,10 @@ function fixInvalidStepsType(content: string): string {
     parsedRecord.steps = {}
   }
 
-  return JSON.stringify(parsedRecord, null, indent)
+  return serialize(parsedRecord, indent)
 }
 
-function fixEmptySteps(content: string): string {
+function fixEmptySteps(content: string, serialize: SerializeFix): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     return content
@@ -1416,10 +1471,10 @@ function fixEmptySteps(content: string): string {
     }
   }
 
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
-function fixMissingOriginalStorage(content: string): string {
+function fixMissingOriginalStorage(content: string, serialize: SerializeFix): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     return content
@@ -1434,11 +1489,15 @@ function fixMissingOriginalStorage(content: string): string {
     }
   }
 
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
 // Add new fix function
-function fixSmartCdnInputField(content: string, fixData: FixDataSmartCdnInputField): string {
+function fixSmartCdnInputField(
+  content: string,
+  fixData: FixDataSmartCdnInputField,
+  serialize: SerializeFix,
+): string {
   const [templateError, template, indent] = parseSafeTemplate(content)
   if (templateError) {
     return content
@@ -1457,38 +1516,47 @@ function fixSmartCdnInputField(content: string, fixData: FixDataSmartCdnInputFie
   httpImportStep.url = 'https://demos.transloadit.com/${fields.input}'
 
   // Stringify back with the same indentation
-  return JSON.stringify(template, null, indent)
+  return serialize(template, indent)
 }
 
 export function applyFix<T extends FixData['fixId']>(
   content: string,
   fixId: T,
   fixData?: Extract<FixData, { fixId: T }>['fixData'],
+  serialize: SerializeFix = stringifyFix,
 ): string {
   switch (fixId) {
     case 'fix-wrong-stack-version':
-      return applyStepFixes(content, [{ fixId, fixData: fixWrongStackVersionSchema.parse(fixData) }])
+      return applyStepFixes(
+        content,
+        [{ fixId, fixData: fixWrongStackVersionSchema.parse(fixData) }],
+        serialize,
+      )
     case 'fix-missing-use':
-      return applyStepFixes(content, [{ fixId, fixData: fixMissingUseSchema.parse(fixData) }])
+      return applyStepFixes(
+        content,
+        [{ fixId, fixData: fixMissingUseSchema.parse(fixData) }],
+        serialize,
+      )
     case 'fix-duplicate-key-in-step':
-      return fixDuplicateKeyInStep(content, fixDuplicateKeyInStepSchema.parse(fixData))
+      return fixDuplicateKeyInStep(content, fixDuplicateKeyInStepSchema.parse(fixData), serialize)
     case 'fix-missing-input':
       fixMissingInputSchema.parse(fixData)
-      return fixMissingInput(content)
+      return fixMissingInput(content, serialize)
     case 'fix-missing-steps':
       fixMissingStepsSchema.parse(fixData)
-      return fixMissingSteps(content)
+      return fixMissingSteps(content, serialize)
     case 'fix-invalid-steps-type':
       fixInvalidStepsTypeSchema.parse(fixData)
-      return fixInvalidStepsType(content)
+      return fixInvalidStepsType(content, serialize)
     case 'fix-empty-steps':
       fixEmptyStepsSchema.parse(fixData)
-      return fixEmptySteps(content)
+      return fixEmptySteps(content, serialize)
     case 'fix-missing-original-storage':
       fixMissingOriginalStorageSchema.parse(fixData)
-      return fixMissingOriginalStorage(content)
+      return fixMissingOriginalStorage(content, serialize)
     case 'fix-smart-cdn-input-field':
-      return fixSmartCdnInputField(content, fixSmartCdnInputFieldSchema.parse(fixData))
+      return fixSmartCdnInputField(content, fixSmartCdnInputFieldSchema.parse(fixData), serialize)
     default:
       throw new Error(`Unknown fixId: ${fixId satisfies never}`)
   }

@@ -44,6 +44,7 @@ import {
   searchTransloaditDocs,
 } from './docs.ts'
 import { buildBearerChallenge, extractBearerToken } from './http-helpers.ts'
+import { isRecord as isJsonRecord } from './json.ts'
 import { hostedLintInputError, maxHostedLintBytes } from './lint-limits.ts'
 import { buildRedactor, getDiagnosticsLogger } from './logger.ts'
 import { assertServerOptions } from './options.ts'
@@ -402,7 +403,19 @@ const listTemplatesOutputSchema = z.object({
 })
 
 const lintAssemblyInputSchema = z.object({
-  instructions: assemblyInstructionsInputSchema,
+  // Lint the original JSON keys and let the hosted admission check bound the first walk.
+  // A Zod record parser copies the record and omits some property names.
+  instructions: z.union([
+    z
+      .unknown()
+      .refine(isJsonRecord)
+      .meta({
+        type: 'object',
+        propertyNames: { type: 'string' },
+        additionalProperties: {},
+      }),
+    z.string(),
+  ]),
   strict: z.boolean().optional(),
   return_fixed: z.boolean().optional(),
 })

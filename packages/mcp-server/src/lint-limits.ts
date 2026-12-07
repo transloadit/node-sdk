@@ -1,4 +1,4 @@
-import { isRecord, parseJson } from './json.ts'
+import { isRecord } from './json.ts'
 
 const maxSourceBytes = 128 * 1024
 const maxDepth = 32
@@ -83,8 +83,19 @@ export function hostedLintInputError(instructions: string | object): string | un
   const structure = countStructure(source)
   if (structure === undefined) return limitMessage
 
-  const parsed = typeof instructions === 'string' ? parseJson(source) : instructions
-  if (parsed === undefined) return 'The Instructions are not valid JSON.'
+  let parsed: unknown = instructions
+  if (typeof instructions === 'string') {
+    try {
+      parsed = JSON.parse(instructions)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      // Surface the location without returning an error message that may include input text.
+      const position = /\(line (\d+) column (\d+)\)$/.exec(error.message)
+      return position
+        ? `The Instructions are not valid JSON (line ${position[1]}, column ${position[2]}).`
+        : 'The Instructions are not valid JSON.'
+    }
+  }
   if (!isRecord(parsed)) return undefined
   const steps = Object.hasOwn(parsed, 'steps') ? parsed.steps : parsed
   if (!isRecord(steps)) return undefined
