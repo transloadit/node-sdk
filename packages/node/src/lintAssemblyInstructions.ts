@@ -69,12 +69,15 @@ export async function lintAssemblyInstructions(
     throw new Error('The diagnostic budget requires a positive issue count and at least 2 bytes.')
   }
 
-  const { lintContent, wasStepsOnly, indent } = buildLintInput(assemblyInstructions, template)
+  const { lintContent, wasStepsOnly, indent, parseFailed } = buildLintInput(
+    assemblyInstructions,
+    template,
+  )
   const exceedsLimit = (content: string) =>
     maxLintBytes !== undefined && Buffer.byteLength(content) > maxLintBytes
   if (exceedsLimit(lintContent)) return { success: false, issues: [], workLimitExceeded: true }
 
-  let issues = await parseAndLint(lintContent)
+  let issues = await parseAndLint(lintContent, parseFailed)
   const fixedContent = fix ? applyAssemblyFixes(lintContent, issues, maxLintBytes) : lintContent
   if (fixedContent === undefined) return { success: false, issues: [], workLimitExceeded: true }
   if (fixedContent !== lintContent) {

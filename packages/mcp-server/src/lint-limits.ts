@@ -1,4 +1,4 @@
-import { isRecord } from './json.ts'
+import { isRecord, parseJson } from './json.ts'
 
 const maxSourceBytes = 128 * 1024
 const maxDepth = 32
@@ -75,38 +75,24 @@ function stringifyWithinBudget(instructions: object): string | undefined {
  * Reserves lint work for structure (including dependency references) and per-Step schema
  * validation. The SDK runs at most two lint passes and a bounded number of document rewrites.
  */
-export function hostedLintInputError(instructions: string | object): string | undefined {
-  const limitMessage = 'The Instructions exceed the hosted lint size or complexity limit.'
+export function hostedLintInputFitsBudget(instructions: string | object): boolean {
   const source =
     typeof instructions === 'string' ? instructions : stringifyWithinBudget(instructions)
-  if (source === undefined || Buffer.byteLength(source) > maxSourceBytes) return limitMessage
+  if (source === undefined || Buffer.byteLength(source) > maxSourceBytes) return false
   const structure = countStructure(source)
-  if (structure === undefined) return limitMessage
+  if (structure === undefined) return false
 
-  let parsed: unknown = instructions
-  if (typeof instructions === 'string') {
-    try {
-      parsed = JSON.parse(instructions)
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error
-      // Surface the location without returning an error message that may include input text.
-      // Some native syntax errors have no location; use a neutral message in that case.
-      const position = /\(line (\d+) column (\d+)\)$/.exec(error.message)
-      return position
-        ? `The Instructions are not valid JSON (line ${position[1]}, column ${position[2]}).`
-        : 'The Instructions are not valid JSON.'
-    }
-  }
-  if (!isRecord(parsed)) return undefined
+  // Text within the structural budget can receive the ordinary positioned syntax diagnostic.
+  // The SDK skips Step validation if native JSON parsing fails.
+  const parsed = typeof instructions === 'string' ? parseJson(source) : instructions
+  if (!isRecord(parsed)) return true
   const steps = Object.hasOwn(parsed, 'steps') ? parsed.steps : parsed
-  if (!isRecord(steps)) return undefined
+  if (!isRecord(steps)) return true
 
   const stepNames = Object.keys(steps)
-  if (
-    stepNames.length > maxSteps ||
-    structure + stepNames.length * workPerStep > maxWork ||
-    stepNames.some((name) => name.length > maxStepNameLength)
-  ) {
-    return limitMessage
-  }
+  return (
+    stepNames.length <= maxSteps &&
+    structure + stepNames.length * workPerStep <= maxWork &&
+    stepNames.every((name) => name.length <= maxStepNameLength)
+  )
 }

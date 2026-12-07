@@ -809,13 +809,18 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
     }
   }
 
+  // When schema diagnostics are needed, reuse their validation for storage detection.
+  // A missing input or an existing error suppresses schema diagnostics.
+  const schemaResult =
+    hasInputStep && !result.some((issue) => issue.type === 'error')
+      ? zodParseWithContext(assemblyInstructionsSchema, assembly)
+      : undefined
+
   // When the /file/serve robot is used for the UrlProxy, customers should not use a
   // storage robot, so we should not warn them about it.
-  // Storage detection and diagnostics share a schema pass so they see the same Steps.
-  const schemaResult = hasFileServe ? undefined : assemblyInstructionsSchema.safeParse(assembly)
   if (!hasFileServe) {
     const hasStorageRobot =
-      schemaResult?.success === true &&
+      (schemaResult?.success ?? assemblyInstructionsSchema.safeParse(assembly).success) &&
       Object.values(steps).some(
         (step) => isObject(step) && typeof step.robot === 'string' && step.robot.endsWith('/store'),
       )
@@ -858,51 +863,48 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
   // issues, for example, for ffmpeg_stack. Both the linter and the schema cover it.
   // @TODO: In the future we should delete Linter issues that are covered by the Schema.
   // It could result in just having only a few Linter issues left.
-  if (!result.some((issue) => issue.type === 'error')) {
-    const parsed = zodParseWithContext(assemblyInstructionsSchema, assembly, schemaResult)
-    if (!parsed.success) {
-      for (const zodIssue of parsed.errors) {
-        // Start with default values at the steps object level
-        let row = assembly.__line?.steps ?? 1
-        let column = assembly.__column?.steps ?? 1
-        const { path } = zodIssue
+  if (schemaResult && !schemaResult.success) {
+    for (const zodIssue of schemaResult.errors) {
+      // Start with default values at the steps object level
+      let row = assembly.__line?.steps ?? 1
+      let column = assembly.__column?.steps ?? 1
+      const { path } = zodIssue
 
-        // Find the row and column of this path in the JSON string:
-        if (path.length > 0) {
-          let current: Record<string, unknown> = assembly
-          let metadata: Record<string, unknown> = assembly
+      // Find the row and column of this path in the JSON string:
+      if (path.length > 0) {
+        let current: Record<string, unknown> = assembly
+        let metadata: Record<string, unknown> = assembly
 
-          // Walk the path to find the deepest available line/column info
-          for (const segment of path) {
-            if (typeof segment === 'string' && current && typeof current === 'object') {
-              // Keep track of both the actual value and its metadata
-              current = current[segment] as Record<string, unknown>
+        // Walk the path to find the deepest available line/column info
+        for (const segment of path) {
+          if (typeof segment === 'string' && current && typeof current === 'object') {
+            // Keep track of both the actual value and its metadata
+            current = current[segment] as Record<string, unknown>
 
-              // The metadata contains __line and __column info
-              if (metadata && '__line' in metadata && '__column' in metadata) {
-                const lines = metadata.__line as Record<string, number>
-                const columns = metadata.__column as Record<string, number>
+            // The metadata contains __line and __column info
+            if (metadata && '__line' in metadata && '__column' in metadata) {
+              const lines = metadata.__line as Record<string, number>
+              const columns = metadata.__column as Record<string, number>
 
-                if (segment in lines && segment in columns) {
-                  row = lines[segment]
-                  column = columns[segment]
-                }
+              if (segment in lines && segment in columns) {
+                row = lines[segment]
+                column = columns[segment]
               }
-
-              // Update metadata pointer for next iteration
-              metadata = current
             }
+
+            // Update metadata pointer for next iteration
+            metadata = current
           }
         }
-
-        result.push({
-          code: 'schema-violation',
-          type: 'error',
-          row,
-          column,
-          message: zodIssue.humanReadable,
-        })
       }
+
+      result.push({
+        code: 'schema-violation',
+        type: 'error',
+        row,
+        column,
+        message: zodIssue.humanReadable,
+      })
     }
   }
 
@@ -1183,30 +1185,40 @@ function lintSmartCdn(assembly: Record<string, unknown>): AssemblyLinterResult[]
   return results
 }
 
-export async function parseAndLint(json: string): Promise<AssemblyLinterResult[]> {
-  let ast: ValueNode
+export async function parseAndLint(
+  json: string,
+  parseFailed = false,
+): Promise<AssemblyLinterResult[]> {
+  let ast: ValueNode | undefined
   try {
     ast = parse(json, { loc: true })
   } catch (e) {
-    if (!(e instanceof Error)) {
+    if (isParseError(e) && e.name === 'SyntaxError') {
+      return [
+        {
+          code: 'invalid-json',
+          type: 'error',
+          row: e.line - 1,
+          column: e.column - 1,
+          message: e.rawMessage,
+        },
+      ]
+    }
+    if (!parseFailed) {
       throw e
     }
+  }
 
-    if (e.name !== 'SyntaxError') {
-      throw e
-    }
-
-    if (!isParseError(e)) {
-      throw e
-    }
-
+  // Retain positioned syntax diagnostics when available, but never validate Steps if
+  // native JSON parsing already determined that the Instructions are malformed.
+  if (parseFailed || !ast) {
     return [
       {
         code: 'invalid-json',
         type: 'error',
-        row: e.line - 1,
-        column: e.column - 1,
-        message: e.rawMessage,
+        row: 0,
+        column: 0,
+        message: 'The Instructions are not valid JSON.',
       },
     ]
   }

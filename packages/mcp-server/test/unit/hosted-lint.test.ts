@@ -87,21 +87,37 @@ describe('hosted lint over HTTP', () => {
     })
   })
 
-  it('reports a JSON syntax error for malformed Instructions', async () => {
+  it('preserves the ordinary syntax diagnostic captured on main', async () => {
     const instructions = '{"steps": {"input": {"robot": "/upload/handle",}}}'
+    const mainResult = {
+      status: 'error',
+      linting_issues: [
+        {
+          path: 'instructions',
+          message: 'Unexpected token <}> at 1:48',
+          severity: 'error',
+          hint: "The _Assembly Instructions_ are written using JSON syntax, but the input above is not in a valid notation. Please consult the error on the editor's left hand side for more details.",
+        },
+      ],
+    }
+    expect(await lint(instructions)).toEqual({
+      content: [{ type: 'text', text: JSON.stringify(mainResult) }],
+      structuredContent: mainResult,
+    })
+  })
+
+  it('reports a syntax diagnostic for an unescaped newline in JSON text', async () => {
+    const instructions = JSON.stringify({
+      ...cleanInstructions,
+      fields: { title: 'first\nsecond' },
+    }).replace('first\\nsecond', 'first\nsecond')
     const result = await lint(instructions)
-    expect(result).toMatchObject({
-      isError: true,
-      structuredContent: {
-        status: 'error',
-        linting_issues: [
-          {
-            path: 'instructions',
-            severity: 'error',
-            message: 'The Instructions are not valid JSON (line 1, column 48).',
-          },
-        ],
-      },
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toMatchObject({
+      status: 'error',
+      linting_issues: [
+        { path: 'instructions', severity: 'error', hint: expect.stringContaining('JSON syntax') },
+      ],
     })
     expect(result.structuredContent.next_steps).toBeUndefined()
   })

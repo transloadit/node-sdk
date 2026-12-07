@@ -1,8 +1,35 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { assemblyInstructionsSchema } from '../../src/alphalib/types/template.ts'
 import { lintAssemblyInstructions } from '../../src/lintAssemblyInstructions.ts'
 
 describe('lintAssemblyInstructions', () => {
+  it.each([
+    undefined,
+    14,
+  ])('shares the schema pass for storage and diagnostics (%s)', async (notifyUrl) => {
+    const validate = vi.spyOn(assemblyInstructionsSchema, 'safeParse')
+    const { result, schemaPasses } = await lintAssemblyInstructions({
+      assemblyInstructions: JSON.stringify({
+        notify_url: notifyUrl,
+        steps: {
+          ':original': { robot: '/upload/handle' },
+          stored: { robot: '/transloadit/store', use: ':original' },
+        },
+      }),
+      fatal: 'warning',
+    })
+      .then((result) => ({ result, schemaPasses: validate.mock.calls.length }))
+      .finally(() => validate.mockRestore())
+    expect(schemaPasses).toBe(1)
+    expect(result.success).toBe(notifyUrl === undefined)
+    if (notifyUrl !== undefined) {
+      expect(result.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ code: 'schema-violation' })]),
+      )
+    }
+  })
+
   it('recognizes a storage Step whose name is a JSON property', async () => {
     const result = await lintAssemblyInstructions({
       assemblyInstructions: JSON.stringify({

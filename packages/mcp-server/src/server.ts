@@ -45,7 +45,7 @@ import {
 } from './docs.ts'
 import { buildBearerChallenge, extractBearerToken } from './http-helpers.ts'
 import { isRecord as isJsonRecord } from './json.ts'
-import { hostedLintInputError, maxHostedLintBytes } from './lint-limits.ts'
+import { hostedLintInputFitsBudget, maxHostedLintBytes } from './lint-limits.ts'
 import { buildRedactor, getDiagnosticsLogger } from './logger.ts'
 import { assertServerOptions } from './options.ts'
 import { mirrorSecuritySchemes } from './tool-list.ts'
@@ -455,9 +455,7 @@ const hostedLintDiagnosticBudget = {
     Buffer.byteLength(JSON.stringify(toLintIssue(issue))),
 }
 
-const hostedLintErrorResponse = (
-  message = 'The Instructions exceed the hosted lint size or complexity limit.',
-) =>
+const hostedLintLimitResponse = () =>
   buildToolResponse(
     {
       status: 'error',
@@ -465,7 +463,7 @@ const hostedLintErrorResponse = (
         {
           path: 'instructions',
           severity: 'error',
-          message,
+          message: 'The Instructions exceed the hosted lint size or complexity limit.',
           hint: 'For full lint diagnostics, use the Transloadit CLI.',
         },
       ],
@@ -1511,8 +1509,7 @@ export const createTransloaditMcpServer = (
     lintAssemblyOutputSchema,
     async ({ instructions, strict, return_fixed }) => {
       const hosted = authMode === 'hosted'
-      const inputError = hosted ? hostedLintInputError(instructions) : undefined
-      if (inputError) return hostedLintErrorResponse(inputError)
+      if (hosted && !hostedLintInputFitsBudget(instructions)) return hostedLintLimitResponse()
 
       const client = createLintClient(options)
       const assemblyInstructions =
@@ -1528,7 +1525,7 @@ export const createTransloaditMcpServer = (
             }
           : {}),
       })
-      if (result.workLimitExceeded) return hostedLintErrorResponse()
+      if (result.workLimitExceeded) return hostedLintLimitResponse()
 
       const lintingIssues = result.issues.map(toLintIssue)
       if (result.diagnosticsTruncated && lintingIssues.length === 0) {

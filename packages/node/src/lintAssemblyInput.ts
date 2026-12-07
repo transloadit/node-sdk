@@ -13,6 +13,7 @@ export interface BuildLintInputResult {
   lintContent: string
   wasStepsOnly: boolean
   indent: string
+  parseFailed: boolean
 }
 
 export const unwrapStepsOnly = (content: string, indent: string): string => {
@@ -86,5 +87,5 @@ export const buildLintInput = (
     lintContent = inputString
   }
 
-  return { lintContent, wasStepsOnly, indent }
+  return { lintContent, wasStepsOnly, indent, parseFailed }
 }
