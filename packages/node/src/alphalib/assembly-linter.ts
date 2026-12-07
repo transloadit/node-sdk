@@ -371,12 +371,31 @@ function lintUseArray(
   }
 
   use.forEach(
-    (obj: string | { name: string; __line?: number[]; __column?: number[] }, index: number) => {
-      let name: string | undefined
+    (
+      obj: string | {
+        name: unknown
+        __line?: Record<string, number>
+        __column?: Record<string, number>
+      },
+      index: number,
+    ) => {
+      let name: unknown
       if (typeof obj === 'object' && obj !== null) {
         name = obj.name
       } else if (typeof obj === 'string') {
         name = obj
+      }
+
+      if (name !== undefined && typeof name !== 'string') {
+        result.push({
+          code: 'wrong-use-type',
+          stepName,
+          type: 'error',
+          message: 'A Step reference name must be a string.',
+          row: typeof obj === 'object' ? (obj.__line?.name ?? row ?? 0) : (row ?? 0),
+          column: typeof obj === 'object' ? (obj.__column?.name ?? column ?? 0) : (column ?? 0),
+        })
+        return
       }
 
       if (typeof name === 'string' && name && !stepNames.has(name)) {

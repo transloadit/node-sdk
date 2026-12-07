@@ -236,6 +236,27 @@ describe('hosted lint over HTTP', () => {
     )
   })
 
+  it('reports invalid reference names alongside other Step errors', async () => {
+    const { structuredContent } = await lint({
+      steps: {
+        ...cleanInstructions.steps,
+        resized: { ...cleanInstructions.steps.resized, use: [{ name: 27 }] },
+        stored: { ...cleanInstructions.steps.stored, use: 'missing' },
+      },
+    })
+    expect(structuredContent.status).toBe('error')
+    expect(structuredContent.linting_issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'steps.resized',
+          severity: 'error',
+          message: expect.stringMatching(/name.*string/i),
+        }),
+        expect.objectContaining({ path: 'steps.stored', severity: 'error' }),
+      ]),
+    )
+  })
+
   it('accepts a large Template with joined and chained dependencies', async () => {
     const resizeSteps = Object.fromEntries(
       Array.from({ length: 79 }, (_, index) => {
