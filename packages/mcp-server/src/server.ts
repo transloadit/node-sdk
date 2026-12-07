@@ -44,6 +44,7 @@ import {
   searchTransloaditDocs,
 } from './docs.ts'
 import { buildBearerChallenge, extractBearerToken } from './http-helpers.ts'
+import { hostedLintInputFitsBudget, maxHostedLintBytes } from './lint-limits.ts'
 import { buildRedactor, getDiagnosticsLogger } from './logger.ts'
 import { assertServerOptions } from './options.ts'
 import { mirrorSecuritySchemes } from './tool-list.ts'
@@ -409,6 +410,7 @@ const lintAssemblyInputSchema = z.object({
 const lintAssemblyOutputSchema = z.object({
   status: z.enum(['ok', 'error']),
   linting_issues: z.array(lintIssueSchema),
+  linting_issues_truncated: z.boolean().optional(),
   normalized_instructions: z.unknown().optional(),
   next_steps: z.array(z.string()).optional(),
 })
@@ -426,13 +428,35 @@ const getProfileOutputSchema = z
 
 type WorkspaceProfile = z.infer<typeof getProfileOutputSchema>
 
-const toLintIssues = (issues: LintAssemblyInstructionsResult['issues']): LintIssueOutput[] =>
-  issues.map((issue) => ({
-    path: issue.stepName ? `steps.${issue.stepName}` : 'instructions',
-    message: issue.summary,
-    severity: issue.type,
-    hint: issue.desc && issue.desc !== issue.summary ? issue.desc : undefined,
-  }))
+const toLintIssue = (issue: LintAssemblyInstructionsResult['issues'][number]): LintIssueOutput => ({
+  path: issue.stepName ? `steps.${issue.stepName}` : 'instructions',
+  message: issue.summary,
+  severity: issue.type,
+  hint: issue.desc && issue.desc !== issue.summary ? issue.desc : undefined,
+})
+
+const hostedLintDiagnosticBudget = {
+  maxIssues: 50,
+  maxBytes: 32 * 1024,
+  measure: (issue: LintAssemblyInstructionsResult['issues'][number]) =>
+    Buffer.byteLength(JSON.stringify(toLintIssue(issue))),
+}
+
+const hostedLintLimitResponse = () =>
+  buildToolResponse(
+    {
+      status: 'error',
+      linting_issues: [
+        {
+          path: 'instructions',
+          severity: 'error',
+          message: 'The Instructions exceed the hosted lint size or complexity limit.',
+          hint: 'Lint larger or more complex Instructions locally with the Transloadit CLI.',
+        },
+      ],
+    },
+    { isError: true },
+  )
 
 const safeJsonParse = (value: string): unknown => {
   try {
@@ -1471,6 +1495,9 @@ export const createTransloaditMcpServer = (
     lintAssemblyInputSchema,
     lintAssemblyOutputSchema,
     async ({ instructions, strict, return_fixed }) => {
+      const hosted = authMode === 'hosted'
+      if (hosted && !hostedLintInputFitsBudget(instructions)) return hostedLintLimitResponse()
+
       const client = createLintClient(options)
       const assemblyInstructions =
         instructions as LintAssemblyInstructionsInput['assemblyInstructions']
@@ -1478,12 +1505,20 @@ export const createTransloaditMcpServer = (
         assemblyInstructions,
         fix: return_fixed ?? false,
         fatal: strict ? 'warning' : 'error',
+        ...(hosted
+          ? {
+              diagnosticBudget: hostedLintDiagnosticBudget,
+              maxLintBytes: maxHostedLintBytes,
+            }
+          : {}),
       })
+      if (result.workLimitExceeded) return hostedLintLimitResponse()
 
       const payload: Record<string, unknown> = {
         status: result.success ? 'ok' : 'error',
-        linting_issues: toLintIssues(result.issues),
+        linting_issues: result.issues.map(toLintIssue),
       }
+      if (result.diagnosticsTruncated) payload.linting_issues_truncated = true
 
       if (return_fixed && result.fixedInstructions) {
         payload.normalized_instructions = safeJsonParse(result.fixedInstructions)

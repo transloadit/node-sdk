@@ -27,6 +27,26 @@ export type RequestTransport = {
 
 type UpstreamChallenge = { status: 401 | 403; header: string }
 
+const maxHostedBatchMessages = 8
+
+function hostedBatchLimitMessage(messages: unknown[]): string | undefined {
+  if (messages.length > maxHostedBatchMessages) {
+    return `A hosted MCP batch can contain at most ${maxHostedBatchMessages} messages.`
+  }
+  let includesLint = false
+  for (const message of messages) {
+    if (
+      isRecord(message) &&
+      message.method === 'tools/call' &&
+      isRecord(message.params) &&
+      message.params.name === 'transloadit_lint_assembly_instructions'
+    ) {
+      if (includesLint) return 'Send at most one hosted lint call per MCP batch.'
+      includesLint = true
+    }
+  }
+}
+
 /**
  * Finds the challenge a tool attached after API2 rejected the forwarded token. Tool results are
  * the only place that knows, because API2 checks the token when a tool calls it.
@@ -109,6 +129,19 @@ const relayHostedRequest = async (
   res: ServerResponse,
   message: unknown,
 ): Promise<void> => {
+  const limitMessage = Array.isArray(message) ? hostedBatchLimitMessage(message) : undefined
+  if (limitMessage) {
+    res.statusCode = 400
+    res.setHeader('Content-Type', 'application/json')
+    res.end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        error: { code: -32600, message: limitMessage },
+        id: null,
+      }),
+    )
+    return
+  }
   const response = await transport.handleRequest(toWebRequest(req), { parsedBody: message })
   const body = await response.text()
   // A client retries the whole HTTP request after re-authorizing, so a batch keeps its 200: the

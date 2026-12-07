@@ -590,7 +590,8 @@ export function getFirstStepNameThatDoesNotNeedInput(
   return getFirstStepNameThatDoesNotNeedInputFromSteps(stepsRecord, excludeBots)
 }
 
-const getFirstStepNameThatDoesNotNeedInputFromSteps = (
+/** Finds the first independent input Step in an already parsed document. */
+export const getFirstStepNameThatDoesNotNeedInputFromSteps = (
   steps: Record<string, StepInputRecord>,
   excludeBots: string[] = [],
 ): string => {

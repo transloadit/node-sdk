@@ -33,8 +33,8 @@ export type ZodParseWithContextResult<T extends z.ZodType> = {
 export function zodParseWithContext<T extends z.ZodType>(
   schema: T,
   obj: unknown,
+  zodRes = schema.safeParse(obj),
 ): ZodParseWithContextResult<T> {
-  const zodRes = schema.safeParse(obj)
   if (!zodRes.success) {
     // Check for empty object input causing a general union failure
     if (
