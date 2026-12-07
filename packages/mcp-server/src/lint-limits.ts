@@ -5,6 +5,7 @@ const maxDepth = 32
 const maxStructure = 6_000
 const maxSteps = 160
 const maxStepNameLength = 1_024
+// Charge Steps for schema validation in addition to the JSON traversal budget.
 const maxWork = 10_000
 const workPerStep = 32
 
@@ -74,22 +75,26 @@ function stringifyWithinBudget(instructions: object): string | undefined {
  * Reserves lint work for structure (including dependency references) and per-Step schema
  * validation. The SDK runs at most two lint passes and a bounded number of document rewrites.
  */
-export function hostedLintInputFitsBudget(instructions: string | object): boolean {
+export function hostedLintInputError(instructions: string | object): string | undefined {
+  const limitMessage = 'The Instructions exceed the hosted lint size or complexity limit.'
   const source =
     typeof instructions === 'string' ? instructions : stringifyWithinBudget(instructions)
-  if (source === undefined || Buffer.byteLength(source) > maxSourceBytes) return false
+  if (source === undefined || Buffer.byteLength(source) > maxSourceBytes) return limitMessage
   const structure = countStructure(source)
-  if (structure === undefined) return false
+  if (structure === undefined) return limitMessage
 
   const parsed = typeof instructions === 'string' ? parseJson(source) : instructions
-  if (!isRecord(parsed)) return true
+  if (parsed === undefined) return 'The Instructions are not valid JSON.'
+  if (!isRecord(parsed)) return undefined
   const steps = Object.hasOwn(parsed, 'steps') ? parsed.steps : parsed
-  if (!isRecord(steps)) return true
+  if (!isRecord(steps)) return undefined
 
   const stepNames = Object.keys(steps)
-  return (
-    stepNames.length <= maxSteps &&
-    structure + stepNames.length * workPerStep <= maxWork &&
-    stepNames.every((name) => name.length <= maxStepNameLength)
-  )
+  if (
+    stepNames.length > maxSteps ||
+    structure + stepNames.length * workPerStep > maxWork ||
+    stepNames.some((name) => name.length > maxStepNameLength)
+  ) {
+    return limitMessage
+  }
 }

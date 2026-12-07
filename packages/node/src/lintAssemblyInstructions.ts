@@ -75,9 +75,9 @@ export async function lintAssemblyInstructions(
   if (exceedsLimit(lintContent)) return { success: false, issues: [], workLimitExceeded: true }
 
   let issues = await parseAndLint(lintContent)
-  const fixedContent = fix ? applyAssemblyFixes(lintContent, issues) : lintContent
+  const fixedContent = fix ? applyAssemblyFixes(lintContent, issues, maxLintBytes) : lintContent
+  if (fixedContent === undefined) return { success: false, issues: [], workLimitExceeded: true }
   if (fixedContent !== lintContent) {
-    if (exceedsLimit(fixedContent)) return { success: false, issues: [], workLimitExceeded: true }
     issues = await parseAndLint(fixedContent)
   }
 
@@ -95,7 +95,9 @@ export async function lintAssemblyInstructions(
   }
 
   const result: LintAssemblyInstructionsResult = {
-    success: !issues.some((issue) => issue.type === 'error' || fatal === 'warning'),
+    success: !issues.some(
+      (issue) => issue.type === 'error' || (fatal === 'warning' && issue.type === 'warning'),
+    ),
     issues: describedIssues,
   }
   if (describedIssues.length < issues.length) result.diagnosticsTruncated = true

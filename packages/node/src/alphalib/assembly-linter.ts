@@ -795,7 +795,9 @@ export function lint(assembly: TemplateWithMetadata): AssemblyLinterResult[] {
   if (!hasFileServe) {
     const hasStorageRobot =
       schemaResult?.success === true &&
-      Object.values(schemaResult.data.steps ?? {}).some((step) => step.robot.endsWith('/store'))
+      Object.values(steps).some(
+        (step) => isObject(step) && typeof step.robot === 'string' && step.robot.endsWith('/store'),
+      )
 
     if (!hasStorageRobot) {
       result.push({
@@ -892,7 +894,7 @@ function isInfiniteAssembly(
   isInfiniteAssembly: boolean,
   positionalInfo?: { line: number; column: number; stepName: string },
 ] {
-  if (!template.steps) return [false]
+  if (!isObject(template) || !isObject(template.steps)) return [false]
 
   const graph = new Map<string, string[]>()
   for (const [stepName, stepValue] of Object.entries(template.steps)) {
@@ -1274,15 +1276,22 @@ function applyStepFixes(content: string, fixes: StepFix[]): string {
 }
 
 /** Applies a lint pass's fixes in order, coalescing fixes that can share a document rewrite. */
-export function applyAssemblyFixes(content: string, issues: AssemblyLinterResult[]): string {
+export function applyAssemblyFixes(
+  content: string,
+  issues: AssemblyLinterResult[],
+  maxBytes?: number,
+): string | undefined {
   let fixedContent = content
   const stepFixes: StepFix[] = []
   let triedDuplicateFix = false
 
-  const flushStepFixes = () => {
-    if (stepFixes.length === 0) return
-    fixedContent = applyStepFixes(fixedContent, stepFixes)
-    stepFixes.length = 0
+  const withinLimit = () => maxBytes === undefined || Buffer.byteLength(fixedContent) <= maxBytes
+  const flushStepFixes = (): boolean => {
+    if (stepFixes.length !== 0) {
+      fixedContent = applyStepFixes(fixedContent, stepFixes)
+      stepFixes.length = 0
+    }
+    return withinLimit()
   }
 
   for (const issue of issues) {
@@ -1301,12 +1310,12 @@ export function applyAssemblyFixes(content: string, issues: AssemblyLinterResult
       if (triedDuplicateFix) continue
       triedDuplicateFix = true
     }
-    flushStepFixes()
+    if (!flushStepFixes()) return undefined
     fixedContent = applyFix(fixedContent, issue.fixId, issue.fixData)
+    if (!withinLimit()) return undefined
   }
 
-  flushStepFixes()
-  return fixedContent
+  return flushStepFixes() ? fixedContent : undefined
 }
 
 function fixDuplicateKeyInStep(content: string, _fixData: FixDataDuplicateKeyInStep): string {

@@ -1,8 +1,47 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { lintAssemblyInstructions } from '../../src/lintAssemblyInstructions.ts'
 
 describe('lintAssemblyInstructions', () => {
+  it('recognizes a storage Step whose name is a JSON property', async () => {
+    const result = await lintAssemblyInstructions({
+      assemblyInstructions: JSON.stringify({
+        steps: {
+          ':original': { robot: '/upload/handle' },
+          ['__proto__']: { robot: '/transloadit/store', use: ':original' },
+        },
+      }),
+      fatal: 'warning',
+    })
+    expect(result.success).toBe(true)
+    expect(result.issues).toEqual([])
+  })
+
+  it('stops auto-fixes when the normalized document exceeds its work limit', async () => {
+    const assemblyInstructions = `{"steps":{
+":original":{"robot":"/upload/handle"},
+"resize":{"robot":"/image/resize","width":10},
+"stored":{"robot":"/transloadit/store","use":":original","use":":original"}
+}}`
+    const maxLintBytes = Buffer.byteLength(assemblyInstructions)
+    const parse = vi.spyOn(JSON, 'parse')
+    const { result, oversizedParses } = await lintAssemblyInstructions({
+      assemblyInstructions,
+      maxLintBytes,
+      fix: true,
+    })
+      .then((result) => ({
+        result,
+        oversizedParses: parse.mock.calls.filter(
+          ([source]) => source.includes('"resize"') && Buffer.byteLength(source) > maxLintBytes,
+        ).length,
+      }))
+      .finally(() => parse.mockRestore())
+    expect(oversizedParses).toBe(0)
+    expect(result).toMatchObject({ success: false, workLimitExceeded: true })
+    expect(result.fixedInstructions).toBeUndefined()
+  })
+
   it('accepts document extraction without errors or warnings', async () => {
     const result = await lintAssemblyInstructions({
       assemblyInstructions: {

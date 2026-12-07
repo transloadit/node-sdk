@@ -87,6 +87,25 @@ describe('hosted lint over HTTP', () => {
     })
   })
 
+  it('reports a JSON syntax error for malformed Instructions', async () => {
+    const instructions = '{"steps": {"input": {"robot": "/upload/handle",}}}'
+    const result = await lint(instructions)
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        status: 'error',
+        linting_issues: [
+          {
+            path: 'instructions',
+            severity: 'error',
+            message: 'The Instructions are not valid JSON.',
+          },
+        ],
+      },
+    })
+    expect(result.structuredContent.next_steps).toBeUndefined()
+  })
+
   it.each(['object', 'text'])('returns a limit response for deeply nested %s', async (format) => {
     let nested: unknown = 'example'
     for (let level = 0; level < 33; level += 1) nested = [nested]

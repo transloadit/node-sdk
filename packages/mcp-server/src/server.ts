@@ -44,7 +44,7 @@ import {
   searchTransloaditDocs,
 } from './docs.ts'
 import { buildBearerChallenge, extractBearerToken } from './http-helpers.ts'
-import { hostedLintInputFitsBudget, maxHostedLintBytes } from './lint-limits.ts'
+import { hostedLintInputError, maxHostedLintBytes } from './lint-limits.ts'
 import { buildRedactor, getDiagnosticsLogger } from './logger.ts'
 import { assertServerOptions } from './options.ts'
 import { mirrorSecuritySchemes } from './tool-list.ts'
@@ -442,7 +442,9 @@ const hostedLintDiagnosticBudget = {
     Buffer.byteLength(JSON.stringify(toLintIssue(issue))),
 }
 
-const hostedLintLimitResponse = () =>
+const hostedLintErrorResponse = (
+  message = 'The Instructions exceed the hosted lint size or complexity limit.',
+) =>
   buildToolResponse(
     {
       status: 'error',
@@ -450,8 +452,8 @@ const hostedLintLimitResponse = () =>
         {
           path: 'instructions',
           severity: 'error',
-          message: 'The Instructions exceed the hosted lint size or complexity limit.',
-          hint: 'Lint larger or more complex Instructions locally with the Transloadit CLI.',
+          message,
+          hint: 'For full lint diagnostics, use the Transloadit CLI.',
         },
       ],
     },
@@ -1496,7 +1498,8 @@ export const createTransloaditMcpServer = (
     lintAssemblyOutputSchema,
     async ({ instructions, strict, return_fixed }) => {
       const hosted = authMode === 'hosted'
-      if (hosted && !hostedLintInputFitsBudget(instructions)) return hostedLintLimitResponse()
+      const inputError = hosted ? hostedLintInputError(instructions) : undefined
+      if (inputError) return hostedLintErrorResponse(inputError)
 
       const client = createLintClient(options)
       const assemblyInstructions =
@@ -1512,11 +1515,21 @@ export const createTransloaditMcpServer = (
             }
           : {}),
       })
-      if (result.workLimitExceeded) return hostedLintLimitResponse()
+      if (result.workLimitExceeded) return hostedLintErrorResponse()
+
+      const lintingIssues = result.issues.map(toLintIssue)
+      if (result.diagnosticsTruncated && lintingIssues.length === 0) {
+        lintingIssues.push({
+          path: 'instructions',
+          severity: result.success ? 'warning' : 'error',
+          message: 'Lint diagnostics exceed the response size limit.',
+          hint: 'Lint locally with the Transloadit CLI to view the complete diagnostics.',
+        })
+      }
 
       const payload: Record<string, unknown> = {
         status: result.success ? 'ok' : 'error',
-        linting_issues: result.issues.map(toLintIssue),
+        linting_issues: lintingIssues,
       }
       if (result.diagnosticsTruncated) payload.linting_issues_truncated = true
 
