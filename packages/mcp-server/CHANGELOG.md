@@ -1,5 +1,18 @@
 # @transloadit/mcp-server
 
+## 0.10.0
+
+### Minor Changes
+
+- c1f0326: Return a clear limit response when Assembly Instructions are too large or complex for hosted linting. Hosted lint responses indicate when diagnostics have been shortened.
+
+  Hosted HTTP batches support up to eight messages and one lint call per batch.
+
+### Patch Changes
+
+- Updated dependencies [c1f0326]
+  - @transloadit/node@6.13.0
+
 ## 0.9.3
 
 ### Patch Changes

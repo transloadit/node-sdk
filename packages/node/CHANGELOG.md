@@ -1,5 +1,13 @@
 # @transloadit/node
 
+## 6.13.0
+
+### Minor Changes
+
+- c1f0326: Apply automatic Assembly Instructions fixes together to reduce repeated parsing and validation of large documents.
+
+  Add optional `maxLintBytes` and `diagnosticBudget` limits for callers embedding the lint tool.
+
 ## 6.12.0
 
 ### Minor Changes
