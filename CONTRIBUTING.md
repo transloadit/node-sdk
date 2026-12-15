@@ -277,29 +277,36 @@ Notes:
 
 ### Publishing `@transloadit/mcp-server` to the MCP Registry
 
-npm publication does not update the [MCP Registry](https://registry.modelcontextprotocol.io)
-entry; a maintainer publishes it after each `@transloadit/mcp-server` release.
+When Changesets publishes `@transloadit/mcp-server` to npm, the **Release** workflow updates
+`io.github.transloadit/mcp-server` in the [MCP Registry](https://registry.modelcontextprotocol.io).
+The package’s npm `postpublish` hook signals a new release, so restoring a missing Git tag
+alone doesn't trigger publication. The registry job skips an existing version. For a missing
+version, it waits for npm to serve it, validates `packages/mcp-server/server.json` and publishes with
+[GitHub Actions OIDC](https://modelcontextprotocol.io/registry/github-actions).
 
-1. The Version Packages PR runs `scripts/sync-mcp-server-json.ts` after `changeset version`, so
-   `packages/mcp-server/server.json` already names the released version in its top-level `version`
-   and in the npm package entry. A unit test fails if `server.json` and
-   `packages/mcp-server/package.json` disagree. If you ever bump by hand, run
-   `node scripts/sync-mcp-server-json.ts`, which keeps the file's formatting.
-2. Once npm serves the new version, validate and publish from the package directory (the publisher
-   reads `server.json` from the current directory):
+If npm already serves the version on `main`, you can backfill or retry its registry entry.
+Choose **Actions → Release → Run workflow** on `main` or run `gh workflow run release.yml --ref main`.
+This runs only the registry job.
+Verify the [registry listing](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.transloadit%2Fmcp-server/versions/latest)
+after it succeeds.
 
-   ```sh
-   cd packages/mcp-server
-   mcp-publisher validate server.json
-   mcp-publisher login github --token "$(gh auth token)"
-   mcp-publisher publish
-   ```
+The Version Packages PR runs `scripts/sync-mcp-server-json.ts` after `changeset version` to sync
+both the top-level version and the npm package entry. A unit test checks both against
+`packages/mcp-server/package.json`. If you bump by hand, run `node scripts/sync-mcp-server-json.ts`.
 
-3. Verify the listing:
+If Actions is unavailable, a Transloadit organization **Owner** can publish from the released
+commit with a classic GitHub PAT scoped to `read:org`. The interactive login and GitHub CLI
+OAuth tokens cannot grant the [organization namespace](https://modelcontextprotocol.io/registry/authentication).
+Supply the PAT through `MCP_GITHUB_TOKEN` and use the `mcp-publisher` version pinned in
+[`release.yml`](.github/workflows/release.yml).
 
-   ```sh
-   curl "https://registry.modelcontextprotocol.io/v0/servers?search=transloadit&version=latest"
-   ```
+```sh
+cd packages/mcp-server
+mcp-publisher wait-for-npm server.json
+mcp-publisher validate server.json
+mcp-publisher login github --token "${MCP_GITHUB_TOKEN:?Set MCP_GITHUB_TOKEN first}"
+mcp-publisher publish --skip-existing
+```
 
 The hosted endpoint at `https://api2.transloadit.com/mcp` runs the version API2 depends on, so
 bump `@transloadit/mcp-server` in API2 to ship a release there. Directories pick changes up
