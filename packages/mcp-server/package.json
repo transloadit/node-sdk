@@ -59,7 +59,8 @@
     "test:e2e": "yarn --cwd ../.. tsc:utils && yarn --cwd ../.. tsc:node && yarn --cwd ../.. tsc:zod && ../../node_modules/.bin/vitest run ./test/e2e",
     "test:visual": "playwright test",
     "check": "yarn lint:ts && yarn test:unit",
-    "prepack": "yarn build"
+    "prepack": "yarn build",
+    "postpublish": "node ../../scripts/record-mcp-publish.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

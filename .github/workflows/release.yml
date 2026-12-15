@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -14,7 +15,12 @@ concurrency:
 jobs:
   release:
     name: Changesets release
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    outputs:
+      # The MCP npm postpublish hook sets this. Changesets' publishedPackages also includes
+      # missing Git tags restored by the separate changeset tag pass.
+      mcp_published: ${{ steps.changesets.outputs.mcp_published }}
     permissions:
       contents: write
       pull-requests: write
@@ -40,6 +46,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d
+        id: changesets
         if: steps.release_state.outputs.proceed == 'true'
         with:
           version: corepack yarn changeset:version:release
@@ -49,3 +56,47 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
           TRANSLOADIT_PUBLISH_PREBUILT_NODE: "true"
+
+  mcp-registry:
+    name: Publish to the MCP Registry
+    needs: release
+    # Dispatch skips Changesets. On pushes, npm can accept MCP before another package or
+    # tagging fails. A retry won't run the MCP postpublish hook again.
+    if: >-
+      github.repository == 'transloadit/node-sdk' && github.ref == 'refs/heads/main' &&
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' || needs.release.outputs.mcp_published == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.13.1'
+      - name: Check the exact server version
+        id: registry
+        run: node scripts/check-mcp-registry.ts
+      - name: Install verified mcp-publisher
+        if: steps.registry.outputs.publish == 'true'
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: v1.8.33
+          SHA256: 826bc9bcb14468966d32860c3009b1f47457ada2a07315d33e7a48efebb423d2
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSLo "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/$VERSION/$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar xzf "$archive" mcp-publisher
+      - name: Validate and publish with GitHub OIDC
+        if: steps.registry.outputs.publish == 'true'
+        working-directory: packages/mcp-server
+        run: |
+          "$RUNNER_TEMP/mcp-publisher" wait-for-npm server.json
+          "$RUNNER_TEMP/mcp-publisher" validate server.json
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish --skip-existing
