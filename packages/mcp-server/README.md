@@ -40,9 +40,13 @@ registers itself with API2 and opens the consent page.
 
 ### ChatGPT
 
-Settings → Apps & Connectors → Advanced → Developer mode → Create, then enter the URL above with
-authentication set to OAuth. Files you attach in the chat are handed to
+Open [Transloadit in ChatGPT's plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6acdfcb901d88191a8415abdcfc37187),
+click Install plugin and approve the consent page. Files you attach in the chat are handed to
 `transloadit_create_assembly` as `attachments`; results render in the Assembly result widget.
+
+To connect by URL instead (for example to test a change before OpenAI picks it up), use Settings →
+Apps & Connectors → Advanced → Developer mode → Create, then enter the URL above with
+authentication set to OAuth.
 
 The plugin manifest for the ChatGPT and Codex catalog (`plugin.json`, `mcp.json` and the
 `.codex-plugin/plugin.json` fallback) lives in this package directory. It points at the hosted
