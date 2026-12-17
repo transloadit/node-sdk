@@ -1,6 +1,6 @@
 {
   "name": "@transloadit/viewer",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Responsive images, media and document previews for Transloadit Storage and Smart CDN",
   "type": "module",
   "license": "MIT",

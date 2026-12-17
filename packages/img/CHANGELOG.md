@@ -1,5 +1,12 @@
 # @transloadit/viewer
 
+## 0.5.3
+
+### Patch Changes
+
+- 53032c2: Keep the host dialog open when Escape is pressed immediately after expanding the PDF reader or opening More actions. A second Escape can dismiss the host once the reader is inline and its menu is closed.
+- 39cd705: Install the current Viewer release with `npm install @transloadit/viewer`. New releases now use the default npm tag, `latest`.
+
 ## 0.5.2
 
 ### Patch Changes
