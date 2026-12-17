@@ -2,8 +2,8 @@
 
 **Alpha — API may change.** The `/react` and `/server` entries require Viewer 0.0.3 or newer (0.0.2 includes only
 the Next.js adapter). Requires a matching API2 deployment with the pinned Storage
-Built-ins. Install `@transloadit/viewer@alpha` alongside React 19. Receipts come from your
-authenticated data layer; credentials stay in your server route.
+Built-ins. Install `@transloadit/viewer@0.5.2` with `--save-exact` alongside React 19.
+Receipts come from your authenticated data layer. Keep credentials in your server route.
 The optional `/react/preview` entry requires **0.0.6+**. The `/react/video` entry requires
 **0.0.8+**; see [private video playback](#private-video-playback).
 The `/react/viewer` and `/documents` entries require **0.2.0+**. The document hook, PDF.js mode, and stylesheet described below are introduced in **0.3.0**.

@@ -22,7 +22,7 @@ not own album membership, routing or gallery order.
 For a public image in plain JavaScript, install the packages you import directly:
 
 ```bash
-npm install --save-exact @transloadit/viewer@0.1.0 @transloadit/utils@4.11.0
+npm install --save-exact @transloadit/viewer@0.5.2 @transloadit/utils@4.12.0
 ```
 
 Use a canonical image receipt returned by your upload or read from your application's trusted
