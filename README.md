@@ -17,7 +17,7 @@ Monorepo for Transloadit SDKs, shared packages, and the MCP server.
 
 ## Packages
 
-- `@transloadit/viewer` — Alpha for [responsive images](packages/img/README.md), media playback
+- `@transloadit/viewer` — [Responsive images](packages/img/README.md), media playback
   and [document previews](packages/img/README.md#documents).
 - `@transloadit/node` — Node.js SDK + CLI. See `packages/node/README.md`.
 - `transloadit` — Stable unscoped package (built from `@transloadit/node`).

@@ -1,6 +1,6 @@
 # `@transloadit/viewer`
 
-**Alpha — API may change between releases. Pin the exact version in production.**
+**The API may change before 1.0. Pin the exact version in production.**
 
 Viewer renders responsive images directly from Smart CDN (`<workspace>.tlcdn.com`), bypassing
 the Next.js image optimizer. It also previews media and documents in React.
@@ -23,8 +23,6 @@ npm install --save-dev --save-exact @transloadit/node@6.13.0
 
 Keep your project's package manager and lockfile: Yarn uses `yarn add --exact` and
 `yarn add --dev --exact`; pnpm uses `pnpm add --save-exact` and `pnpm add --save-dev --save-exact`.
-A bare Viewer install currently selects the image-only release tagged `latest`.
-To try a newer alpha, install `@transloadit/viewer@alpha` with `--save-exact` and test it before updating.
 Storage needs a matching API2 deployment; [existing HTTP/S3 assets](#existing-http-or-s3-assets) do not.
 
 Run beside `package.json`. Start with `auth login` even without an account: choose Sign up in the

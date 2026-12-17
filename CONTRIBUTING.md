@@ -170,7 +170,7 @@ classes, `.shape` and parse-time defaults, follow the API rather than SemVer.
   type break still ships in a minor.
 - SDK majors are batched: deprecate in a minor, collect removals in one tracking issue, and remove
   them together in the next major.
-- Pre-1.0 packages (`@transloadit/mcp-server`, `@transloadit/notify-url-relay` and the alpha
+- Pre-1.0 packages (`@transloadit/mcp-server`, `@transloadit/notify-url-relay` and
   `@transloadit/viewer`) use a minor for breaking changes and a patch for everything else. Contract
   syncs are patches there unless their tools, CLI or exports change.
 
@@ -253,23 +253,14 @@ Changelog guidance:
 Manual fallback (maintainers only):
 
 - On the generated version PR's merged commit: `corepack yarn release:publish`.
-- This publishes Viewer with its explicit `alpha` tag, then uses `changeset publish --no-git-tag`
-  for the remaining packages and one `changeset tag` pass for release discovery. After npm accepts
-  Viewer, the script waits up to ten minutes for registry visibility before handing off to
-  Changesets. Lookup failures stop the release; a timeout does not trigger another publication.
-  Check registry visibility before retrying the workflow on the same commit. Duplicate tag
-  announcements make the release action try to create the same GitHub release twice. Retries do not
-  republish an existing version.
+- Changesets publishes all packages with `changeset publish --no-git-tag`. A separate
+  `changeset tag` pass announces each Git tag once so the release action creates one GitHub
+  release per package version.
 
 Notes:
 
 - CI publishing requires npm trusted publishing (OIDC) configured for this repo.
-- Scoped packages publish to `latest`, except `@transloadit/viewer`, which is an alpha and uses
-  `alpha`. Its `publishConfig.tag` alone is insufficient because Changesets passes `--tag latest`.
-- Mark the Viewer GitHub release as a prerelease and verify the npm tags after publishing. On first
-  publication, npm also assigned `latest` and rejected its removal with HTTP 400 (also reported in
-  [npm/cli#8490](https://github.com/npm/cli/issues/8490)). Do not claim alpha-only registry tagging:
-  keep the package description, README and GitHub release explicit about alpha stability.
+- Scoped packages, including `@transloadit/viewer`, publish to `latest`.
 - Viewer prepack uses incremental TypeScript builds, like Utils. Do not recursively clean project
   references there: Changesets can pack dependent packages concurrently.
 - If this was a pre-release, remember to reset the [npm `latest` tag](https://www.npmjs.com/package/transloadit?activeTab=versions) to the previous version (replace `x.y.z` with previous version):

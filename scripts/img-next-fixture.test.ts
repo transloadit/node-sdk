@@ -81,7 +81,6 @@ test('scaffold helpers load in a cold checkout without built workspace packages'
 
 interface PackageManifest {
   version: string
-  description?: string
   engines?: { node?: string }
   files?: string[]
   dependencies?: Record<string, string>
@@ -90,18 +89,15 @@ interface PackageManifest {
   publishConfig?: { access?: string; tag?: string }
 }
 
-test('Viewer alpha is publishable with explicit release metadata and registry dependencies', async () => {
+test('Viewer uses the default npm tag, public access and registry dependencies', async () => {
   const manifest = await readManifest(resolve(import.meta.dirname, '../packages/img/package.json'))
   expect(manifest.private).not.toBe(true)
-  expect(manifest.description).toMatch(/\balpha\b/i)
-  expect(manifest.publishConfig).toEqual({ access: 'public', tag: 'alpha' })
+  expect(manifest.publishConfig).toEqual({ access: 'public' })
   // The installed catalog determines the template IDs and must match Viewer's build.
   const utils = await readManifest(resolve(import.meta.dirname, '../packages/utils/package.json'))
   expect(manifest.dependencies?.['@transloadit/utils']).toBe(utils.version)
   const readme = await readFile(resolve(import.meta.dirname, '../packages/img/README.md'), 'utf8')
-  expect(readme).toContain('Alpha')
   expect(readme).toContain('API may change')
-  expect(readme).toContain('@transloadit/viewer@alpha')
   expect(readme).toContain('matching API2 deployment')
   expect(readme).not.toContain('Unpublished dogfood')
 })
@@ -368,7 +364,7 @@ test.each([
   expect(source).toContain('as HEAD')
 })
 
-test('documents the pinned alpha pipeline, public cache policy and combined credential contract', async () => {
+test('documents the pinned Storage preview pipeline, public cache policy and combined credential contract', async () => {
   const readme = await imageDocumentation()
   expect(readme).toContain('builtin/storage-preview@0.0.4')
   expect(readme).toContain('fallbackBackground')
@@ -451,7 +447,6 @@ test('answers stranger signup and delivery setup questions without a private-doc
     'utf8',
   )
   const quickstart = readme.slice(readme.indexOf('## Quickstart'), readme.indexOf('## Responsive'))
-  expect(quickstart).toContain('@transloadit/viewer@alpha')
   expect(quickstart).toContain('matching API2 deployment')
   expect(quickstart).toContain('pnpm add')
   expect(quickstart).toContain('yarn add')

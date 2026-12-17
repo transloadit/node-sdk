@@ -1,8 +1,8 @@
 # Dynamic receipts in React
 
-**Alpha — API may change.** The `/react` and `/server` entries require Viewer 0.0.3 or newer (0.0.2 includes only
-the Next.js adapter). Requires a matching API2 deployment with the pinned Storage
-Built-ins. Install `@transloadit/viewer@0.5.2` with `--save-exact` alongside React 19.
+Install `@transloadit/viewer@0.5.2` with `--save-exact` alongside React 19. The `/react` and
+`/server` entries require Viewer 0.0.3 or newer. Storage requires a matching API2 deployment
+with the pinned Built-ins.
 Receipts come from your authenticated data layer. Keep credentials in your server route.
 The optional `/react/preview` entry requires **0.0.6+**. The `/react/video` entry requires
 **0.0.8+**; see [private video playback](#private-video-playback).
@@ -313,11 +313,9 @@ and its ThumbHash must already be authorized before either component renders.
 URL state, gallery ordering, album membership, and video controls remain application concerns.
 These components do not introduce a router or an album data model.
 
-### Testing the preview entry before release
+### Testing local changes to the preview entry
 
-Viewer 0.0.5 and earlier do not export `/react/preview`. Until a release containing this entry is
-published, installing `@alpha` alone is not a way to test this PR. In an existing Node SDK checkout
-on the preview PR's head, build and pack the package:
+To try unreleased changes, build and pack Viewer from your Node SDK checkout.
 
 ```bash
 yarn install --immutable

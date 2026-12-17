@@ -1,12 +1,11 @@
 {
   "name": "@transloadit/viewer",
   "version": "0.5.2",
-  "description": "Alpha: native responsive images from Transloadit Storage and Smart CDN Templates",
+  "description": "Responsive images, media and document previews for Transloadit Storage and Smart CDN",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
-    "access": "public",
-    "tag": "alpha"
+    "access": "public"
   },
   "repository": {
     "type": "git",
