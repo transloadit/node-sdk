@@ -101,6 +101,12 @@ function clampPage(value: number | undefined, count?: number): number {
   )
 }
 
+function isFullscreen(element: HTMLElement): boolean {
+  // The document reports the shadow host when the fullscreen reader is inside a shadow tree.
+  const root = element.getRootNode()
+  return (root instanceof ShadowRoot ? root : document).fullscreenElement === element
+}
+
 const iconPaths = {
   previous: 'm14 5-7 7 7 7',
   next: 'm10 5 7 7-7 7',
@@ -190,6 +196,7 @@ export function PdfReader({
   const beforeFullscreen = useRef<{
     zoom: PdfZoom
     steps: typeof stepOrigin
+    native: boolean
     requested?: PdfZoom
   }>(undefined)
   // A controlled host can echo our step or supply a new starting scale of its own.
@@ -469,7 +476,7 @@ export function PdfReader({
   const touch = useRef<{ x: number; y: number } | undefined>(undefined)
   useLayoutEffect(() => {
     const element = reader.current
-    if (!expanded || !element || document.fullscreenElement === element) return
+    if (!expanded || !element || isFullscreen(element)) return
     // A top-layer popover is nonmodal. Keep keyboard and assistive focus within its reader.
     const siblings: HTMLElement[] = []
     for (let child: HTMLElement = element; child.parentElement; child = child.parentElement) {
@@ -487,7 +494,7 @@ export function PdfReader({
   }, [expanded])
 
   const leave = useCallback(() => {
-    if (reader.current && document.fullscreenElement === reader.current) {
+    if (reader.current && isFullscreen(reader.current)) {
       // Restore focus on fullscreenchange, once the host is interactive again.
       void document.exitFullscreen().catch(() => {})
       return
@@ -507,15 +514,25 @@ export function PdfReader({
     setExpanded(false)
     expand.current?.focus({ preventScroll: true })
   }, [controlledZoom, onZoomChange, zoom])
-  useEffect(() => {
-    if (!expanded && !menu) return
+  // An inline host callback can change during a tap or a pending fullscreen request.
+  const leaveRef = useRef(leave)
+  // A host dialog may also handle Escape. Native fullscreen and popovers can open before
+  // React commits the expanded controls, so listen across that transition too.
+  useLayoutEffect(() => {
+    leaveRef.current = leave
+    const element = reader.current
+    if (!element) return
     const onChange = (): void => {
-      if (expanded && !document.fullscreenElement) leave()
+      // When a fullscreen reader is detached, the browser targets the document instead.
+      if (beforeFullscreen.current?.native && !isFullscreen(element)) leave()
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      if (!expanded && !(event.target instanceof Node && reader.current?.contains(event.target)))
-        return
+      if (event.key !== 'Escape' || (!menu && !beforeFullscreen.current)) return
+      // Safari can leave focus on the host or body after a pointer opens More actions.
+      if (!expanded && event.target !== document.body) {
+        const host = element.closest('dialog, [role="dialog"]') ?? element
+        if (!event.composedPath().includes(host)) return
+      }
       event.preventDefault()
       event.stopPropagation()
       if (menu) {
@@ -533,23 +550,32 @@ export function PdfReader({
   const enter = useCallback(async (): Promise<void> => {
     const element = reader.current
     if (!element || beforeFullscreen.current) return
-    beforeFullscreen.current = { zoom, steps: stepOrigin }
-    const fallback = (): void => {
-      if (element.showPopover) {
-        element.popover = 'manual'
-        element.showPopover()
-      }
-    }
+    const snapshot = { zoom, steps: stepOrigin, native: false }
+    beforeFullscreen.current = snapshot
     if (element.requestFullscreen) {
       try {
         await element.requestFullscreen()
+        snapshot.native = true
       } catch {
-        if (element.isConnected) fallback()
+        // A host can disallow native fullscreen even when the API is present.
       }
-    } else fallback()
+    }
+    // Escape can cancel a pending request. Never reopen the reader on a late result.
+    if (beforeFullscreen.current !== snapshot) {
+      if (!beforeFullscreen.current && snapshot.native && isFullscreen(element)) leaveRef.current()
+      return
+    }
     if (!element.isConnected) {
       beforeFullscreen.current = undefined
       return
+    }
+    if (snapshot.native && !isFullscreen(element)) {
+      leaveRef.current()
+      return
+    }
+    if (!snapshot.native && element.showPopover) {
+      element.popover = 'manual'
+      element.showPopover()
     }
     setExpanded(true)
     expand.current?.focus({ preventScroll: true })

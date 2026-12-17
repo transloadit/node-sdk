@@ -740,6 +740,166 @@ for (const fallback of [false, true]) {
   })
 }
 
+for (const mode of ['expanded controls', 'popover', 'More actions', 'pending request']) {
+  test(`immediate Escape stays in the PDF reader (${mode})`, async ({ page }) => {
+    await page.goto('/?lightbox')
+    const dialog = page.getByRole('dialog', { name: 'Album preview' })
+    const reader = dialog.getByRole('region', { name: 'Exhibition schedule' })
+    const slide = reader.getByRole('img', { name: 'PDF page 1' })
+    await expect(slide).toBeVisible()
+    const trigger =
+      mode === 'More actions'
+        ? reader.getByRole('button', { name: 'More actions', expanded: false })
+        : reader.getByRole('button', { name: 'Expand reader', pressed: false })
+
+    // Some browsers leave focus on the host when a button is clicked.
+    await dialog.focus()
+    // A round trip to Playwright would give a passive effect time to install the listener.
+    await trigger.evaluate((button, mode) => {
+      if (!(button instanceof HTMLButtonElement)) throw new Error('Expected a toolbar button')
+      const reader = button.closest('section')
+      if (!reader) throw new Error('Missing PDF reader')
+      const pressEscape = (): void => {
+        const target = mode === 'More actions' ? document.activeElement : button
+        if (!target) throw new Error('Missing keyboard target')
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        )
+      }
+      const fallback = mode === 'popover'
+      if (fallback || mode === 'pending request')
+        reader.requestFullscreen = () => Promise.reject(new TypeError('Fullscreen denied'))
+      if (mode === 'pending request') {
+        button.click()
+        pressEscape()
+        return
+      }
+      const attribute = mode === 'More actions' ? 'aria-expanded' : 'aria-pressed'
+      return new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          const open = fallback
+            ? reader.matches(':popover-open')
+            : button.getAttribute(attribute) === 'true'
+          if (!open) return
+          observer.disconnect()
+          pressEscape()
+          resolve()
+        })
+        observer.observe(fallback ? reader : button, {
+          attributeFilter: [fallback ? 'popover' : attribute],
+        })
+        button.click()
+      })
+    }, mode)
+
+    await expect(trigger).toBeFocused()
+    await expect(slide).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Open PDF' })).toBeVisible()
+  })
+}
+
+for (const timing of ['before entry', 'at entry', 'browser exit']) {
+  test(`immediate Escape during native fullscreen (${timing})`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Desktop fullscreen API')
+    await page.goto('/?lightbox')
+    const dialog = page.getByRole('dialog', { name: 'Album preview' })
+    await expect(dialog.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+    const expand = dialog.getByRole('button', { name: 'Expand reader', pressed: false })
+    await expand.evaluate((button, timing) => {
+      const reader = button.closest('section')
+      if (!reader || !(button instanceof HTMLButtonElement)) throw new Error('Missing reader')
+      const request = reader.requestFullscreen.bind(reader)
+      const pressEscape = (): void => {
+        button.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        )
+      }
+      let entry: Promise<void> | undefined
+      reader.requestFullscreen = () => {
+        entry = request().then(async () => {
+          if (document.fullscreenElement !== reader) throw new Error('Expected native fullscreen')
+          if (timing === 'at entry') pressEscape()
+          // Browsers can consume Escape themselves without dispatching a keydown.
+          if (timing === 'browser exit') await document.exitFullscreen()
+        })
+        return entry
+      }
+      button.click()
+      if (!entry) throw new Error('Expected a fullscreen request')
+      if (timing === 'before entry') pressEscape()
+      return entry
+    }, timing)
+    await expect.poll(() => page.evaluate(() => !document.fullscreenElement)).toBe(true)
+    await expect(expand).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Open PDF' })).toBeVisible()
+  })
+}
+
+test('fullscreen entry and exit follow the reader inside a shadow root', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Desktop fullscreen API')
+  await page.goto('/?lightbox')
+  const dialog = page.getByRole('dialog', { name: 'Album preview' })
+  await expect(dialog.getByRole('img', { name: 'PDF page 1' })).toBeVisible()
+  await dialog.evaluate((element) => {
+    const root = element.parentElement
+    if (!root) throw new Error('Missing host root')
+    const host = document.createElement('div')
+    document.body.append(host)
+    host.attachShadow({ mode: 'open' }).append(root)
+  })
+  const expand = dialog.getByRole('button', { name: 'Expand reader' })
+  await expand.click()
+  await expect(dialog.getByRole('button', { name: 'Exit fullscreen' })).toBeFocused()
+  await page.evaluate(() => document.exitFullscreen())
+  await expect(expand).toBeFocused()
+})
+
+test('a pending request lets an unrelated dialog handle Escape', async ({ page }) => {
+  await page.goto('/')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.evaluate((element) => {
+    element.requestFullscreen = () => new Promise(() => {})
+  })
+  await reader.getByRole('button', { name: 'Expand reader' }).click()
+  await page.evaluate(() => {
+    const dialog = document.createElement('dialog')
+    dialog.textContent = 'Other dialog'
+    document.body.append(dialog)
+    dialog.showModal()
+  })
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('detaching a fullscreen reader releases Escape to the host', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Desktop fullscreen API')
+  await page.goto('/?lightbox')
+  const dialog = page.getByRole('dialog', { name: 'Album preview' })
+  const expand = dialog.getByRole('button', { name: 'Expand reader' })
+  await expand.click()
+  await expect(dialog.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible()
+  await dialog.evaluate(async (element) => {
+    const parent = element.parentElement
+    if (!parent || !document.fullscreenElement) throw new Error('Expected native fullscreen')
+    const exited = new Promise((resolve) =>
+      document.addEventListener('fullscreenchange', resolve, { once: true }),
+    )
+    element.remove()
+    await exited
+    parent.append(element)
+  })
+  await expect(expand).toBeVisible()
+  await expand.focus()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Open PDF' })).toBeVisible()
+})
+
 test('a fullscreen request resolving after detachment leaves the reader collapsed', async ({
   page,
 }) => {
@@ -1576,6 +1736,19 @@ test('a page tap dismisses More actions and preserves the inline reader', async 
   await page.clock.runFor(500)
   await expect(more).toHaveAttribute('aria-expanded', 'false')
   await expect(reader.getByRole('button', { name: 'Expand reader' })).toBeVisible()
+})
+
+test('a host rerender preserves a pending touch tap', async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, 'Touch gesture')
+  await page.goto('/?tap')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img')).toBeVisible()
+  await page.clock.install()
+  await reader.tap({ position: { x: 22, y: 110 } })
+  // Change unrelated host state without a second pointer gesture.
+  await page.getByRole('button', { name: 'Rotate URL' }).dispatchEvent('click')
+  await page.clock.runFor(500)
+  await expect(reader.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible()
 })
 
 test('a touch double tap leaves the reader inline', async ({ page, hasTouch }) => {

@@ -81,6 +81,9 @@ function Fixture() {
       <dialog
         open
         aria-label="Album preview"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setOpen(false)
+        }}
         style={{
           position: 'fixed',
           inset: '0 0 auto',
@@ -191,6 +194,7 @@ function Fixture() {
         initialPage={Number(params.get('start')) || undefined}
         page={params.has('controlled') ? currentPage : undefined}
         onPageChange={setCurrentPage}
+        onZoomChange={params.has('tap') ? (value) => setZoom(value) : undefined}
         autoFocus={params.has('focus')}
         expandOnPageTap={params.has('tap')}
         filename="slides.pdf"
