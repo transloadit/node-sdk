@@ -179,8 +179,8 @@ Follow the [Viewer Quickstart](https://github.com/transloadit/node-sdk/blob/main
 to install `@transloadit/viewer`. In a Next.js 16.3.3+ App Router project with Storage enabled, run:
 
 ```bash
-npx @transloadit/node@6.9.0 auth login
-npx @transloadit/node@6.9.0 storage store ./hero.jpg website/hero.jpg --public --hashed
+npx @transloadit/node@6.13.0 auth login
+npx @transloadit/node@6.13.0 storage store ./hero.jpg website/hero.jpg --public --hashed
 npm run dev
 ```
 
@@ -1673,6 +1673,8 @@ originals download rather than execute inline; image/video/audio remain inline-c
 URLs require API2's `public-serve@0.0.3` / `public-preview@0.0.4` deployment before adoption.
 Do not put private receipts or placeholder pixels in public catalogs. Unpublishing cannot recall
 bytes already cached by a browser or CDN. Keep source originals and license/attribution records.
+
+<a name="store-an-image"></a>
 
 ### Image receipts
 

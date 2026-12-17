@@ -2,9 +2,11 @@
 
 **The API may change before 1.0. Pin the exact version in production.**
 
-Native responsive images from Smart CDN (`<workspace>.tlcdn.com`); bytes bypass Next's optimizer.
+Viewer renders responsive images directly from Smart CDN (`<workspace>.tlcdn.com`), bypassing
+the Next.js image optimizer. It also previews media and documents in React.
 
 - **Build-time Next images:** use the catalog Quickstart below.
+- [**Document previews**](#documents) for PDFs, plain text, Markdown and RTF.
 - **Live uploads, gallery previews and private video:** [React receipts](docs/react-storage.md) (video requires 0.0.8+).
 - **Plain JavaScript or another framework:** [framework-neutral core](docs/reference.md#framework-neutral-core).
 - **HTTP/S3 assets:** use a [restricted Template](#existing-http-or-s3-assets).
@@ -16,7 +18,7 @@ Install the tested versions in your existing app:
 
 ```bash
 npm install --save-exact @transloadit/viewer@0.5.2
-npm install --save-dev --save-exact @transloadit/node@6.9.0
+npm install --save-dev --save-exact @transloadit/node@6.13.0
 ```
 
 Keep your project's package manager and lockfile: Yarn uses `yarn add --exact` and
@@ -29,8 +31,8 @@ browser it opens, create a free workspace, and approve the CLI. For `./hero.jpg`
 Prefer `--hashed` for images you will replace; use the printed JSX path with its immutable filename.
 
 ```bash
-npx @transloadit/node@6.9.0 auth login
-npx @transloadit/node@6.9.0 storage store ./hero.jpg website/hero.jpg --public --hashed
+npx @transloadit/node@6.13.0 auth login
+npx @transloadit/node@6.13.0 storage store ./hero.jpg website/hero.jpg --public --hashed
 ```
 
 `--public` publishes the directory recursively, including future uploads. In `next.config.ts`:
@@ -54,6 +56,26 @@ export default function Page() {
 
 Run `npm run dev` and open `/`. Commit `transloadit.images.json` and `transloadit-images.d.ts`, then deploy.
 Public images need no app secrets. The required plugin bundles the catalog, with no runtime lookup.
+
+## Documents
+
+In an app with `react` and `react-dom` 19, run `npm install --save-exact @transloadit/viewer@0.5.2`.
+The PDF.js reader and `useDocumentPreview` require Viewer **0.3.0 or later**. Your app authorizes
+access to each file. Import the [default document styles](docs/react-storage.md#document-styles)
+and the React components and hooks you use.
+
+```tsx
+import '@transloadit/viewer/viewer.css'
+import { useDocumentPreview, Viewer } from '@transloadit/viewer/react/viewer'
+```
+
+- **PDF** — Use `<Viewer kind="pdf" mode="pdfjs" src={url} title="Report" />` with an authorized
+  URL from a separate origin that allows CORS. [Serve the worker and its assets](docs/react-storage.md#pdf-pages-on-phones)
+  from your app’s origin.
+- **Plain text, Markdown and RTF** — [Read the file with `useDocumentPreview`](docs/react-storage.md#choosing-and-opening-a-document)
+  and pass `bytes`, `mime` and `truncated` from the hook to `Viewer` alongside a `title`.
+  Use `kind="document"` and set `format` to `"text"`, `"markdown"` or `"rtf"`.
+- **Office** — Convert Word, Excel or PowerPoint files to PDF before passing them to Viewer.
 
 ## Responsive
 
