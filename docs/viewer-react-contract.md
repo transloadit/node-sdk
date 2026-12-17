@@ -1,6 +1,6 @@
 # Dynamic Storage Viewer contract
 
-Implementation contract for the SDK and Convex integration. Viewer remains alpha.
+Implementation contract for the SDK and Convex integration.
 
 ```tsx
 import { Image, getStorageAssetHref } from '@transloadit/viewer/react'
@@ -104,7 +104,7 @@ engine checks the browser-delivered attachment header, exact bytes, and decoded 
 Release requires real Convex ingestion/session/membership/action/browser proof in
 [Convex PR #33](https://github.com/transloadit/convex/pull/33), green SDK CI and maintainer review
 of [SDK PR #518](https://github.com/transloadit/node-sdk/pull/518), then the normal Version
-Packages and alpha publication workflow. The completed Content/local security proof is distinct
+Packages and npm publication workflow. The completed Content/local security proof is distinct
 from those application and release gates. Kevin subsequently approved the coordinated release
 and bounded cleanup; see [the follow-up checklist](./prompts/2026-09-25-viewer-convex-finish.md).
 That approval does not include a production application deployment or another Storage canary.

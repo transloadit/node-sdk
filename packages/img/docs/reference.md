@@ -22,7 +22,7 @@ not own album membership, routing or gallery order.
 For a public image in plain JavaScript, install the packages you import directly:
 
 ```bash
-npm install --save-exact @transloadit/viewer@0.1.0 @transloadit/utils@4.11.0
+npm install --save-exact @transloadit/viewer@0.5.2 @transloadit/utils@4.12.0
 ```
 
 Use a canonical image receipt returned by your upload or read from your application's trusted
@@ -816,8 +816,8 @@ a catalog or prefix is not an authorization decision. `authorize` adds `imageRou
 Private delivery pins `builtin/storage-preview@0.0.4`; public delivery pins
 `builtin/public-preview@0.0.3`, which wraps `builtin/storage-preview@0.0.4`: the public URL pins
 its transformation pipeline version too. These direct-encode Built-ins require the corresponding
-API2 worker/FileInfoReader and uploader rollout before adoption. This alpha replaces the previous
-preview pins rather than adapting older versions; remove old Storage preview overrides when upgrading.
+API2 worker/FileInfoReader and uploader rollout before adoption. Remove overrides for older
+Storage preview Built-ins when upgrading.
 Viewer also accepts the canonical `builtin/file-preview@0.0.4` override with the same asset and
 version IDs. It signs that spelling verbatim, so use the override only after all serving API2
 workers support it.

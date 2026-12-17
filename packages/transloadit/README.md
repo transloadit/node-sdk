@@ -175,9 +175,8 @@ Both prompt commands use the credential resolution above and support these compi
 
 ### Storage images for Next.js
 
-`@transloadit/viewer` is a published alpha. Follow the
-[Viewer Quickstart](https://github.com/transloadit/node-sdk/blob/main/packages/img/README.md)
-to install it. In a Next.js 16.3.3+ App Router project with Storage enabled, run:
+Follow the [Viewer Quickstart](https://github.com/transloadit/node-sdk/blob/main/packages/img/README.md)
+to install `@transloadit/viewer`. In a Next.js 16.3.3+ App Router project with Storage enabled, run:
 
 ```bash
 npx @transloadit/node@6.9.0 auth login

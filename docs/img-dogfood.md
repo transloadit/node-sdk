@@ -5,13 +5,12 @@ Use the [package README](../packages/img/README.md) for the application integrat
 
 ## Consumer release gates
 
-Kevin authorized the first Viewer alpha and the normal SDK release train on September 21.
 Package publication does not deploy API2 or enable Storage. Device login, public Storage delivery
 and safe CLI-key revocation still need the coordinated API2 #9057 and Console rollout.
 Apply the CLI approval-key-identity migration before deploying API2; logout now signs explicit
 `action: 'revoke_auth_key'` intent. Native move responses and `builtin/storage-serve@0.0.3` must
 be available before using those consumer helpers. Existing compatible HTTP/S3 image Templates
-can use Viewer without migrating to Storage. The first Viewer release is an images-only alpha.
+can use Viewer without migrating to Storage.
 Production Bunny checks, independent backup/restore and app-owned access checks remain gates;
 passing the local private-media fixture is not a production deployment claim.
 
@@ -28,7 +27,7 @@ Storage uses relative catalog paths; custom HTTP/S3 Templates accept relative in
 intrinsic dimensions. Their fixed origins and import credentials belong in the Template, not JSX.
 See the package reference's custom Template recipe; the historical canaries below cover Storage.
 
-Use the package README's `alpha` install for released consumers. The local tarball procedure below
+Use the package README’s Quickstart for released versions. The local tarball procedure below
 is for verifying unreleased changes and does not establish registry or production availability.
 
 ## Seed your first image
@@ -43,7 +42,7 @@ credentials require the matching API2 #9057 and Console changes; the older canar
 below predate these additions. Later owned devdock checks verified actual public delivery and
 device login with scripted signed approval. They did not test the Console UI or production Bunny.
 Deploy the matching API2 workers and FileInfoReader daemons before uploaders and this Viewer
-release. Remove overrides for older Storage preview Built-ins; this alpha does not adapt them.
+release. Remove overrides for older Storage preview Built-ins when upgrading.
 
 The server entry point needs the **Node.js runtime**, not Edge: it uses `node:crypto` and `Buffer`.
 The examples use root `app/` and `lib/` directories; adjust their relative imports for `src/app/`.

@@ -1,6 +1,6 @@
 # `@transloadit/viewer`
 
-**Alpha — API may change between releases. Pin the exact version in production.**
+**The API may change before 1.0. Pin the exact version in production.**
 
 Native responsive images from Smart CDN (`<workspace>.tlcdn.com`); bytes bypass Next's optimizer.
 
@@ -15,14 +15,12 @@ Next.js 16.3.3+ App Router, React 19, Node.js runtime.
 Install the tested versions in your existing app:
 
 ```bash
-npm install --save-exact @transloadit/viewer@0.1.0
+npm install --save-exact @transloadit/viewer@0.5.2
 npm install --save-dev --save-exact @transloadit/node@6.9.0
 ```
 
 Keep your project's package manager and lockfile: Yarn uses `yarn add --exact` and
 `yarn add --dev --exact`; pnpm uses `pnpm add --save-exact` and `pnpm add --save-dev --save-exact`.
-For a newer alpha, explicitly select `@transloadit/viewer@alpha` with `--save-exact` and test it
-before updating. A bare Viewer install currently selects the older `latest` release.
 Storage needs a matching API2 deployment; [existing HTTP/S3 assets](#existing-http-or-s3-assets) do not.
 
 Run beside `package.json`. Start with `auth login` even without an account: choose Sign up in the
