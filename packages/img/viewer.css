@@ -159,9 +159,17 @@
     --tl-pdf-accent: var(--tl-viewer-focus, #9dc1ff);
   }
 }
-[data-tl-viewer="pdf"]:focus-visible {
+[data-tl-viewer="pdf"]:focus-visible,
+.tl-pdf-viewport:focus-visible {
   outline: 2px solid var(--tl-pdf-accent);
   outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--tl-pdf-accent);
+}
+@media (forced-colors: active) {
+  [data-tl-viewer="pdf"]:focus-visible,
+  .tl-pdf-viewport:focus-visible {
+    outline-color: Highlight;
+  }
 }
 [data-tl-viewer="pdf"]:focus-visible::after {
   content: "";
@@ -282,10 +290,26 @@
   min-block-size: 0;
   flex: 1 1 auto;
 }
+.tl-pdf-viewport[role="region"] {
+  /* PDF coordinates start at the left edge, including in an RTL host. */
+  direction: ltr;
+  /* The reader anchors the current page when a measured sheet replaces an estimate. */
+  overflow-anchor: none;
+  isolation: isolate;
+}
+.tl-pdf-strip {
+  /* Paint positioned sheets underneath the viewport's focus outline. */
+  z-index: -1;
+}
 .tl-pdf-page {
   display: flex;
   margin-block-start: var(--tl-pdf-visible-top, 0);
   min-block-size: min(100%, var(--tl-pdf-visible-height, 100%));
+}
+.tl-pdf-strip .tl-pdf-page {
+  margin: 0;
+  block-size: 100%;
+  min-block-size: 0;
 }
 .tl-pdf-sheet {
   flex: none;

@@ -16,6 +16,14 @@ const source = {
 
 const params = new URLSearchParams(location.search)
 
+function pdfFile(rotated: boolean): string {
+  if (params.has('ranges')) return rotated ? 'ranges/rotated' : 'ranges/old'
+  if (params.has('long')) return 'long'
+  if (params.has('scroll')) return 'handbook'
+  if (params.has('stalled')) return 'stalled'
+  return params.has('slow') ? 'slow-report' : 'report'
+}
+
 function Fixture() {
   const [missingWorker, setMissingWorker] = useState(params.has('missingWorker'))
   const [currentPage, setCurrentPage] = useState(2)
@@ -26,6 +34,7 @@ function Fixture() {
   const preview = useDocumentPreview({ source, format: 'markdown' })
   const stalled = params.has('stalled')
   const ranged = params.has('ranges')
+  const scrolling = params.has('scroll')
   const [rotated, setRotated] = useState(false)
   const [version, setVersion] = useState(1)
   const [expiry, setExpiry] = useState(() => Date.now() + 60_000)
@@ -183,17 +192,19 @@ function Fixture() {
       <Viewer
         kind="pdf"
         mode="pdfjs"
-        src={
-          params.has('lazy')
-            ? undefined
-            : `${fileOrigin}/${ranged ? (rotated ? 'ranges/rotated' : 'ranges/old') : stalled ? 'stalled' : params.has('slow') ? 'slow-report' : 'report'}`
-        }
+        layout={scrolling ? 'scroll' : undefined}
+        syncFragment={params.has('fragment')}
+        src={params.has('lazy') ? undefined : `${fileOrigin}/${pdfFile(rotated)}`}
         documentKey={String(version)}
         expiresAt={expiry}
         timeoutMs={stalled ? 150 : params.has('deadline') ? 1200 : undefined}
         initialPage={Number(params.get('start')) || undefined}
-        page={params.has('controlled') ? currentPage : undefined}
-        onPageChange={setCurrentPage}
+        page={params.has('locked') ? 2 : params.has('controlled') ? currentPage : undefined}
+        onPageChange={
+          params.has('delay')
+            ? (next) => setTimeout(() => setCurrentPage(next), 60)
+            : setCurrentPage
+        }
         onZoomChange={params.has('tap') ? (value) => setZoom(value) : undefined}
         autoFocus={params.has('focus')}
         expandOnPageTap={params.has('tap')}
@@ -243,6 +254,7 @@ function Fixture() {
         </button>
       )}
       <output aria-label="PDF loads">{loaded}</output>
+      {scrolling && <output aria-label="Reported page">{currentPage}</output>}
       <button type="button" onClick={preview.open}>
         Open notes
       </button>
