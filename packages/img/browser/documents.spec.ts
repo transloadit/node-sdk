@@ -1968,6 +1968,7 @@ test('scroll supports fragment navigation, mixed sizes and zoom anchored to the 
 })
 
 test('scroll at 390px tracks the most visible page without snapping on a controlled echo', async ({
+  hasTouch,
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
@@ -1999,12 +2000,13 @@ test('scroll at 390px tracks the most visible page without snapping on a control
     const canvases = pages.filter((el) => el instanceof HTMLCanvasElement)
     return {
       total: canvases.reduce((sum, el) => sum + el.width * el.height, 0),
+      largest: Math.max(...canvases.map((el) => el.width * el.height)),
       longest: Math.max(...canvases.map((el) => Math.max(el.width, el.height))),
-      touch: navigator.maxTouchPoints > 0,
     }
   })
-  expect(budget.total).toBeLessThanOrEqual(budget.touch ? 12_000_000 : 16_000_000)
-  expect(budget.longest).toBeLessThanOrEqual(budget.touch ? 4096 : 8192)
+  expect(budget.total).toBeLessThanOrEqual(hasTouch ? 12_000_000 : 16_000_000)
+  expect(budget.largest).toBeLessThanOrEqual(hasTouch ? 3_000_000 : 4_000_000)
+  expect(budget.longest).toBeLessThanOrEqual(hasTouch ? 4096 : 8192)
 })
 
 test('scroll has a named keyboard region and accessible controls', async ({ page }) => {

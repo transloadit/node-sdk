@@ -121,7 +121,8 @@ function PdfPage({
       const resolution = pdfResolution(
         viewport,
         pixelRatio,
-        navigator.maxTouchPoints > 0,
+        // Mobile WebKit can expose a touch pointer while reporting zero touch points.
+        navigator.maxTouchPoints > 0 || window.matchMedia('(any-pointer: coarse)').matches,
         scrolling,
       )
       const sheet = document.createElement('div')
