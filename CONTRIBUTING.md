@@ -281,9 +281,10 @@ This runs only the registry job.
 Verify the [registry listing](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.transloadit%2Fmcp-server/versions/latest)
 after it succeeds.
 
-The Version Packages PR runs `scripts/sync-mcp-server-json.ts` after `changeset version` to sync
-both the top-level version and the npm package entry. A unit test checks both against
-`packages/mcp-server/package.json`. If you bump by hand, run `node scripts/sync-mcp-server-json.ts`.
+The Version Packages PR runs `scripts/sync-mcp-server-json.ts` after `changeset version` to copy
+the version from `packages/mcp-server/package.json` into both version fields in `server.json`
+and the Agent Plugins, Codex and Cursor manifests. Cursor checks that the Agent Plugins and
+Cursor versions agree. If you bump by hand, run `node scripts/sync-mcp-server-json.ts`.
 
 If Actions is unavailable, a Transloadit organization **Owner** can publish from the released
 commit with a classic GitHub PAT scoped to `read:org`. The interactive login and GitHub CLI

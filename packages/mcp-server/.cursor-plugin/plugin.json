@@ -1,0 +1,25 @@
+{
+  "name": "transloadit",
+  "displayName": "Transloadit",
+  "version": "0.10.0",
+  "description": "Process video, audio, images and documents with Transloadit: encode, resize, transcribe, convert and deliver files from the chat.",
+  "author": {
+    "name": "Transloadit",
+    "email": "support@transloadit.com"
+  },
+  "homepage": "https://transloadit.com/docs/sdks/mcp-server/",
+  "repository": "https://github.com/transloadit/node-sdk",
+  "license": "MIT",
+  "keywords": [
+    "media",
+    "video",
+    "image",
+    "audio",
+    "document-processing",
+    "file-processing",
+    "transcoding",
+    "uploads"
+  ],
+  "logo": "./assets/logo.png",
+  "mcpServers": "./mcp.json"
+}

@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises'
 
-import { describe, expect, it } from 'vitest'
+import { assert, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+
+import marketplace from '../../../../.cursor-plugin/marketplace.json' with { type: 'json' }
+import plugin from '../../plugin.json' with { type: 'json' }
 
 // Kept as a URL so checkout paths with `#` or spaces resolve correctly.
 const packageRoot = new URL('../../', import.meta.url)
@@ -58,12 +61,12 @@ describe('plugin manifests', () => {
   it('meet the ChatGPT listing requirements', async () => {
     const manifest = z
       .object({ extensions: z.object({ 'com.openai': z.object({ interface: interfaceSchema }) }) })
-      .parse(await readJson('plugin.json'))
+      .parse(plugin)
 
     await expectSubmittableListing(manifest.extensions['com.openai'].interface)
   })
 
-  it('carry what OpenAI review requires before submission', async () => {
+  it('carry what OpenAI review requires before submission', () => {
     const manifest = z
       .object({
         extensions: z.object({
@@ -79,7 +82,7 @@ describe('plugin manifests', () => {
           }),
         }),
       })
-      .parse(await readJson('plugin.json'))
+      .parse(plugin)
 
     expect(manifest.extensions['com.openai'].review.demo_recording_url).toBeTruthy()
   })
@@ -90,5 +93,33 @@ describe('plugin manifests', () => {
       .parse(await readJson('.codex-plugin/plugin.json'))
 
     await expectSubmittableListing(manifest.interface)
+  })
+
+  it('resolves the Cursor marketplace entry to the shared logo and hosted MCP server', async () => {
+    const entry = marketplace.plugins.find(({ name }) => name === plugin.name)
+    assert.isDefined(entry)
+    const repoRoot = new URL('../../', packageRoot)
+    expect(new URL(`${entry.source}/`, repoRoot).href).toBe(packageRoot.href)
+
+    const listing = plugin.extensions['com.openai'].interface
+    const manifest = z
+      .object({
+        name: z.literal(entry.name),
+        displayName: z.literal(listing.displayName),
+        description: z.literal(plugin.description),
+        logo: z.literal(listing.logo),
+        mcpServers: z.string(),
+      })
+      .parse(await readJson('.cursor-plugin/plugin.json'))
+
+    await expectSquarePng(manifest.logo)
+    expect(await readJson(manifest.mcpServers)).toMatchObject({
+      mcpServers: {
+        transloadit: {
+          type: 'streamable-http',
+          url: plugin.extensions['com.transloadit'].mcpServer,
+        },
+      },
+    })
   })
 })
