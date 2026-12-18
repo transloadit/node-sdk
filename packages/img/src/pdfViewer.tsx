@@ -5,7 +5,7 @@ import type { ReactNode, RefObject } from 'react'
 
 import type { DocumentPreviewReason } from './document.ts'
 import type { PdfViewerProps } from './pdfReader.tsx'
-import type { PdfStrip } from './pdfScroll.ts'
+import type { PdfPosition } from './pdfScroll.ts'
 import type { PdfDimensions, PdfZoom } from './pdfZoom.ts'
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -229,28 +229,31 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
     return pdfStrip(pdf.numPages, { width, height }, zoom, first, sizes)
   }, [pdf, sizes, width, height, zoom])
   const [range, setRange] = useState({ start: 0, end: 0, shift: 0, page: number })
-  const previous = useRef<{ strip: PdfStrip; number: number; top: number; left: number }>(undefined)
+  const previous = useRef<PdfPosition>(undefined)
+  const supplied = useRef(number)
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element || !strip) return
     const last = previous.current
-    if (strip !== last?.strip || number !== last.number) {
-      const position = pdfOffset(strip, number, last)
-      const scrollTop = position.top / strip.scrollScale
+    const awaitingHost = last?.native && last.number !== number && supplied.current === number
+    supplied.current = number
+
+    const position = (): void => {
+      const offset = pdfOffset(strip, number, last)
+      const scrollTop = offset.top / strip.scrollScale
       // A redundant scrollTo interrupts native keyboard scrolling in WebKit.
       if (
         Math.abs(element.scrollTop - scrollTop) >= 1 ||
-        Math.abs(element.scrollLeft - position.left) >= 1
+        Math.abs(element.scrollLeft - offset.left) >= 1
       ) {
-        element.scrollTo({ left: position.left, top: scrollTop, behavior: 'instant' })
+        element.scrollTo({ left: offset.left, top: scrollTop, behavior: 'instant' })
       }
-      // Only a jump or reflow consumes a scroll event. A controlled echo can arrive after
-      // the browser has already scrolled again, so it must retain the previous sample.
       previous.current = {
         strip,
         number,
         top: element.scrollTop * strip.scrollScale,
         left: element.scrollLeft,
+        native: last?.native && last.number === number && last.strip.zoom === strip.zoom,
       }
     }
     const update = (): void => {
@@ -259,9 +262,10 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
       const shift = top - element.scrollTop
       const { current, start, end } = pdfWindow(strip, { top, left })
       const before = previous.current
-      const moved = before?.top !== top || before.left !== left
-      const page = moved ? current : number
-      // Reconcile a declined controlled page change even if both sheets fit in the same window.
+      // Measurements can change the most visible page without moving the scrollbar.
+      // Keep explicit jumps pinned until the reader actually scrolls.
+      const native = before?.native || before?.top !== top || before.left !== left
+      const page = native ? current : number
       if (
         range.start !== start ||
         range.end !== end ||
@@ -269,14 +273,47 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
         range.page !== page
       )
         setRange({ start, end, shift, page })
-      if (!moved) return
-      previous.current = { strip, number: page, top, left }
-      if (number !== page) onScrollPage(page)
+      previous.current = { strip, number: page, top, left, native }
+      // A second scroll can return to the original page before React commits the first.
+      if (before?.number !== page) onScrollPage(page)
+    }
+    // A controlled host can echo a native change on a later frame. Reconcile a
+    // declined request after a brief grace period, without interrupting an accepted scroll.
+    let restore: ReturnType<typeof setTimeout> | undefined
+    if (awaitingHost) {
+      restore = setTimeout(() => {
+        position()
+        update()
+      }, 200)
+    } else if (strip !== last?.strip || number !== last.number) {
+      position()
     }
     update()
     element.addEventListener('scroll', update, { passive: true })
-    return () => element.removeEventListener('scroll', update)
+    return () => {
+      clearTimeout(restore)
+      element.removeEventListener('scroll', update)
+    }
   }, [viewport, strip, number, onScrollPage, range])
+
+  useEffect(() => {
+    const element = viewport.current
+    if (!element || !strip || strip.scrollScale === 1) return
+    // The compressed scrollbar covers more than one document pixel per CSS pixel.
+    const keydown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return
+      const down = event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey)
+      const up = event.key === 'PageUp' || (event.key === ' ' && event.shiftKey)
+      if (!down && !up) return
+      event.preventDefault()
+      element.scrollBy({
+        top: ((down ? 1 : -1) * element.clientHeight * 0.9) / strip.scrollScale,
+        behavior: 'instant',
+      })
+    }
+    element.addEventListener('keydown', keydown)
+    return () => element.removeEventListener('keydown', keydown)
+  }, [viewport, strip])
 
   if (!strip) return null
   return (

@@ -40,6 +40,13 @@ interface Offset {
   left: number
 }
 
+export interface PdfPosition extends Offset {
+  strip: PdfStrip
+  number: number
+  /** Native scrolling follows the most visible page. Explicit jumps pin the requested page. */
+  native?: boolean
+}
+
 /** Estimate unloaded pages from page one. Only the mounted window needs DOM or PDF.js objects. */
 export function pdfStrip(
   count: number,
@@ -127,11 +134,7 @@ function visibleCenter(offset: number, extent: number, length: number): number {
 }
 
 /** Anchor zoom to the visible portion of the current sheet, even when several slides fit. */
-export function pdfOffset(
-  strip: PdfStrip,
-  number: number,
-  previous?: Offset & { strip: PdfStrip; number: number },
-): Offset {
+export function pdfOffset(strip: PdfStrip, number: number, previous?: PdfPosition): Offset {
   const sheet = strip.sheets[number - 1]
   if (!previous || previous.number !== number) {
     return {
@@ -151,10 +154,13 @@ export function pdfOffset(
     const bottom =
       number === strip.sheets.length && previous.top + before.height >= previous.strip.height - 1
     const offset = previous.top - old.top
+    const relative =
+      offset > 0 ? (offset / old.height) * sheet.height : previous.native ? offset : 0
     return {
-      top: bottom
-        ? Math.max(0, strip.height - before.height)
-        : sheet.top + (offset > 0 ? (offset / old.height) * sheet.height : offset),
+      top:
+        bottom && previous.native
+          ? Math.max(0, strip.height - before.height)
+          : sheet.top + relative,
       left: sheet.left + previous.left - old.left,
     }
   }

@@ -200,7 +200,11 @@ function Fixture() {
         timeoutMs={stalled ? 150 : params.has('deadline') ? 1200 : undefined}
         initialPage={Number(params.get('start')) || undefined}
         page={params.has('locked') ? 2 : params.has('controlled') ? currentPage : undefined}
-        onPageChange={setCurrentPage}
+        onPageChange={
+          params.has('delay')
+            ? (next) => setTimeout(() => setCurrentPage(next), 60)
+            : setCurrentPage
+        }
         onZoomChange={params.has('tap') ? (value) => setZoom(value) : undefined}
         autoFocus={params.has('focus')}
         expandOnPageTap={params.has('tap')}

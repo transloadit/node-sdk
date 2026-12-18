@@ -229,7 +229,8 @@ export function PdfReader({
     const next = pdfFragment(url.hash, number, zoom)
     if (url.hash === next) return
     const timer = setTimeout(() => {
-      if (location.href !== url.href) return
+      if (location.pathname !== url.pathname || location.hash !== url.hash) return
+      url.search = location.search
       url.hash = next
       history.replaceState(history.state, '', url)
     }, 350)
@@ -416,18 +417,23 @@ export function PdfReader({
     }
   }, [count, expanded, scrolling])
 
+  const selectPage = useCallback(
+    (next: number) => {
+      clearTimeout(editTimer.current)
+      if (page === undefined) setPosition(next)
+      onPageChange?.(next)
+    },
+    [page, onPageChange],
+  )
   const go = useCallback(
     (value: number) => {
       clearTimeout(editTimer.current)
       if (!count || reason) return
       const next = clampPage(Number.isInteger(value) ? value : number, count)
-      if (next !== number) {
-        if (page === undefined) setPosition(next)
-        onPageChange?.(next)
-      }
+      if (next !== number) selectPage(next)
       setInput(String(page === undefined ? next : number))
     },
-    [count, reason, number, onPageChange, page],
+    [count, reason, number, selectPage, page],
   )
   useLayoutEffect(() => {
     setInput(String(number))
@@ -788,10 +794,12 @@ export function PdfReader({
             (event.key === 'Home' || event.key === 'End')
           ) {
             event.preventDefault()
+            const start = element.scrollTop
             element.scrollTo({
               top: event.key === 'Home' ? 0 : element.scrollHeight,
               behavior: 'instant',
             })
+            if (start === element.scrollTop) go(event.key === 'Home' ? 1 : count)
           }
           return
         }
@@ -999,7 +1007,7 @@ export function PdfReader({
             loaded={loaded}
             viewport={viewport}
             scrolling={scrolling}
-            onScrollPage={go}
+            onScrollPage={selectPage}
             number={number}
             drawable={size.width > 0 || (painted?.number === number && painted.scale === zoom)}
             width={size.width}

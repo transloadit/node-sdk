@@ -88,3 +88,14 @@ test('single-page touch rendering keeps four million pixels for ordinary page sh
   const size = { width: 2000, height: 2000 }
   expect(pdfResolution(size, 3, true, false)).toBe(1)
 })
+
+test('jumping to a tall final page and scrolling to the end use different anchors', () => {
+  const strip = pdfStrip(10, viewport, 'width', landscape, new Map())
+  const tall = { width: 400, height: 1400 }
+  const corrected = pdfStrip(10, viewport, 'width', landscape, new Map([[10, tall]]))
+  const previous = { strip, number: 10, top: strip.height - viewport.height, left: 0 }
+  expect(pdfOffset(corrected, 10, previous).top).toBe(corrected.sheets[9].top)
+  expect(pdfOffset(corrected, 10, { ...previous, native: true }).top).toBe(
+    corrected.height - viewport.height,
+  )
+})

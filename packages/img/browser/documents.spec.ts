@@ -2104,7 +2104,14 @@ test('scroll updates the hosting URL even with a different document base', async
   await page.goto('/?scroll&fragment&base')
   await expect(page.getByText('Exhibition schedule')).toBeVisible()
   await page.getByRole('button', { name: 'Next page' }).click()
-  await expect(page).toHaveURL(/\/\?scroll&fragment&base#page=2&zoom=width$/)
+  await page.evaluate(() =>
+    history.replaceState(
+      history.state,
+      '',
+      `${location.origin}/?scroll&fragment&base&lang=en${location.hash}`,
+    ),
+  )
+  await expect(page).toHaveURL(/\/\?scroll&fragment&base&lang=en#page=2&zoom=width$/)
 })
 
 test('scroll reaches the end of a thousand pages at the largest linked zoom', async ({ page }) => {
@@ -2113,6 +2120,78 @@ test('scroll reaches the end of a thousand pages at the largest linked zoom', as
   const reader = page.getByRole('region', { name: 'Lecture slides' })
   await reader.press('Home')
   await expect(page.getByRole('img', { name: 'PDF page 1', exact: true })).toBeInViewport()
+  await reader.press('PageDown')
+  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBeGreaterThan(50)
+  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBeLessThan(200)
   await reader.press('End')
   await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('1000')
+})
+
+test('scroll rechecks the visible area after a short landscape page loads', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?scroll&start=50')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 50' })).toBeInViewport()
+  await reader.evaluate((el) => {
+    el.scrollTop = 2 * ((374 * 842) / 595 + 12)
+  })
+  await expect(reader.getByRole('img', { name: 'PDF page 3', exact: true })).toBeInViewport()
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('4')
+})
+
+test('scroll accepts a return to the original page before the host renders', async ({ page }) => {
+  await page.goto('/?scroll&controlled')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  await reader.evaluate(async (el) => {
+    const start = el.scrollTop
+    el.scrollTop = el.scrollHeight
+    el.dispatchEvent(new Event('scroll'))
+    el.scrollTop = start
+    el.dispatchEvent(new Event('scroll'))
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('2')
+})
+
+test('scroll preserves the position when the controlled host echoes on a later frame', async ({
+  page,
+}) => {
+  await page.goto('/?scroll&controlled&delay')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  await expect(reader.getByRole('img', { name: 'PDF page 3', exact: true })).toHaveCSS(
+    'height',
+    '187px',
+  )
+  const offset = await reader.evaluate((el) => {
+    el.scrollTop = 61 * ((374 * 842) / 595 + 12) + 187 + 12 + 95
+    return el.scrollTop
+  })
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('63')
+  expect(await reader.evaluate((el) => el.scrollTop)).toBe(offset)
+})
+
+test('scroll normalizes horizontal pan coordinates under an RTL host', async ({ page }) => {
+  await page.goto('/?scroll&fragment#page=1&zoom=200')
+  await page.evaluate(() => {
+    document.documentElement.dir = 'rtl'
+  })
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 1', exact: true })).toBeInViewport()
+  expect(
+    await reader.evaluate((el) => {
+      el.scrollLeft = 110
+      return el.scrollLeft
+    }),
+  ).toBe(110)
+})
+
+test('scroll End selects the last short page even when already at the bottom', async ({ page }) => {
+  await page.goto('/?scroll&fragment#page=124&zoom=10')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 124' })).toBeInViewport()
+  await reader.press('End')
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('125')
 })

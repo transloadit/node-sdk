@@ -291,6 +291,8 @@
   flex: 1 1 auto;
 }
 .tl-pdf-viewport[role="region"] {
+  /* PDF coordinates start at the left edge, including in an RTL host. */
+  direction: ltr;
   /* The reader anchors the current page when a measured sheet replaces an estimate. */
   overflow-anchor: none;
   isolation: isolate;
