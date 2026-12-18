@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -88,6 +88,12 @@ function stubVerifiedApi(workspace = 'onboard-demo'): void {
     ok: 'STORAGE_PUBLIC_PREFIXES_LISTED',
     public_prefixes: [],
   })
+  vi.spyOn(Transloadit.prototype, 'listStoredAssets').mockResolvedValue({
+    ok: 'DAM_ASSETS_LISTED',
+    workspace,
+    assets: [],
+    next_cursor: null,
+  })
   vi.spyOn(Transloadit.prototype, 'storeAsset').mockImplementation(async (filePath, options) => {
     const bytes = await readFile(filePath)
     return {
@@ -126,7 +132,7 @@ test('headless onboarding uses shell credentials, verifies /transloadit/store As
         storageRobot: '/transloadit/store',
         workspace: 'ci-workspace',
         asset_id: 'A'.repeat(22),
-        path: expect.stringMatching(/^onboard\/probe\.[a-f0-9]{8}\.png$/),
+        path: expect.stringMatching(/^onboard\/probe-\d+-[0-9a-f-]{36}\.png$/),
         smartCdnUrl: expect.stringContaining(`${origin}/file/ci-workspace/`),
       }),
       skillsManifestPath: join(directory, '.agents', 'transloadit-onboarding.json'),
@@ -184,6 +190,7 @@ test('mocked browser device login onboarding saves 0600 credentials and runs ver
   expect(saved).toContain("TRANSLOADIT_KEY='device-key'")
   expect(saved).toContain("TRANSLOADIT_WORKSPACE='device-ws'")
   expect(saved).toContain("TRANSLOADIT_LOGIN_METHOD='device'")
+  expect(OutputCtl.prototype.print).toHaveBeenCalledTimes(1)
   expect(OutputCtl.prototype.print).toHaveBeenCalledWith(
     expect.stringContaining('Onboarded via device-no-browser'),
     expect.objectContaining({
@@ -192,6 +199,9 @@ test('mocked browser device login onboarding saves 0600 credentials and runs ver
       workspace: 'device-ws',
       savedCredentialsFile: credentialsFile,
     }),
+  )
+  expect(OutputCtl.prototype.notice).toHaveBeenCalledWith(
+    `Enter code BCDF-GHJK at ${origin}/c/cli-auth?code=BCDF-GHJK`,
   )
 })
 
@@ -252,5 +262,196 @@ test('headless --stdin onboarding reads dotenv credentials, saves 0600 file, and
       workspace: 'stdin-ws',
       savedCredentialsFile: credentialsFile,
     }),
+  )
+})
+
+test('fails closed before probe upload when --workspace mismatches credentials workspace and uses unique non-overwriting probe paths', async () => {
+  vi.stubEnv('TRANSLOADIT_KEY', 'headless-key')
+  vi.stubEnv('TRANSLOADIT_SECRET', 'headless-secret')
+  stubVerifiedApi('owner-ws')
+  const storeSpy = vi.spyOn(Transloadit.prototype, 'storeAsset')
+
+  await main([
+    'onboard',
+    'init',
+    '--headless',
+    '--endpoint',
+    origin,
+    '--workspace',
+    'different-slug',
+    '--json',
+  ])
+
+  expect(process.exitCode).toBe(1)
+  expect(storeSpy).not.toHaveBeenCalled()
+  expect(OutputCtl.prototype.error).toHaveBeenCalledWith(
+    expect.stringContaining('Selected credentials belong to owner-ws, not different-slug'),
+  )
+
+  // Two valid runs never pass overwrite:true and emit unique probe paths.
+  process.exitCode = undefined
+  await main(['onboard', 'init', '--headless', '--endpoint', origin, '--json'])
+  await main(['onboard', 'init', '--headless', '--endpoint', origin, '--json'])
+
+  expect(storeSpy).toHaveBeenCalledTimes(2)
+  const firstOptions = storeSpy.mock.calls[0]?.[1]
+  const secondOptions = storeSpy.mock.calls[1]?.[1]
+  expect(firstOptions?.overwrite).not.toBe(true)
+  expect(secondOptions?.overwrite).not.toBe(true)
+  expect(firstOptions?.path).toMatch(/^onboard\/probe-\d+-[0-9a-f-]{36}\.png$/)
+  expect(secondOptions?.path).toMatch(/^onboard\/probe-\d+-[0-9a-f-]{36}\.png$/)
+  expect(firstOptions?.path).not.toBe(secondOptions?.path)
+})
+
+test('uses credentialsEndpoint instead of bearer-token endpoint when both sources exist', async () => {
+  const savedOrigin = 'http://127.0.0.1:3055'
+  const tokenOrigin = 'http://127.0.0.1:3099'
+  const credentialsFile = join(directory, 'credentials')
+  await writeFile(
+    join(directory, '.env'),
+    `TRANSLOADIT_AUTH_TOKEN=bearer-token\nTRANSLOADIT_ENDPOINT=${tokenOrigin}\n`,
+  )
+  await writeFile(
+    credentialsFile,
+    [
+      "TRANSLOADIT_KEY='saved-key'",
+      "TRANSLOADIT_SECRET='saved-secret'",
+      "TRANSLOADIT_WORKSPACE='saved-ws'",
+      "TRANSLOADIT_WORKSPACE_VERIFIED='true'",
+      `TRANSLOADIT_ENDPOINT='${savedOrigin}'`,
+      '',
+    ].join('\n'),
+    { mode: 0o600 },
+  )
+  stubVerifiedApi('saved-ws')
+
+  await main(['onboard', 'init', '--headless', '--json'])
+
+  expect(process.exitCode).toBeUndefined()
+  expect(OutputCtl.prototype.print).toHaveBeenCalledWith(
+    expect.stringContaining(`Onboarded via saved against ${savedOrigin}.`),
+    expect.objectContaining({
+      ok: true,
+      authMode: 'saved',
+      endpoint: savedOrigin,
+      workspace: 'saved-ws',
+    }),
+  )
+})
+
+test('--skills-file refuses to overwrite existing files or follow symlinks', async () => {
+  vi.stubEnv('TRANSLOADIT_KEY', 'headless-key')
+  vi.stubEnv('TRANSLOADIT_SECRET', 'headless-secret')
+  stubVerifiedApi('skills-ws')
+
+  const existingFile = join(directory, 'existing-manifest.json')
+  await writeFile(existingFile, '{"keep":true}\n')
+
+  await main([
+    'onboard',
+    'init',
+    '--headless',
+    '--no-verify-assembly',
+    '--endpoint',
+    origin,
+    '--skills',
+    '--skills-file',
+    existingFile,
+  ])
+
+  expect(process.exitCode).toBe(1)
+  expect(await readFile(existingFile, 'utf8')).toBe('{"keep":true}\n')
+  expect(OutputCtl.prototype.error).toHaveBeenCalledWith(
+    expect.stringContaining('already exists or is a symlink; refusing to overwrite'),
+  )
+
+  // Dangling symlink destination must also be rejected without creating target.
+  process.exitCode = undefined
+  const symlinkTarget = join(directory, 'outside-target.json')
+  const symlinkPath = join(directory, 'manifest-link.json')
+  await symlink(symlinkTarget, symlinkPath)
+
+  await main([
+    'onboard',
+    'init',
+    '--headless',
+    '--no-verify-assembly',
+    '--endpoint',
+    origin,
+    '--skills',
+    '--skills-file',
+    symlinkPath,
+  ])
+
+  expect(process.exitCode).toBe(1)
+  await expect(stat(symlinkTarget)).rejects.toThrow()
+  expect(OutputCtl.prototype.error).toHaveBeenCalledWith(
+    expect.stringContaining('already exists or is a symlink; refusing to overwrite'),
+  )
+
+  // Symlinked parent directory must also be rejected.
+  process.exitCode = undefined
+  const realDir = join(directory, 'real-dir')
+  const linkDir = join(directory, 'link-dir')
+  await writeFile(join(directory, 'placeholder'), '')
+  await symlink(realDir, linkDir)
+
+  await main([
+    'onboard',
+    'init',
+    '--headless',
+    '--no-verify-assembly',
+    '--endpoint',
+    origin,
+    '--skills',
+    '--skills-file',
+    join(linkDir, 'manifest.json'),
+  ])
+
+  expect(process.exitCode).toBe(1)
+  expect(OutputCtl.prototype.error).toHaveBeenCalledWith(
+    expect.stringContaining('must not be a symlink; refusing to write'),
+  )
+})
+
+test('emits strictly one JSON object on stdout and sends approval prompt to stderr in --json device login mode', async () => {
+  vi.mocked(OutputCtl.prototype.print).mockRestore()
+  vi.mocked(OutputCtl.prototype.notice).mockRestore()
+  const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+  stubVerifiedApi('json-pure-ws')
+  nock(origin)
+    .post('/cli/device_authorizations')
+    .reply(200, {
+      ok: 'CLI_DEVICE_AUTHORIZATION_CREATED',
+      device_code: 'dev-code-pure',
+      user_code: 'BCDF-GHJK',
+      verification_url: `${origin}/c/cli-auth?code=BCDF-GHJK`,
+      expires_in: 600,
+      interval: 1,
+    })
+    .post('/cli/device_authorizations/token')
+    .reply(200, {
+      ok: 'CLI_DEVICE_AUTHORIZED',
+      workspace: 'json-pure-ws',
+      auth_key: 'device-key',
+      auth_secret: 'device-secret',
+      signature_algo: 'sha256',
+    })
+
+  await main(['onboard', 'init', '--no-browser', '--endpoint', origin, '--json'])
+
+  expect(process.exitCode).toBeUndefined()
+  expect(logSpy).toHaveBeenCalledTimes(1)
+  const parsed = JSON.parse(String(logSpy.mock.calls[0]?.[0]))
+  expect(parsed).toMatchObject({
+    ok: true,
+    authMode: 'device-no-browser',
+    workspace: 'json-pure-ws',
+  })
+  expect(errSpy).toHaveBeenCalledWith(
+    'notice ',
+    `Enter code BCDF-GHJK at ${origin}/c/cli-auth?code=BCDF-GHJK`,
   )
 })

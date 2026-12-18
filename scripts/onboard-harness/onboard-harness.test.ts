@@ -170,6 +170,27 @@ describe('Holdout separation & extensible ScenarioRegistry', () => {
     expect(regression.split).toBe('regression')
     expect(registry.countsBySplit().regression).toBe(1)
     expect(() => registry.register(regression)).toThrow(/Duplicate scenario id/)
+
+    // Harness integrity: reject unknown IDs and holdout leakage under --split core.
+    expect(() => registry.list({ split: 'core', ids: ['non-existent-scenario'] })).toThrow(
+      /Unknown scenario id\(s\): non-existent-scenario/,
+    )
+    expect(() => registry.list({ split: 'core', ids: ['holdout-a-pdf-to-markdown'] })).toThrow(
+      /Holdout scenario\(s\) cannot be selected with --split core/,
+    )
+    expect(() =>
+      registry.list({ split: 'holdout', ids: ['core-01-web-resumable-upload'] }),
+    ).toThrow(/Non-holdout scenario\(s\) cannot be selected with --split holdout/)
+  })
+
+  it('rejects unknown scenario IDs and holdout IDs under --split core in runOnboardingHarness', async () => {
+    await expect(
+      runOnboardingHarness({ split: 'core', scenarioIds: ['unknown-scenario-id'] }),
+    ).rejects.toThrow(/Unknown scenario id\(s\): unknown-scenario-id/)
+
+    await expect(
+      runOnboardingHarness({ split: 'core', scenarioIds: ['holdout-a-pdf-to-markdown'] }),
+    ).rejects.toThrow(/Holdout scenario\(s\) cannot be selected with --split core/)
   })
 })
 

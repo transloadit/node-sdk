@@ -98,51 +98,12 @@ function defaultCliPath(): string {
   return resolve(import.meta.dirname, '../../packages/node/dist/cli.js')
 }
 
-function extractLastJsonObject(stdout: string): unknown {
+function parseSingleJsonObject(stdout: string): unknown {
   const trimmed = stdout.trim()
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    try {
-      return JSON.parse(trimmed)
-    } catch {
-      // Fall through to multi-object JSON parsing (e.g. device login prints approval JSON before final summary).
-    }
+  if (!trimmed) {
+    throw new Error('Expected a single JSON object on stdout, received empty output')
   }
-  // Device login emits two JSON blocks on stdout (approval code + final onboard summary).
-  const chunks: string[] = []
-  let depth = 0
-  let start = -1
-  let inString = false
-  let escaped = false
-  for (let index = 0; index < trimmed.length; index++) {
-    const char = trimmed[index]
-    if (inString) {
-      if (escaped) {
-        escaped = false
-      } else if (char === '\\') {
-        escaped = true
-      } else if (char === '"') {
-        inString = false
-      }
-      continue
-    }
-    if (char === '"') {
-      inString = true
-      continue
-    }
-    if (char === '{') {
-      if (depth === 0) start = index
-      depth += 1
-    } else if (char === '}') {
-      depth -= 1
-      if (depth === 0 && start !== -1) {
-        chunks.push(trimmed.slice(start, index + 1))
-        start = -1
-      }
-    }
-  }
-  const last = chunks.at(-1)
-  if (!last) throw new Error(`Expected JSON output on stdout, received: ${trimmed.slice(0, 200)}`)
-  return JSON.parse(last)
+  return JSON.parse(trimmed)
 }
 
 /**
@@ -162,6 +123,10 @@ export async function runOnboardingHarness(
   const mode =
     options.mode ?? (process.env.TRANSLOADIT_ONBOARD_IN_DOCKER === '1' ? 'docker' : 'local')
   const registry = options.registry ?? createDefaultScenarioRegistry()
+  const scenariosToRun = registry.list({ split, ids: options.scenarioIds })
+  if (scenariosToRun.length === 0) {
+    throw new Error(`No onboarding scenarios matched split=${split}`)
+  }
 
   const server = new MockTransloaditServer({
     deviceAutoApproveAfterPolls: 1,
@@ -239,8 +204,9 @@ export async function runOnboardingHarness(
     await mkdir(baseEnv.HOME, { recursive: true })
 
     const onboardAttempt = await withRetries(maxRetries, async () => {
-      // Remove stale credentials before retries so replace is not required.
+      // Remove stale credentials and skills manifest before retries so replace/overwrite is not required.
       await rm(credentialsFile, { force: true })
+      await rm(join(sandboxRoot, '.agents'), { recursive: true, force: true })
       const args = [cliPath, 'onboard', 'init', '--endpoint', endpoint, '--skills', '--json']
       let stdinPayload: string | undefined
       const env = { ...baseEnv }
@@ -269,7 +235,13 @@ export async function runOnboardingHarness(
         input: stdinPayload,
         timeout: 30_000,
       })
-      const parsed = onboardInitOutputSchema.parse(extractLastJsonObject(proc.stdout))
+      const parsed = onboardInitOutputSchema.parse(parseSingleJsonObject(proc.stdout))
+      if (authMode === 'device-mock') {
+        assert(
+          proc.stderr.includes('Enter code '),
+          'Expected browser device approval prompt on stderr in --json mode',
+        )
+      }
       assert(!proc.stdout.includes(server.authSecret), 'onboard init leaked authSecret on stdout')
       assert(!proc.stderr.includes(server.authSecret), 'onboard init leaked authSecret on stderr')
       assert.equal(parsed.storagePolicyAccess, true)
@@ -356,7 +328,6 @@ export async function runOnboardingHarness(
     })
 
     // Stage 4: Run selected scenario contract tests
-    const scenariosToRun = registry.list({ split, ids: options.scenarioIds })
     const contractStarted = performance.now()
     let contractRetries = 0
     let contractFailed = false
@@ -465,6 +436,7 @@ function buildReport(input: {
   const passed =
     zeroExternalEgress &&
     input.stages.every((stage) => stage.passed) &&
+    input.scenarios.length > 0 &&
     input.scenarios.every((scenario) => scenario.passed)
 
   return harnessReportSchema.parse({

@@ -1,8 +1,11 @@
 import type { StoredAssetReceipt } from '../../storageAsset.ts'
+import type { ResolvedCliConfig } from '../helpers.ts'
 import type { PersistableCliCredentials } from '../loginHelpers.ts'
+import type { IOutputCtl } from '../OutputCtl.ts'
 
-import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { lstat, mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -26,7 +29,9 @@ import {
   saveCliCredentials,
   validateLoginEndpoint,
 } from '../loginHelpers.ts'
-import { storageCatalogDelivery } from '../storageReceipts.ts'
+import { resolveStorageWorkspace } from '../storageCatalog.ts'
+import { assertStorageWorkspace, storageCatalogDelivery } from '../storageReceipts.ts'
+import { isErrnoException } from '../types.ts'
 import { UnauthenticatedCommand } from './BaseCommand.ts'
 
 // Valid 1x1 transparent PNG used for the zero-config /transloadit/store verification probe.
@@ -126,7 +131,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
 
   async #executeOnboard(): Promise<number | undefined> {
     const prefix = this.#normalizePrefix(this.storagePrefix)
-    const { authMode, credentials, origin, savedFile } = await this.#resolveAuth()
+    const { authMode, credentials, origin, workspaceConfig, savedFile } = await this.#resolveAuth()
 
     const client = new Transloadit({
       ...credentials,
@@ -146,12 +151,26 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       )
     }
 
-    let verifiedAssembly: VerifiedAssemblySummary | undefined
-    if (this.verifyAssembly) {
-      verifiedAssembly = await this.#runVerifiedAssembly(client, credentials, origin, prefix)
+    let resolvedWorkspace: string | undefined
+    if (this.verifyAssembly || this.workspace !== undefined) {
+      resolvedWorkspace = await resolveStorageWorkspace(
+        { endpoint: origin, workspace: this.workspace },
+        workspaceConfig,
+      )
     }
 
-    const workspace = verifiedAssembly?.workspace ?? this.workspace ?? credentials.workspace
+    let verifiedAssembly: VerifiedAssemblySummary | undefined
+    if (this.verifyAssembly) {
+      verifiedAssembly = await this.#runVerifiedAssembly(
+        client,
+        credentials,
+        origin,
+        prefix,
+        resolvedWorkspace,
+      )
+    }
+
+    const workspace = verifiedAssembly?.workspace ?? resolvedWorkspace ?? credentials.workspace
     let skillsManifestPath: string | undefined
     if (this.skills) {
       skillsManifestPath = await this.#writeSkillsManifest(origin, prefix, workspace)
@@ -204,6 +223,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
     authMode: OnboardAuthMode
     credentials: PersistableCliCredentials
     origin: string
+    workspaceConfig: ResolvedCliConfig
     savedFile?: string
   }> {
     const credentialsFile = getConfiguredCredentialsFilePath('shell')
@@ -222,46 +242,75 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
         endpointOrigin: this.endpoint === undefined ? undefined : origin,
         replace: this.replace,
       })
-      return { authMode: 'stdin', credentials, origin, savedFile: credentialsFile }
+      return {
+        authMode: 'stdin',
+        credentials,
+        origin,
+        workspaceConfig: {
+          auth: credentials,
+          authSource: 'stdin',
+          authWorkspace: credentials.workspace,
+          authWorkspaceVerified: false,
+          credentials,
+          credentialsSource: 'stdin',
+          credentialsEndpoint: origin,
+          credentialsWorkspace: credentials.workspace,
+          credentialsWorkspaceVerified: false,
+          endpoint: origin,
+        },
+        savedFile: credentialsFile,
+      }
     }
 
     const existing = resolveCliConfig()
-    if (this.headless) {
-      if (existing.credentials == null) {
-        const hint =
-          'Headless onboarding requires TRANSLOADIT_KEY + TRANSLOADIT_SECRET in the environment, a saved login, or --stdin.'
-        throw new Error(existing.loadError ? `${hint} (${existing.loadError})` : hint)
-      }
-      const origin = validateLoginEndpoint(this.endpoint ?? existing.endpoint)
-      const credentials: PersistableCliCredentials = {
-        ...existing.credentials,
-        workspace: this.workspace ?? existing.credentialsWorkspace,
-      }
-      await this.#verifyCredentials(credentials, origin)
-      return {
-        authMode: existing.credentialsSource === 'saved login' ? 'saved' : 'env',
-        credentials,
-        origin,
-      }
+    if (this.headless && existing.credentials == null) {
+      const hint =
+        'Headless onboarding requires TRANSLOADIT_KEY + TRANSLOADIT_SECRET in the environment, a saved login, or --stdin.'
+      throw new Error(existing.loadError ? `${hint} (${existing.loadError})` : hint)
     }
 
-    if (existing.credentials != null && !this.replace) {
-      const origin = validateLoginEndpoint(this.endpoint ?? existing.endpoint)
+    if (existing.credentials != null && (this.headless || !this.replace)) {
+      const origin = validateLoginEndpoint(this.endpoint ?? existing.credentialsEndpoint)
       const credentials: PersistableCliCredentials = {
         ...existing.credentials,
-        workspace: this.workspace ?? existing.credentialsWorkspace,
+        workspace: existing.credentialsWorkspace,
       }
       await this.#verifyCredentials(credentials, origin)
       return {
         authMode: existing.credentialsSource === 'saved login' ? 'saved' : 'env',
         credentials,
         origin,
+        workspaceConfig: {
+          auth: existing.credentials,
+          authSource: existing.credentialsSource,
+          authWorkspace: existing.credentialsWorkspace,
+          authWorkspaceVerified: existing.credentialsWorkspaceVerified,
+          credentials: existing.credentials,
+          credentialsSource: existing.credentialsSource,
+          credentialsEndpoint: existing.credentialsEndpoint,
+          credentialsWorkspace: existing.credentialsWorkspace,
+          credentialsWorkspaceVerified: existing.credentialsWorkspaceVerified,
+          endpoint: existing.credentialsEndpoint,
+        },
       }
     }
 
     await assertWritableCredentialsDestination(credentialsFile, this.replace)
     const origin = validateLoginEndpoint(this.endpoint)
-    const deviceCredentials = await deviceLogin(origin, this.output, this.noBrowser)
+    const deviceOutput: IOutputCtl = this.json
+      ? {
+          error: (msg) => this.output.error(msg),
+          warn: (msg) => this.output.warn(msg),
+          notice: (msg) => this.output.notice(msg),
+          info: (msg) => this.output.info(msg),
+          debug: (msg) => this.output.debug(msg),
+          trace: (msg) => this.output.trace(msg),
+          print: (simple, json) => {
+            this.output.notice(typeof simple === 'string' ? simple : JSON.stringify(json))
+          },
+        }
+      : this.output
+    const deviceCredentials = await deviceLogin(origin, deviceOutput, this.noBrowser)
     await saveCliCredentials({
       file: credentialsFile,
       credentials: deviceCredentials,
@@ -273,6 +322,18 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       authMode: this.noBrowser ? 'device-no-browser' : 'device',
       credentials: deviceCredentials,
       origin,
+      workspaceConfig: {
+        auth: deviceCredentials,
+        authSource: 'saved login',
+        authWorkspace: deviceCredentials.workspace,
+        authWorkspaceVerified: true,
+        credentials: deviceCredentials,
+        credentialsSource: 'saved login',
+        credentialsEndpoint: origin,
+        credentialsWorkspace: deviceCredentials.workspace,
+        credentialsWorkspaceVerified: true,
+        endpoint: origin,
+      },
       savedFile: credentialsFile,
     }
   }
@@ -297,24 +358,24 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
     credentials: PersistableCliCredentials,
     origin: string,
     prefix: string,
+    expectedWorkspace?: string,
   ): Promise<VerifiedAssemblySummary> {
     const tempDirectory = await mkdtemp(join(tmpdir(), 'transloadit-onboard-'))
     try {
       const probeBytes = Buffer.from(probePngBase64, 'base64')
-      const probeHash = createHash('md5').update(probeBytes).digest('hex').slice(0, 8)
       const probePath = join(tempDirectory, 'onboard-probe.png')
       await writeFile(probePath, probeBytes)
 
-      const storagePath = `${prefix}probe.${probeHash}.png`
+      const storagePath = `${prefix}probe-${Date.now()}-${randomUUID()}.png`
       const receipt: StoredAssetReceipt = await client.storeAsset(probePath, {
         path: storagePath,
-        overwrite: true,
       })
 
-      const workspace = receipt.workspace || this.workspace || credentials.workspace
+      const workspace = receipt.workspace || expectedWorkspace || credentials.workspace
       if (!workspace) {
         throw new Error('Verified Assembly did not return a workspace slug')
       }
+      assertStorageWorkspace(workspace, undefined, expectedWorkspace)
 
       const delivery = storageCatalogDelivery(origin)
       const smartCdnUrl = getSignedSmartCdnUrl({
@@ -344,7 +405,19 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
 
   async #writeSkillsManifest(origin: string, prefix: string, workspace?: string): Promise<string> {
     const target = resolve(this.skillsFile)
-    await mkdir(dirname(target), { recursive: true })
+    const parentDir = dirname(target)
+    if (parentDir !== process.cwd()) {
+      const parentInfo = await lstat(parentDir).catch((error: unknown) => {
+        if (isErrnoException(error) && error.code === 'ENOENT') return undefined
+        throw error
+      })
+      if (parentInfo?.isSymbolicLink()) {
+        throw new Error(
+          `Skills manifest directory ${JSON.stringify(parentDir)} must not be a symlink; refusing to write.`,
+        )
+      }
+    }
+    await mkdir(parentDir, { recursive: true })
     const manifest = {
       schemaVersion: 1,
       endpoint: origin,
@@ -359,7 +432,22 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       ],
       skills: [...recommendedSkills],
     }
-    await writeFile(target, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 })
+    const flags =
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0)
+    const handle = await open(target, flags, 0o600).catch((error: unknown) => {
+      if (isErrnoException(error) && (error.code === 'EEXIST' || error.code === 'ELOOP')) {
+        throw new Error(
+          `Skills manifest destination ${JSON.stringify(target)} already exists or is a symlink; refusing to overwrite.`,
+          { cause: error },
+        )
+      }
+      throw error
+    })
+    try {
+      await handle.writeFile(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+    } finally {
+      await handle.close()
+    }
     return target
   }
 }

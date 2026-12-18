@@ -47,14 +47,43 @@ export class ScenarioRegistry {
   ): ScenarioSpec[] {
     const { split = 'core', ids, tag } = filter
     const idSet = ids && ids.length > 0 ? new Set(ids) : undefined
-    const selected: ScenarioSpec[] = []
 
+    if (idSet) {
+      const unknownIds: string[] = []
+      const disallowedHoldouts: string[] = []
+      const disallowedNonHoldouts: string[] = []
+      for (const id of idSet) {
+        const scenario = this.#scenarios.get(id)
+        if (!scenario) {
+          unknownIds.push(id)
+          continue
+        }
+        if (split === 'core' && scenario.split === 'holdout') {
+          disallowedHoldouts.push(id)
+        } else if (split === 'holdout' && scenario.split !== 'holdout') {
+          disallowedNonHoldouts.push(id)
+        }
+      }
+      if (unknownIds.length > 0) {
+        throw new Error(`Unknown scenario id(s): ${unknownIds.join(', ')}`)
+      }
+      if (disallowedHoldouts.length > 0) {
+        throw new Error(
+          `Holdout scenario(s) cannot be selected with --split core: ${disallowedHoldouts.join(', ')}`,
+        )
+      }
+      if (disallowedNonHoldouts.length > 0) {
+        throw new Error(
+          `Non-holdout scenario(s) cannot be selected with --split holdout: ${disallowedNonHoldouts.join(', ')}`,
+        )
+      }
+    }
+
+    const selected: ScenarioSpec[] = []
     for (const scenario of this.#scenarios.values()) {
       if (idSet && !idSet.has(scenario.id)) continue
-      if (!idSet) {
-        if (split === 'core' && scenario.split === 'holdout') continue
-        if (split === 'holdout' && scenario.split !== 'holdout') continue
-      }
+      if (split === 'core' && scenario.split === 'holdout') continue
+      if (split === 'holdout' && scenario.split !== 'holdout') continue
       if (tag && !scenario.tags.includes(tag)) continue
       selected.push(scenario)
     }
