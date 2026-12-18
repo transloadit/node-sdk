@@ -1,0 +1,28 @@
+import type { PdfZoom } from './pdfZoom.ts'
+
+/** PDF links count pages from one and express numeric zoom as a percentage. */
+export function readPdfFragment(hash: string): { page?: number; zoom?: PdfZoom } {
+  const params = new URLSearchParams(hash.replace(/^#/, ''))
+  const page = params.get('page') ?? ''
+  const zoom = params.get('zoom') ?? ''
+  const percent = Number(zoom)
+  return {
+    page:
+      /^\d+$/.test(page) && Number.isSafeInteger(Number(page)) && Number(page) > 0
+        ? Number(page)
+        : undefined,
+    zoom:
+      zoom === 'page' || zoom === 'width'
+        ? zoom
+        : /^\d+(?:\.\d+)?$/.test(zoom) && percent >= 1 && percent <= 6400
+          ? percent / 100
+          : undefined,
+  }
+}
+
+export function pdfFragment(hash: string, page: number, zoom: PdfZoom): string {
+  const params = new URLSearchParams(hash.replace(/^#/, ''))
+  params.set('page', String(page))
+  params.set('zoom', typeof zoom === 'number' ? String(Number((zoom * 100).toFixed(4))) : zoom)
+  return `#${params}`
+}

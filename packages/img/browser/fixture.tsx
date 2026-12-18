@@ -26,6 +26,7 @@ function Fixture() {
   const preview = useDocumentPreview({ source, format: 'markdown' })
   const stalled = params.has('stalled')
   const ranged = params.has('ranges')
+  const scrolling = params.has('scroll')
   const [rotated, setRotated] = useState(false)
   const [version, setVersion] = useState(1)
   const [expiry, setExpiry] = useState(() => Date.now() + 60_000)
@@ -183,10 +184,12 @@ function Fixture() {
       <Viewer
         kind="pdf"
         mode="pdfjs"
+        layout={scrolling ? 'scroll' : undefined}
+        syncFragment={params.has('fragment')}
         src={
           params.has('lazy')
             ? undefined
-            : `${fileOrigin}/${ranged ? (rotated ? 'ranges/rotated' : 'ranges/old') : stalled ? 'stalled' : params.has('slow') ? 'slow-report' : 'report'}`
+            : `${fileOrigin}/${ranged ? (rotated ? 'ranges/rotated' : 'ranges/old') : scrolling ? 'handbook' : stalled ? 'stalled' : params.has('slow') ? 'slow-report' : 'report'}`
         }
         documentKey={String(version)}
         expiresAt={expiry}
@@ -243,6 +246,7 @@ function Fixture() {
         </button>
       )}
       <output aria-label="PDF loads">{loaded}</output>
+      {scrolling && <output aria-label="Reported page">{currentPage}</output>}
       <button type="button" onClick={preview.open}>
         Open notes
       </button>
