@@ -1894,7 +1894,17 @@ test('scroll opens at Fit width, follows keys, and frees distant canvases and te
   await page.screenshot({ path: testInfo.outputPath('scroll-1280.png'), scale: 'css' })
   const old = await first.evaluateHandle((canvas) => canvas)
   await reader.press('PageDown')
-  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBeGreaterThan(100)
+  // WebKit can fire scrollend on every frame. Wait for native paging to settle before reversing.
+  await expect
+    .poll(() =>
+      reader.evaluate(async (el) => {
+        const top = el.scrollTop
+        await new Promise(requestAnimationFrame)
+        await new Promise(requestAnimationFrame)
+        return top === el.scrollTop ? top : 0
+      }),
+    )
+    .toBeGreaterThan(100)
   await reader.press('PageUp')
   await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBe(0)
   await reader.press('End')
