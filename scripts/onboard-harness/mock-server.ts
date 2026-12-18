@@ -3,7 +3,11 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 
-import { getSignedSmartCdnUrl, parseSmartCdnUrl, signParamsSync } from '@transloadit/utils/node'
+import {
+  getSignedSmartCdnUrl,
+  parseSmartCdnUrl,
+  signParamsSync,
+} from '../../packages/utils/src/node.ts'
 
 export interface MockTransloaditServerOptions {
   workspace?: string

@@ -1,5 +1,4 @@
-import type { CreateAssemblyParams } from '@transloadit/node'
-
+import type { CreateAssemblyParams } from '../../../packages/node/src/Transloadit.ts'
 import type { ScenarioContext, ScenarioSpec } from '../types.ts'
 
 import assert from 'node:assert/strict'
@@ -7,11 +6,12 @@ import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { Transloadit } from '@transloadit/node'
-import { originalBuiltinTemplateId } from '@transloadit/utils/builtinTemplates'
-import { getSignedSmartCdnUrl, getSmartCdnUrl } from '@transloadit/utils/node'
 import { execa } from 'execa'
 import { z } from 'zod'
+
+import { Transloadit } from '../../../packages/node/src/Transloadit.ts'
+import { originalBuiltinTemplateId } from '../../../packages/utils/src/builtinTemplates.ts'
+import { getSignedSmartCdnUrl, getSmartCdnUrl } from '../../../packages/utils/src/node.ts'
 
 const samplePngBytes = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',

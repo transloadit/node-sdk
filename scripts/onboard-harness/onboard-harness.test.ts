@@ -1,17 +1,45 @@
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
-import { Transloadit } from '@transloadit/node'
-import { getSignedSmartCdnUrl, getSmartCdnUrl } from '@transloadit/utils/node'
-import { describe, expect, it } from 'vitest'
+import { execa } from 'execa'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
+import { getSignedSmartCdnUrl, getSmartCdnUrl } from '../../packages/utils/src/node.ts'
 import { buildDockerRunArgs } from './docker.ts'
 import { MockTransloaditServer } from './mock-server.ts'
 import { getStartPromptSha256, ONBOARDING_START_PROMPT } from './prompt.ts'
-import { categorizeFailure, runOnboardingHarness } from './runner.ts'
-import { HOLDOUT_SCENARIOS } from './scenarios/holdouts.ts'
-import { createDefaultScenarioRegistry } from './scenarios/registry.ts'
+
+let Transloadit: typeof import('../../packages/node/src/Transloadit.ts').Transloadit
+let categorizeFailure: typeof import('./runner.ts').categorizeFailure
+let runOnboardingHarness: typeof import('./runner.ts').runOnboardingHarness
+let HOLDOUT_SCENARIOS: typeof import('./scenarios/holdouts.ts').HOLDOUT_SCENARIOS
+let createDefaultScenarioRegistry: typeof import('./scenarios/registry.ts').createDefaultScenarioRegistry
+
+beforeAll(async () => {
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  if (
+    !existsSync(resolve(repoRoot, 'packages/node/dist/cli.js')) ||
+    !existsSync(resolve(repoRoot, 'packages/utils/dist/index.js'))
+  ) {
+    await execa(
+      process.execPath,
+      [
+        resolve(repoRoot, 'node_modules/typescript/bin/tsc'),
+        '-b',
+        '--force',
+        'packages/utils/tsconfig.build.json',
+        'packages/node/tsconfig.build.json',
+      ],
+      { cwd: repoRoot, timeout: 120_000 },
+    )
+  }
+  ;({ Transloadit } = await import('../../packages/node/src/Transloadit.ts'))
+  ;({ categorizeFailure, runOnboardingHarness } = await import('./runner.ts'))
+  ;({ HOLDOUT_SCENARIOS } = await import('./scenarios/holdouts.ts'))
+  ;({ createDefaultScenarioRegistry } = await import('./scenarios/registry.ts'))
+}, 120_000)
 
 describe('MockTransloaditServer', () => {
   it('enforces HMAC signatures, device-code approval, /transloadit/store + /tl/store, and Smart CDN auth', async () => {

@@ -6,9 +6,10 @@ import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 
-import { Transloadit } from '@transloadit/node'
-import { signParamsSync } from '@transloadit/utils/node'
 import { z } from 'zod'
+
+import { Transloadit } from '../../../packages/node/src/Transloadit.ts'
+import { signParamsSync } from '../../../packages/utils/src/node.ts'
 
 const samplePngBytes = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
