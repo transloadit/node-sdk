@@ -20,7 +20,7 @@ import {
 } from 'react'
 
 import { PdfFailure, PdfRetry } from './pdfFeedback.tsx'
-import { pdfFragment, readPdfFragment } from './pdfFragment.ts'
+import { linkedPdfScale, pdfFragment, readPdfFragment } from './pdfFragment.ts'
 import { fittedPdfScale } from './pdfZoom.ts'
 
 export interface PdfViewerProps {
@@ -225,11 +225,13 @@ export function PdfReader({
   useEffect(() => {
     if (!syncFragment || !count) return
     // Coalesce rapid page changes to stay below Safari's history update rate limit.
-    const hash = location.hash
-    const next = pdfFragment(hash, number, zoom)
-    if (hash === next) return
+    const url = new URL(location.href)
+    const next = pdfFragment(url.hash, number, zoom)
+    if (url.hash === next) return
     const timer = setTimeout(() => {
-      if (location.hash === hash) history.replaceState(history.state, '', next)
+      if (location.href !== url.href) return
+      url.hash = next
+      history.replaceState(history.state, '', url)
     }, 350)
     return () => clearTimeout(timer)
   }, [syncFragment, count, number, zoom])
@@ -435,21 +437,19 @@ export function PdfReader({
     if (!syncFragment) return
     const navigate = (): void => {
       const link = readPdfFragment(location.hash)
-      const next = clampPage(link.page ?? initialPage, count)
-      if (page === undefined) {
-        if (count) go(next)
-        else setPosition(next)
+      if (page === undefined && link.page !== undefined) {
+        if (count) go(link.page)
+        else setPosition(link.page)
       }
-      if (controlledZoom === undefined) {
-        const mode = link.zoom ?? 'width'
+      if (controlledZoom === undefined && link.zoom !== undefined) {
         setStepOrigin(undefined)
-        setLocalZoom(mode)
-        if (mode !== zoom) onZoomChange?.(mode)
+        setLocalZoom(link.zoom)
+        if (link.zoom !== zoom) onZoomChange?.(link.zoom)
       }
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
-  }, [syncFragment, page, initialPage, count, go, controlledZoom, zoom, onZoomChange])
+  }, [syncFragment, page, count, go, controlledZoom, zoom, onZoomChange])
 
   const wheel = useRef({ last: Number.NEGATIVE_INFINITY, direction: 0, distance: 0 })
   useEffect(() => {
@@ -666,8 +666,11 @@ export function PdfReader({
         : 0
   // Preserve the quarter-to-four-times range of the fit that started this series of zoom steps.
   const origin = stepOrigin?.zoom === zoom ? stepOrigin.origin : currentScale
-  const smaller = Math.max(origin / 4, currentScale * 0.8)
-  const larger = Math.min(origin * 4, currentScale * 1.25)
+  function stepScale(value: number): number {
+    return syncFragment && value ? linkedPdfScale(value) : value
+  }
+  const smaller = stepScale(Math.max(origin / 4, currentScale * 0.8))
+  const larger = stepScale(Math.min(origin * 4, currentScale * 1.25))
   function magnify(next: number): void {
     setStepOrigin({ zoom: next, origin })
     changeZoom(next)
@@ -779,7 +782,11 @@ export function PdfReader({
         if (scrolling) {
           // WebKit can interrupt a long animated key jump when a mixed-size page is measured.
           const element = viewport.current
-          if (element && (event.key === 'Home' || event.key === 'End')) {
+          if (
+            element &&
+            event.target === element &&
+            (event.key === 'Home' || event.key === 'End')
+          ) {
             event.preventDefault()
             element.scrollTo({
               top: event.key === 'Home' ? 0 : element.scrollHeight,

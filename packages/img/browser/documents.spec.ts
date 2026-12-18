@@ -58,7 +58,7 @@ function contrastRatio(foreground: string, background: string): number {
 }
 
 // Paint solid colors so the test can distinguish rasterized pages from blank or stale canvases.
-function slideDeck(sparse = false, handbook = false): Buffer {
+function slideDeck(sparse = false, handbook = false, pageCount = 125): Buffer {
   const scan = '36FFFF001001>'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -83,7 +83,7 @@ function slideDeck(sparse = false, handbook = false): Buffer {
   }
   if (handbook) {
     const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>'
-    objects.splice(2, objects.length - 2, ...Array<string>(125).fill(page))
+    objects.splice(2, objects.length - 2, ...Array<string>(pageCount).fill(page))
     objects[4] = page.replace('595 842', '800 400')
     const font = objects.length + 1
     const content = [
@@ -101,8 +101,8 @@ function slideDeck(sparse = false, handbook = false): Buffer {
       '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     )
-    const kids = Array.from({ length: 125 }, (_, i) => `${i + 3} 0 R`).join(' ')
-    objects[1] = `<< /Type /Pages /Kids [${kids}] /Count 125 >>`
+    const kids = Array.from({ length: pageCount }, (_, i) => `${i + 3} 0 R`).join(' ')
+    objects[1] = `<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>`
   }
   let pdf = '%PDF-1.4\n'
   const offsets: number[] = []
@@ -185,6 +185,8 @@ const test = base.extend({
           await delay(350)
         }
         res.end()
+      } else if (req.url === '/long') {
+        res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(slideDeck(false, true, 1000))
       } else if (req.url === '/handbook') {
         res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(slideDeck(false, true))
       } else if (req.url === '/report') {
@@ -245,10 +247,10 @@ const test = base.extend({
         res
           .writeHead(200, {
             'Content-Type': 'text/html',
-            'Content-Security-Policy': `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src ${fileOrigin}; font-src 'self'; style-src 'self'${req.url.includes('rich') && !req.url.includes('strict') ? " 'unsafe-inline'" : ''}; frame-src ${fileOrigin}; base-uri 'none'`,
+            'Content-Security-Policy': `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src ${fileOrigin}; font-src 'self'; style-src 'self'${req.url.includes('rich') && !req.url.includes('strict') ? " 'unsafe-inline'" : ''}; frame-src ${fileOrigin}; base-uri ${req.url.includes('&base') ? "'self'" : "'none'"}`,
           })
           .end(
-            '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><link rel="stylesheet" href="/host.css"><div id="root"></div><script type="module" src="/fixture.js"></script>',
+            `<!doctype html>${req.url.includes('&base') ? '<base href="/other/">' : ''}<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><link rel="stylesheet" href="/host.css"><div id="root"></div><script type="module" src="/fixture.js"></script>`,
           )
         return
       }
@@ -2035,4 +2037,82 @@ test('scroll renews a denied range in place while jumping back to the scan', asy
   await expect(field).toHaveValue('2')
   await expect(page.getByLabel('Grant renewals')).toHaveText('1')
   await expect(page.getByLabel('PDF loads')).toHaveText('1')
+})
+
+test('scroll follows the final position when another scroll follows in the same frame', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll&controlled')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  await reader.evaluate(async (el) => {
+    el.scrollTop = el.scrollHeight
+    await new Promise(requestAnimationFrame)
+    el.scrollTop = 0
+  })
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('1')
+  await expect(reader.getByText('Exhibition schedule')).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Zoom in' })).toBeEnabled()
+})
+
+test('scroll keeps a short slide on screen when zooming in from 25%', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?scroll&fragment#page=3&zoom=25')
+  const slide = page.getByRole('img', { name: 'PDF page 3', exact: true })
+  await expect(slide).toHaveCSS('height', '100px')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('button', { name: 'Zoom in' }).click({ clickCount: 7 })
+  await expect(slide).toHaveCSS('height', '400px')
+  await expect(slide).toBeInViewport()
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('3')
+})
+
+test('scroll applies partial links without resetting the other reading preference', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll&fragment#page=4&zoom=page')
+  const field = page.getByRole('spinbutton', { name: 'Page number' })
+  await expect(field).toHaveValue('4')
+  await page.evaluate(() => {
+    location.hash = 'page=22'
+  })
+  await expect(field).toHaveValue('22')
+  await expect(page.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+  await page.evaluate(() => {
+    location.hash = 'zoom=width'
+  })
+  await expect(page.getByRole('button', { name: 'Fit width', pressed: true })).toBeVisible()
+  await expect(field).toHaveValue('22')
+})
+
+test('scroll returns to the controlled page if the host declines native navigation', async ({
+  page,
+}) => {
+  await page.goto('/?scroll&controlled&locked')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const second = reader.getByRole('img', { name: 'PDF page 2', exact: true })
+  await expect(second).toBeInViewport()
+  await reader.press('End')
+  await expect(page.getByLabel('Reported page')).toHaveText('125')
+  await expect(second).toBeInViewport()
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('2')
+})
+
+test('scroll updates the hosting URL even with a different document base', async ({ page }) => {
+  await page.goto('/?scroll&fragment&base')
+  await expect(page.getByText('Exhibition schedule')).toBeVisible()
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(page).toHaveURL(/\/\?scroll&fragment&base#page=2&zoom=width$/)
+})
+
+test('scroll reaches the end of a thousand pages at the largest linked zoom', async ({ page }) => {
+  await page.goto('/?scroll&fragment&long#page=1000&zoom=6400')
+  await expect(page.getByRole('img', { name: 'PDF page 1000' })).toBeInViewport()
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.press('Home')
+  await expect(page.getByRole('img', { name: 'PDF page 1', exact: true })).toBeInViewport()
+  await reader.press('End')
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('1000')
 })

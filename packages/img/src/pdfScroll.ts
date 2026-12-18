@@ -4,10 +4,16 @@ import { fittedPdfScale } from './pdfZoom.ts'
 
 const maxCanvases = 4
 const gap = 12
+const maxTrackHeight = 16_000_000
 
 /** Divide the reader's budget into fixed shares so concurrent renders cannot oversubscribe it. */
-export function pdfResolution(size: PdfDimensions, density: number, touch: boolean): number {
-  const pixels = (touch ? 12_000_000 : 16_000_000) / maxCanvases
+export function pdfResolution(
+  size: PdfDimensions,
+  density: number,
+  touch: boolean,
+  scrolling: boolean,
+): number {
+  const pixels = (touch && scrolling ? 12_000_000 : 16_000_000) / maxCanvases
   return Math.min(
     density,
     Math.sqrt(pixels / (size.width * size.height)),
@@ -25,6 +31,8 @@ export interface PdfStrip extends PdfDimensions {
   sheets: Sheet[]
   viewport: PdfDimensions
   zoom: PdfZoom
+  trackHeight: number
+  scrollScale: number
 }
 
 interface Offset {
@@ -57,7 +65,12 @@ export function pdfStrip(
   })
   for (const sheet of sheets) sheet.left = (width - sheet.width) / 2
   const last = sheets[count - 1]
-  return { sheets, width, height: last.top + last.height, viewport, zoom }
+  const height = last.top + last.height
+  // Browsers clamp very tall CSS boxes. Compress only the scrollbar, never the pages.
+  const trackHeight = Math.min(height, maxTrackHeight)
+  const scrollScale =
+    height > trackHeight ? (height - viewport.height) / (trackHeight - viewport.height) : 1
+  return { sheets, width, height, viewport, zoom, trackHeight, scrollScale }
 }
 
 /** Find the first intersecting page without walking the entire document on each scroll. */
@@ -107,7 +120,13 @@ export function pdfWindow(
   return { current: current + 1, start, end }
 }
 
-/** Keep the same point on the sheet under the center of the viewport when the scale changes. */
+function visibleCenter(offset: number, extent: number, length: number): number {
+  const start = Math.max(0, offset)
+  const end = Math.min(length, offset + extent)
+  return end > start ? (start + end) / (2 * length) : 0.5
+}
+
+/** Anchor zoom to the visible portion of the current sheet, even when several slides fit. */
 export function pdfOffset(
   strip: PdfStrip,
   number: number,
@@ -128,13 +147,19 @@ export function pdfOffset(
     before.width === strip.viewport.width &&
     before.height === strip.viewport.height
   ) {
+    // At the document end the browser can clamp the scroll position above a short last page.
+    const bottom =
+      number === strip.sheets.length && previous.top + before.height >= previous.strip.height - 1
+    const offset = previous.top - old.top
     return {
-      top: sheet.top + ((previous.top - old.top) * sheet.height) / old.height,
-      left: sheet.left + ((previous.left - old.left) * sheet.width) / old.width,
+      top: bottom
+        ? Math.max(0, strip.height - before.height)
+        : sheet.top + (offset > 0 ? (offset / old.height) * sheet.height : offset),
+      left: sheet.left + previous.left - old.left,
     }
   }
-  const x = (previous.left + before.width / 2 - old.left) / old.width
-  const y = (previous.top + before.height / 2 - old.top) / old.height
+  const x = visibleCenter(previous.left - old.left, before.width, old.width)
+  const y = visibleCenter(previous.top - old.top, before.height, old.height)
   return {
     top: sheet.top + y * sheet.height - strip.viewport.height / 2,
     left: sheet.left + x * sheet.width - strip.viewport.width / 2,

@@ -77,6 +77,7 @@ function PdfPage({
     observer.observe(element)
     return () => observer.disconnect()
   }, [scrollRoot, height])
+  const scrolling = scrollRoot !== undefined
   const shouldDraw = drawable && (current || near)
   const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1)
   useEffect(() => {
@@ -117,7 +118,12 @@ function PdfPage({
           ? zoom
           : fittedPdfScale(zoom, { width: fitWidth, height: fitHeight }, original)
       const viewport = page.getViewport({ scale })
-      const resolution = pdfResolution(viewport, pixelRatio, navigator.maxTouchPoints > 0)
+      const resolution = pdfResolution(
+        viewport,
+        pixelRatio,
+        navigator.maxTouchPoints > 0,
+        scrolling,
+      )
       const sheet = document.createElement('div')
       sheet.className = 'tl-pdf-sheet'
       sheet.style.position = 'relative'
@@ -160,13 +166,14 @@ function PdfPage({
       if (!complete) finished()
       // Single-page mode keeps its previous sheet until the replacement is ready.
       // The scroll window must release its share before a replacement starts.
-      if (canvas && (measured || !complete || !host.current)) releaseCanvas(canvas)
-      if (measured) target.replaceChildren()
+      if (canvas && (scrolling || !complete || !host.current)) releaseCanvas(canvas)
+      if (scrolling) target.replaceChildren()
     }
   }, [
     pdf,
     number,
     shouldDraw,
+    scrolling,
     fitWidth,
     fitHeight,
     zoom,
@@ -202,6 +209,7 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
       .then((first) => {
         if (!active) return
         const { width, height } = first.getViewport({ scale: 1 })
+        first.cleanup()
         measured(1, { width, height })
         finished()
         active = false
@@ -220,7 +228,7 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
     if (!first || !width || (zoom === 'page' && !height)) return
     return pdfStrip(pdf.numPages, { width, height }, zoom, first, sizes)
   }, [pdf, sizes, width, height, zoom])
-  const [range, setRange] = useState({ start: 0, end: 0 })
+  const [range, setRange] = useState({ start: 0, end: 0, shift: 0, page: number })
   const previous = useRef<{ strip: PdfStrip; number: number; top: number; left: number }>(undefined)
   useLayoutEffect(() => {
     const element = viewport.current
@@ -228,43 +236,65 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
     const last = previous.current
     if (strip !== last?.strip || number !== last.number) {
       const position = pdfOffset(strip, number, last)
+      const scrollTop = position.top / strip.scrollScale
       // A redundant scrollTo interrupts native keyboard scrolling in WebKit.
       if (
-        Math.abs(element.scrollTop - position.top) >= 1 ||
+        Math.abs(element.scrollTop - scrollTop) >= 1 ||
         Math.abs(element.scrollLeft - position.left) >= 1
       ) {
-        element.scrollTo(position.left, position.top)
+        element.scrollTo({ left: position.left, top: scrollTop, behavior: 'instant' })
+      }
+      // Only a jump or reflow consumes a scroll event. A controlled echo can arrive after
+      // the browser has already scrolled again, so it must retain the previous sample.
+      previous.current = {
+        strip,
+        number,
+        top: element.scrollTop * strip.scrollScale,
+        left: element.scrollLeft,
       }
     }
     const update = (): void => {
-      const top = element.scrollTop
+      const top = element.scrollTop * strip.scrollScale
       const left = element.scrollLeft
+      const shift = top - element.scrollTop
       const { current, start, end } = pdfWindow(strip, { top, left })
-      setRange((old) => (old.start === start && old.end === end ? old : { start, end }))
       const before = previous.current
-      if (before?.strip === strip && before.top === top && before.left === left) return
-      previous.current = { strip, number: current, top, left }
-      if (number !== current) onScrollPage(current)
+      const moved = before?.top !== top || before.left !== left
+      const page = moved ? current : number
+      // Reconcile a declined controlled page change even if both sheets fit in the same window.
+      if (
+        range.start !== start ||
+        range.end !== end ||
+        range.shift !== shift ||
+        range.page !== page
+      )
+        setRange({ start, end, shift, page })
+      if (!moved) return
+      previous.current = { strip, number: page, top, left }
+      if (number !== page) onScrollPage(page)
     }
-    // Programmatic jumps, echoed controlled pages and reflows must not feed back into go().
-    previous.current = { strip, number, top: element.scrollTop, left: element.scrollLeft }
     update()
     element.addEventListener('scroll', update, { passive: true })
     return () => element.removeEventListener('scroll', update)
-  }, [viewport, strip, number, onScrollPage])
+  }, [viewport, strip, number, onScrollPage, range])
 
   if (!strip) return null
   return (
     <div
       className="tl-pdf-strip"
-      style={{ position: 'relative', width: strip.width, height: strip.height }}
+      style={{
+        position: 'relative',
+        width: strip.width,
+        height: strip.trackHeight,
+        overflow: 'clip',
+      }}
     >
       {strip.sheets.slice(range.start, range.end).map((sheet) => (
         <div
           key={sheet.number}
           style={{
             position: 'absolute',
-            top: sheet.top,
+            top: sheet.top - range.shift,
             left: sheet.left,
             width: sheet.width,
             height: sheet.height,

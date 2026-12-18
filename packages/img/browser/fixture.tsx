@@ -16,6 +16,14 @@ const source = {
 
 const params = new URLSearchParams(location.search)
 
+function pdfFile(rotated: boolean): string {
+  if (params.has('ranges')) return rotated ? 'ranges/rotated' : 'ranges/old'
+  if (params.has('long')) return 'long'
+  if (params.has('scroll')) return 'handbook'
+  if (params.has('stalled')) return 'stalled'
+  return params.has('slow') ? 'slow-report' : 'report'
+}
+
 function Fixture() {
   const [missingWorker, setMissingWorker] = useState(params.has('missingWorker'))
   const [currentPage, setCurrentPage] = useState(2)
@@ -186,16 +194,12 @@ function Fixture() {
         mode="pdfjs"
         layout={scrolling ? 'scroll' : undefined}
         syncFragment={params.has('fragment')}
-        src={
-          params.has('lazy')
-            ? undefined
-            : `${fileOrigin}/${ranged ? (rotated ? 'ranges/rotated' : 'ranges/old') : scrolling ? 'handbook' : stalled ? 'stalled' : params.has('slow') ? 'slow-report' : 'report'}`
-        }
+        src={params.has('lazy') ? undefined : `${fileOrigin}/${pdfFile(rotated)}`}
         documentKey={String(version)}
         expiresAt={expiry}
         timeoutMs={stalled ? 150 : params.has('deadline') ? 1200 : undefined}
         initialPage={Number(params.get('start')) || undefined}
-        page={params.has('controlled') ? currentPage : undefined}
+        page={params.has('locked') ? 2 : params.has('controlled') ? currentPage : undefined}
         onPageChange={setCurrentPage}
         onZoomChange={params.has('tap') ? (value) => setZoom(value) : undefined}
         autoFocus={params.has('focus')}

@@ -53,12 +53,12 @@ test.each([
   { width: 300, height: 15000 },
   { width: 4800, height: 6400 },
 ])('touch backing stores respect area and side limits at $width × $height', (size) => {
-  const scale = pdfResolution(size, 3, true)
+  const scale = pdfResolution(size, 3, true, true)
   const width = Math.floor(size.width * scale)
   const height = Math.floor(size.height * scale)
   expect(width * height * 4).toBeLessThanOrEqual(12_000_000)
   expect(Math.max(width, height)).toBeLessThanOrEqual(4096)
-  expect(scale).toBeLessThan(pdfResolution(size, 3, false))
+  expect(scale).toBeLessThan(pdfResolution(size, 3, false, true))
 })
 
 test('fragment links round trip pages, fit modes and percentages alongside other parameters', () => {
@@ -67,4 +67,24 @@ test('fragment links round trip pages, fit modes and percentages alongside other
   expect(readPdfFragment(pdfFragment('', 17, 1.125))).toEqual({ page: 17, zoom: 1.125 })
   expect(readPdfFragment('#page=2.5&zoom=99999999')).toEqual({ page: undefined, zoom: undefined })
   expect(readPdfFragment('#page=-3&zoom=NaN')).toEqual({ page: undefined, zoom: undefined })
+})
+
+test('measuring a taller final sheet keeps the bottom of the document in view', () => {
+  const strip = pdfStrip(10, viewport, 'width', landscape, new Map())
+  const corrected = pdfStrip(10, viewport, 'width', landscape, new Map([[10, portrait]]))
+  const previous = { strip, number: 10, top: strip.height - viewport.height, left: 0 }
+  const position = pdfOffset(corrected, 10, previous)
+  expect(position.top).toBe(corrected.height - viewport.height)
+  expect(pdfWindow(corrected, position).current).toBe(10)
+})
+
+test('links preserve host anchors and bound numeric zoom to the supported fragment range', () => {
+  expect(pdfFragment('#intro', 2, 'width')).toBe('#intro')
+  expect(readPdfFragment(pdfFragment('', 17, 0.008))).toEqual({ page: 17, zoom: 0.01 })
+  expect(readPdfFragment(pdfFragment('', 17, 80))).toEqual({ page: 17, zoom: 64 })
+})
+
+test('single-page touch rendering keeps four million pixels for ordinary page shapes', () => {
+  const size = { width: 2000, height: 2000 }
+  expect(pdfResolution(size, 3, true, false)).toBe(1)
 })
