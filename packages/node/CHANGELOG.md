@@ -1,5 +1,11 @@
 # @transloadit/node
 
+## 6.14.0
+
+### Minor Changes
+
+- 3b4f095: Add `transloadit onboard init` CLI flow (browser device login + `--headless`, zero-config `/transloadit/store` probe Assembly verification, and offline `--skills` manifest) along with an isolated Docker onboarding harness (`scripts/onboard-harness/`). Release `transloadit` and `@transloadit/mcp-server` alongside `@transloadit/node`.
+
 ## 6.13.0
 
 ### Minor Changes
