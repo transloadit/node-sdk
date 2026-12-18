@@ -24,6 +24,7 @@ import { ImageInitCommand } from './image.ts'
 import { InitCommand } from './init.ts'
 import { AuthLoginCommand, AuthLogoutCommand, AuthStatusCommand } from './login.ts'
 import { NotificationsReplayCommand } from './notifications.ts'
+import { OnboardInitCommand } from './onboard.ts'
 import {
   StorageListCommand,
   StoragePublicationsCommand,
@@ -53,6 +54,7 @@ export function createCli(): Cli {
   cli.register(Builtins.HelpCommand)
   cli.register(Builtins.VersionCommand)
   cli.register(InitCommand)
+  cli.register(OnboardInitCommand)
 
   // Auth commands (signature generation)
   cli.register(AuthHelpCommand)
