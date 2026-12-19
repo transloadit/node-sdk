@@ -11,6 +11,7 @@ import { getProjectImages, getProjectTemplateImages } from './project.ts'
 
 export type {
   ImageProps,
+  NextStorageRouteOptions,
   RegisteredStorageImages,
   StorageImageProps,
   TransloaditImageLayoutProps,
@@ -18,7 +19,7 @@ export type {
   TransloaditPictureProps,
 } from './index.tsx'
 
-export { TransloaditPicture } from './index.tsx'
+export { createNextStorageRoute, TransloaditPicture } from './index.tsx'
 
 /** Render Storage or a compatible custom Template without exposing keys or selecting an alias. */
 export function Image(props: ImageProps): ReactNode {

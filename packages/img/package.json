@@ -28,6 +28,7 @@
     "./next": {
       "types": "./dist/next/index.d.ts",
       "react-server": "./dist/next/react-server.js",
+      "browser": "./dist/next/browser.js",
       "default": "./dist/next/index.js"
     },
     "./next/authorize": {

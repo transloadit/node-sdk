@@ -1,14 +1,11 @@
-import { createStorageRoute } from '@transloadit/viewer/server'
+import { createNextStorageRoute } from '@transloadit/viewer/next'
 
 import { authorizeFixtureImage } from '../../../../browser-policy.ts'
 import { dynamicPolicy } from '../../../../dynamic-policy.ts'
 import { fixtureImages } from '../../../../storage-fixtures.ts'
 import { imageConfiguration } from '../../../imageConfiguration.ts'
 
-export const { GET, HEAD } = createStorageRoute({
-  workspace: imageConfiguration.workspace,
-  authKey: imageConfiguration.authKey,
-  authSecret: imageConfiguration.authSecret,
+export const { GET, HEAD } = createNextStorageRoute({
   baseUrl: imageConfiguration.baseUrl,
   lifetimeMs: 1000,
   policy: dynamicPolicy,
