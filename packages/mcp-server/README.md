@@ -431,6 +431,12 @@ credentials, derived from the Workspace's own Assemblies or Templates.
 | `transloadit_list_robots` | `transloadit_get_robot_help` | Structured Robot summaries, required/optional parameters and examples for writing Assembly Steps. |
 | `transloadit_search_docs` | `transloadit_get_doc`        | Public documentation for the API, SDKs, FAQs, integration concepts and full Robot articles.       |
 
+Use `transloadit_list_robots` to find a Robot by category or search text. Once you know the
+Robot’s name, `transloadit_get_robot_help` accepts `robot_name` (for example, `/image/resize`)
+and returns a `robot` object. For a batch, pass an array in `robot_names` and omit `robot_name`.
+The response lists matches in `robots` and any unknown names in `not_found`. The legacy
+`detail_level` option has no effect.
+
 `transloadit_search_docs` searches the website’s full-text documentation index through
 `https://transloadit.com/api/docs/search/`. It accepts `query` (trimmed, 2–200 characters),
 an optional `section` passed through to the website, and `limit` (1–20, default 8).
@@ -554,6 +560,12 @@ returns `mcp_preparation_timeout`, so a retry is safe. The download is stopped a
 later and its file removed.
 
 ## Waiting for Assemblies
+
+Use `transloadit_get_assembly_status` for a single progress check or to retrieve existing results.
+The top-level `status` describes the lookup. Read `assembly.ok` or `assembly.error` for the
+Assembly state and `assembly.results` for files grouped by Step. Use `transloadit_wait_for_assembly`
+to poll for completion. Both accept `assembly_url` or a 32-digit hexadecimal `assembly_id`.
+If you supply both, `assembly_url` takes precedence.
 
 MCP hosts abandon tool calls that run too long (ChatGPT after about a minute) and may retry them,
 which would create a second Assembly. `transloadit_create_assembly`, the Builtin shortcuts and

@@ -35,6 +35,7 @@ import {
   builtinShortcuts,
   loadBuiltinShortcuts,
   selectBuiltinInputUrls,
+  templateFieldsDescription,
   validateBuiltinFields,
 } from './builtin-shortcuts.ts'
 import {
@@ -182,9 +183,17 @@ const toolMessageSchema = z.object({
 })
 
 const searchDocsInputSchema = z.object({
-  query: z.string().trim().min(2).max(200),
-  section: z.string().optional(),
-  limit: z.number().int().min(1).max(20).default(8),
+  query: z
+    .string()
+    .trim()
+    .min(2)
+    .max(200)
+    .describe('Topic or phrase, such as “webhook signatures”.'),
+  section: z
+    .string()
+    .optional()
+    .describe('Restrict matches to a docs section such as api or robots.'),
+  limit: z.number().int().min(1).max(20).default(8).describe('Maximum number of matching pages.'),
 })
 
 const searchDocsOutputSchema = z.object({
@@ -195,9 +204,23 @@ const searchDocsOutputSchema = z.object({
 })
 
 const getDocInputSchema = z.object({
-  url: z.string().min(1),
-  start_index: z.number().int().nonnegative().default(0),
-  max_chars: z.number().int().min(1_000).max(50_000).default(15_000),
+  url: z
+    .string()
+    .min(1)
+    .describe('Public docs path or URL. Markdown, www. and HTTP URLs are accepted.'),
+  start_index: z
+    .number()
+    .int()
+    .nonnegative()
+    .default(0)
+    .describe('Zero-based offset in Unicode code points.'),
+  max_chars: z
+    .number()
+    .int()
+    .min(1_000)
+    .max(50_000)
+    .default(15_000)
+    .describe('Maximum Unicode code points per page.'),
 })
 
 const getDocOutputSchema = z.object({
@@ -217,10 +240,16 @@ const getDocOutputSchema = z.object({
 })
 
 const listRobotsInputSchema = z.object({
-  category: z.string().optional(),
-  search: z.string().optional(),
-  limit: z.number().int().positive().optional(),
-  cursor: z.string().optional(),
+  category: z.string().optional().describe('Exact service category, such as image-processing.'),
+  search: z
+    .string()
+    .optional()
+    .describe('Case-insensitive substring of a Robot name, title or summary.'),
+  limit: z.number().int().positive().optional().describe('Robots per page, defaulting to 200.'),
+  cursor: z
+    .string()
+    .optional()
+    .describe('Use next_cursor from the previous page with the same filters.'),
 })
 
 const listRobotsOutputSchema = z.object({
@@ -244,10 +273,24 @@ const robotParamSchema = z.object({
 })
 
 const getRobotHelpInputSchema = z.object({
-  robot_name: z.string().optional(),
-  robot_names: z.array(z.string()).optional(),
-  // Backward compatible input; ignored on purpose (we always return full docs).
-  detail_level: z.enum(['summary', 'params', 'examples']).optional(),
+  robot_name: z
+    .string()
+    .optional()
+    .describe(
+      'A Robot path such as /image/resize. Required unless robot_names is supplied. Comma-separated paths return an array.',
+    ),
+  robot_names: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Array of Robot paths. A nonempty array takes precedence. Omit robot_name to get all matches.',
+    ),
+  detail_level: z
+    .enum(['summary', 'params', 'examples'])
+    .optional()
+    .describe(
+      'Ignored for backward compatibility. The response always includes full parameter help.',
+    ),
 })
 
 const robotHelpOutputSchema = z.object({
@@ -312,18 +355,62 @@ type HostFile = z.infer<typeof hostFileSchema>
 const assemblyInstructionsInputSchema = z.union([z.record(z.string(), z.unknown()), z.string()])
 
 const createAssemblyInputSchema = z.object({
-  instructions: assemblyInstructionsInputSchema.optional(),
-  files: z.array(inputFileSchema).optional(),
-  attachments: z.array(hostFileSchema).optional(),
-  fields: z.record(z.string(), z.unknown()).optional(),
-  wait_for_completion: z.boolean().optional(),
-  wait_timeout_ms: z.number().int().positive().optional(),
-  upload_concurrency: z.number().int().positive().optional(),
-  upload_chunk_size: z.number().int().positive().optional(),
-  upload_behavior: z.enum(['await', 'background', 'none']).optional(),
+  instructions: assemblyInstructionsInputSchema
+    .optional()
+    .describe('Assembly Instructions with steps or template_id, as an object or JSON string.'),
+  files: z
+    .array(inputFileSchema)
+    .optional()
+    .describe(
+      'Public URLs or base64 inputs (up to 512,000 decoded bytes each). Give each file a distinct field.',
+    ),
+  attachments: z
+    .array(hostFileSchema)
+    .optional()
+    .describe('Files shared in chat and supplied by the host.'),
+  fields: z.record(z.string(), z.unknown()).optional().describe(templateFieldsDescription),
+  wait_for_completion: z
+    .boolean()
+    .optional()
+    .describe('Wait for processing after uploads finish. Defaults to false.'),
+  wait_timeout_ms: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Time limit in milliseconds for wait_for_completion, capped by the server.'),
+  upload_concurrency: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Maximum parallel file uploads, defaulting to 10.'),
+  upload_chunk_size: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Size of each upload chunk in bytes.'),
+  upload_behavior: z
+    .enum(['await', 'background', 'none'])
+    .optional()
+    .describe(
+      'Wait for uploads, upload in the background or reserve upload URLs only. Defaults to await when waiting for completion and background otherwise.',
+    ),
   // Each expected upload becomes an instruction in the response; keep that response bounded.
-  expected_uploads: z.number().int().positive().max(100).optional(),
-  assembly_url: z.string().optional(),
+  expected_uploads: z
+    .number()
+    .int()
+    .positive()
+    .max(100)
+    .optional()
+    .describe(
+      'Total uploads, including files sent here. For remaining files, the call returns immediately with curl commands that require outbound HTTPS.',
+    ),
+  assembly_url: z
+    .string()
+    .optional()
+    .describe('Existing Assembly URL to resume uploads without creating a new Assembly.'),
 })
 
 const createAssemblyOutputSchema = z.object({
@@ -345,8 +432,18 @@ const createAssemblyOutputSchema = z.object({
 })
 
 const getAssemblyStatusInputSchema = z.object({
-  assembly_url: z.string().optional(),
-  assembly_id: z.string().optional(),
+  assembly_url: z
+    .string()
+    .optional()
+    .describe(
+      'Transloadit Assembly URL ending in /assemblies/{id}. Takes precedence over assembly_id.',
+    ),
+  assembly_id: z
+    .string()
+    .optional()
+    .describe(
+      '32 hexadecimal digits identifying the Assembly. Required if assembly_url is omitted.',
+    ),
 })
 
 const getAssemblyStatusOutputSchema = z.object({
@@ -356,11 +453,19 @@ const getAssemblyStatusOutputSchema = z.object({
   warnings: z.array(toolMessageSchema).optional(),
 })
 
-const waitForAssemblyInputSchema = z.object({
-  assembly_url: z.string().optional(),
-  assembly_id: z.string().optional(),
-  timeout_ms: z.number().int().positive().optional(),
-  poll_interval_ms: z.number().int().positive().optional(),
+const waitForAssemblyInputSchema = getAssemblyStatusInputSchema.extend({
+  timeout_ms: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Polling time limit in milliseconds. Defaults to the server limit.'),
+  poll_interval_ms: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Delay between status checks in milliseconds, defaulting to 1,000.'),
 })
 
 const waitForAssemblyOutputSchema = z.object({
@@ -374,13 +479,29 @@ const waitForAssemblyOutputSchema = z.object({
 })
 
 const listTemplatesInputSchema = z.object({
-  page: z.number().int().positive().optional(),
-  page_size: z.number().int().positive().optional(),
-  sort: z.enum(['id', 'name', 'created', 'modified']).optional(),
-  order: z.enum(['asc', 'desc']).optional(),
-  keywords: z.array(z.string()).optional(),
-  include_builtin: z.enum(['all', 'latest', 'exclusively-all', 'exclusively-latest']).optional(),
-  include_content: z.boolean().optional(),
+  page: z.number().int().positive().optional().describe('Page number, starting at 1.'),
+  page_size: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Templates per page, defaulting to 50.'),
+  sort: z
+    .enum(['id', 'name', 'created', 'modified'])
+    .optional()
+    .describe('Template field to sort by. Defaults to creation time.'),
+  order: z.enum(['asc', 'desc']).optional().describe('Sort direction, descending by default.'),
+  keywords: z.array(z.string()).optional().describe('Search terms to filter Templates.'),
+  include_builtin: z
+    .enum(['all', 'latest', 'exclusively-all', 'exclusively-latest'])
+    .optional()
+    .describe(
+      'Include all or only the latest Builtin versions. The “exclusively-” prefix excludes Workspace Templates.',
+    ),
+  include_content: z
+    .boolean()
+    .optional()
+    .describe('Include each Template’s steps when available. Omitted by default.'),
 })
 
 const listTemplatesOutputSchema = z.object({
@@ -405,19 +526,29 @@ const listTemplatesOutputSchema = z.object({
 const lintAssemblyInputSchema = z.object({
   // Lint the original JSON keys and let the hosted admission check bound the first walk.
   // A Zod record parser copies the record and omits some property names.
-  instructions: z.union([
-    z
-      .unknown()
-      .refine(isJsonRecord)
-      .meta({
-        type: 'object',
-        propertyNames: { type: 'string' },
-        additionalProperties: {},
-      }),
-    z.string(),
-  ]),
-  strict: z.boolean().optional(),
-  return_fixed: z.boolean().optional(),
+  instructions: z
+    .union([
+      z
+        .unknown()
+        .refine(isJsonRecord)
+        .meta({
+          type: 'object',
+          propertyNames: { type: 'string' },
+          additionalProperties: {},
+        }),
+      z.string(),
+    ])
+    .describe(
+      'Complete Assembly Instructions as an object or JSON string, with Templates already resolved.',
+    ),
+  strict: z
+    .boolean()
+    .optional()
+    .describe('Treat warnings as failures. By default only errors fail linting.'),
+  return_fixed: z
+    .boolean()
+    .optional()
+    .describe('Include normalized_instructions when the linter can apply fixes.'),
 })
 
 const lintAssemblyOutputSchema = z.object({
