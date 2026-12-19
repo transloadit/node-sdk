@@ -1,7 +1,7 @@
 {
   "name": "transloadit",
   "displayName": "Transloadit",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "description": "Process video, audio, images and documents with Transloadit: encode, resize, transcribe, convert and deliver files from the chat.",
   "author": {
     "name": "Transloadit",
