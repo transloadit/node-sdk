@@ -120,7 +120,9 @@ test('headless onboarding uses shell credentials, verifies /transloadit/store As
 
   expect(process.exitCode).toBeUndefined()
   expect(OutputCtl.prototype.print).toHaveBeenCalledWith(
-    expect.stringContaining('/transloadit/store'),
+    expect.stringMatching(
+      /\/transloadit\/store[\s\S]*createNextStorageRoute[\s\S]*transloadit\/convex/,
+    ),
     expect.objectContaining({
       ok: true,
       authMode: 'env',
@@ -147,6 +149,8 @@ test('headless onboarding uses shell credentials, verifies /transloadit/store As
   expect(JSON.parse(manifestText)).toMatchObject({
     schemaVersion: 1,
     defaultStorageRobot: '/transloadit/store',
+    mediaRoute: '/api/transloadit/media',
+    fullStackExampleUrl: 'https://github.com/transloadit/convex/tree/main/example',
     workspace: 'ci-workspace',
   })
 })

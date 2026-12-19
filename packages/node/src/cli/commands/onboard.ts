@@ -15,6 +15,7 @@ import { getSignedSmartCdnUrl } from '@transloadit/utils/node'
 import { Command, Option } from 'clipanion'
 
 import { tryCatch } from '../../alphalib/tryCatch.ts'
+import { ONBOARDING_DEFAULTS } from '../../onboarding.ts'
 import { Transloadit } from '../../Transloadit.ts'
 import { deviceLogin } from '../deviceLogin.ts'
 import {
@@ -37,15 +38,6 @@ import { UnauthenticatedCommand } from './BaseCommand.ts'
 // Valid 1x1 transparent PNG used for the zero-config /transloadit/store verification probe.
 const probePngBase64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
-
-const defaultStorageRobot = '/transloadit/store'
-
-const recommendedSkills = [
-  'transloadit',
-  'docs-transloadit-robots',
-  'integrate-asset-delivery-with-transloadit-smartcdn-in-nextjs',
-  'integrate-uppy-transloadit-s3-uploading-to-nextjs',
-] as const
 
 type OnboardAuthMode = 'device' | 'device-no-browser' | 'env' | 'saved' | 'stdin'
 
@@ -103,7 +95,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       'Run a zero-config /transloadit/store verification Assembly; pass --no-verify-assembly to skip',
   })
 
-  storagePrefix = Option.String('--storage-prefix', 'onboard/', {
+  storagePrefix = Option.String('--storage-prefix', ONBOARDING_DEFAULTS.probeStoragePrefix, {
     description: 'Destination directory prefix in Transloadit Storage for the verification probe',
   })
 
@@ -180,7 +172,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       ok: true,
       authMode,
       endpoint: origin,
-      defaultStorageRobot,
+      defaultStorageRobot: ONBOARDING_DEFAULTS.storageRobot,
       storagePrefix: prefix,
       storagePolicyAccess,
       ...(workspace === undefined ? {} : { workspace }),
@@ -191,7 +183,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
 
     const lines = [
       `Onboarded via ${authMode} against ${origin}.`,
-      `Default zero-config storage: ${defaultStorageRobot} (no AWS/S3/IAM setup required).`,
+      `Default zero-config storage: ${ONBOARDING_DEFAULTS.storageRobot} (no AWS/S3/IAM setup required).`,
       storagePolicyAccess
         ? 'Storage policy access verified.'
         : 'Storage policy access could not be verified (warning emitted).',
@@ -204,6 +196,8 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       ...(skillsManifestPath === undefined
         ? []
         : [`Wrote offline agent onboarding manifest to ${skillsManifestPath}.`]),
+      `Next steps: store uploads with ${ONBOARDING_DEFAULTS.storageRobot} and serve private assets in Next.js using createNextStorageRoute from @transloadit/viewer/next (${ONBOARDING_DEFAULTS.mediaRoute}).`,
+      `Full-stack example: ${ONBOARDING_DEFAULTS.fullStackExampleUrl}`,
     ]
 
     this.output.print(lines.join('\n'), payload)
@@ -389,7 +383,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       })
 
       return {
-        storageRobot: defaultStorageRobot,
+        storageRobot: ONBOARDING_DEFAULTS.storageRobot,
         workspace,
         asset_id: receipt.asset_id,
         version_id: receipt.version_id,
@@ -421,16 +415,13 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
     const manifest = {
       schemaVersion: 1,
       endpoint: origin,
-      defaultStorageRobot,
+      defaultStorageRobot: ONBOARDING_DEFAULTS.storageRobot,
       storagePrefix: prefix,
+      mediaRoute: ONBOARDING_DEFAULTS.mediaRoute,
+      fullStackExampleUrl: ONBOARDING_DEFAULTS.fullStackExampleUrl,
       ...(workspace === undefined ? {} : { workspace }),
-      recommendedCommands: [
-        'transloadit onboard init --headless --json',
-        'transloadit storage store <file> <prefix/> --hashed --json',
-        'transloadit docs robots get /transloadit/store --json',
-        'transloadit assemblies create --steps <file> --input <file>',
-      ],
-      skills: [...recommendedSkills],
+      recommendedCommands: [...ONBOARDING_DEFAULTS.recommendedCommands],
+      skills: [...ONBOARDING_DEFAULTS.recommendedSkills],
     }
     const flags =
       constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0)
