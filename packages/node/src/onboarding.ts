@@ -30,7 +30,7 @@ export interface OnboardingQuickstartFile {
 
 /**
  * Minimal Next.js App Router + `/transloadit/store` + `@transloadit/viewer` recipe.
- * Kept intentionally tiny (<35 lines of code across all three files).
+ * Kept intentionally tiny (<=42 non-empty lines across all three files).
  */
 export const ONBOARDING_NEXTJS_QUICKSTART_FILES: readonly [
   OnboardingQuickstartFile,
@@ -38,13 +38,22 @@ export const ONBOARDING_NEXTJS_QUICKSTART_FILES: readonly [
   OnboardingQuickstartFile,
 ] = [
   {
-    path: 'app/lib/upload.ts',
+    path: 'lib/transloadit.ts',
     language: 'ts',
     code: [
       "import { Transloadit } from '@transloadit/node'",
       '',
-      "const { TRANSLOADIT_KEY = '', TRANSLOADIT_SECRET = '', TRANSLOADIT_WORKSPACE: workspace = '' } = process.env",
-      'const transloadit = new Transloadit({ authKey: TRANSLOADIT_KEY, authSecret: TRANSLOADIT_SECRET })',
+      'const reqEnv = (name: string) => {',
+      '  const value = process.env[name]',
+      '  if (!value) throw new Error(`Missing required server env var: ${name}`)',
+      '  return value',
+      '}',
+      'export const transloaditConfig = {',
+      "  authKey: reqEnv('TRANSLOADIT_KEY'),",
+      "  authSecret: reqEnv('TRANSLOADIT_SECRET'),",
+      "  workspace: reqEnv('TRANSLOADIT_WORKSPACE'),",
+      '}',
+      'const transloadit = new Transloadit(transloaditConfig)',
       '',
       'export async function uploadResizedWebp(userId: string, file: File) {',
       '  const upload = transloadit.createAssembly({',
@@ -52,13 +61,13 @@ export const ONBOARDING_NEXTJS_QUICKSTART_FILES: readonly [
       '    waitForCompletion: true,',
       '    params: {',
       '      steps: {',
-      "        resized: { robot: '/image/resize', use: ':original', width: 320, format: 'webp' },",
+      "        resized: { robot: '/image/resize', use: ':original', width: 640, format: 'webp' },",
       "        stored: { robot: '/transloadit/store', use: 'resized', path: `uploads/${userId}/${crypto.randomUUID()}.webp` },",
       '      },',
       '    },',
       '  })',
       '  await upload',
-      '  const [stored] = await transloadit.getStoredAssemblyResults({ assemblyId: upload.assemblyId, workspace })',
+      '  const [stored] = await transloadit.getStoredAssemblyResults({ assemblyId: upload.assemblyId, workspace: transloaditConfig.workspace })',
       '  return stored?.asset ?? null',
       '}',
     ].join('\n'),
@@ -68,19 +77,18 @@ export const ONBOARDING_NEXTJS_QUICKSTART_FILES: readonly [
     language: 'ts',
     code: [
       "import { createStorageRoute } from '@transloadit/viewer/server'",
-      "import { findAuthorizedAsset } from '@/lib/assets'",
+      "import { transloaditConfig } from '@/lib/transloadit'",
       '',
       'export const { GET, HEAD } = createStorageRoute({',
-      "  workspace: process.env.TRANSLOADIT_WORKSPACE ?? '',",
-      "  authKey: process.env.TRANSLOADIT_KEY ?? '',",
-      "  authSecret: process.env.TRANSLOADIT_SECRET ?? '',",
-      '  authorizeAsset: ({ request, asset_id, version_id, action }) =>',
-      '    findAuthorizedAsset(request, { asset_id, version_id, action }),',
+      '  ...transloaditConfig,',
+      '  // Replace with your session + DB lookup for (request, asset_id, version_id, action).',
+      "  // Return the user's saved StorageAssetReceipt, or null to deny with 404.",
+      '  authorizeAsset: async ({ request: _request, asset_id: _assetId, version_id: _versionId, action: _action }) => null,',
       '})',
     ].join('\n'),
   },
   {
-    path: 'app/components/UploadedImage.tsx',
+    path: 'components/UploadedImage.tsx',
     language: 'tsx',
     code: [
       "import type { StorageAssetReceipt } from '@transloadit/viewer/react'",

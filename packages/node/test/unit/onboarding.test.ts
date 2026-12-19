@@ -37,7 +37,7 @@ describe('@transloadit/node/onboarding', () => {
     })
   })
 
-  test('exposes canonical defaults, compact (<35 LoC) quickstart, and deterministic drift hash', () => {
+  test('exposes canonical defaults, compact (<=42 LoC) quickstart, and deterministic drift hash', () => {
     expect(ONBOARDING_DEFAULTS).toMatchObject({
       cliCommand: 'npx -y transloadit onboard init',
       storageRobot: '/transloadit/store',
@@ -49,16 +49,22 @@ describe('@transloadit/node/onboarding', () => {
     const nonEmptyCodeLines = ONBOARDING_NEXTJS_QUICKSTART_FILES.flatMap((file) =>
       file.code.split('\n').filter((line) => line.trim() !== ''),
     )
-    expect(nonEmptyCodeLines.length).toBeLessThan(35)
+    expect(nonEmptyCodeLines.length).toBeLessThanOrEqual(42)
 
     for (const file of ONBOARDING_NEXTJS_QUICKSTART_FILES) {
       expect(ONBOARDING_NEXTJS_QUICKSTART_SNIPPET).toContain(`// ${file.path}\n${file.code}`)
     }
+    expect(ONBOARDING_NEXTJS_QUICKSTART_SNIPPET).not.toContain("?? ''")
+    expect(ONBOARDING_NEXTJS_QUICKSTART_SNIPPET).toContain('width: 640')
+    expect(ONBOARDING_NEXTJS_QUICKSTART_SNIPPET).not.toContain('320')
+    expect(ONBOARDING_NEXTJS_QUICKSTART_SNIPPET).toContain('Missing required server env var')
+    expect(ONBOARDING_NEXTJS_QUICKSTART_SNIPPET).toContain('=> null')
 
     const markdown = renderOnboardingQuickstartMarkdown()
     for (const file of ONBOARDING_NEXTJS_QUICKSTART_FILES) {
       expect(markdown).toContain(file.code)
     }
+    expect(markdown).not.toContain('320')
     expect(markdown).toContain('Zero AWS/S3/IAM setup required')
     expect(markdown).toContain('TRANSLOADIT_SECRET')
     expect(markdown).toContain('strictly server-side')
@@ -102,31 +108,13 @@ describe('@transloadit/node/onboarding', () => {
         await writeFile(dest, `${file.code}\n`, 'utf8')
       }
 
-      const stubAssetsPath = join(tempDir, 'lib/assets.ts')
-      await mkdir(dirname(stubAssetsPath), { recursive: true })
-      await writeFile(
-        stubAssetsPath,
-        [
-          "import type { StorageAction, StorageAssetReceipt } from '@transloadit/viewer/server'",
-          '',
-          'export async function findAuthorizedAsset(',
-          '  _request: Request,',
-          '  _query: { asset_id: string; version_id: string; action: StorageAction },',
-          '): Promise<StorageAssetReceipt | null> {',
-          '  return null',
-          '}',
-          '',
-        ].join('\n'),
-        'utf8',
-      )
-
       const glueCheckPath = join(tempDir, 'app/verify-end-to-end.tsx')
       await writeFile(
         glueCheckPath,
         [
+          "import { UploadedImage } from '@/components/UploadedImage'",
+          "import { uploadResizedWebp } from '@/lib/transloadit'",
           "import { GET, HEAD } from './api/transloadit/media/route'",
-          "import { UploadedImage } from './components/UploadedImage'",
-          "import { uploadResizedWebp } from './lib/upload'",
           '',
           'export async function verifyEndToEndTypes(userId: string, file: File, request: Request) {',
           '  const asset = await uploadResizedWebp(userId, file)',
@@ -170,6 +158,7 @@ describe('@transloadit/node/onboarding', () => {
             },
             include: [
               'app/**/*',
+              'components/**/*',
               'lib/**/*',
               join(nodePkgRoot, 'src/alphalib/typings/json-to-ast.d.ts'),
             ],
