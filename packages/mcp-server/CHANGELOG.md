@@ -1,5 +1,13 @@
 # @transloadit/mcp-server
 
+## 0.10.2
+
+### Patch Changes
+
+- 2e66deb: Add `@transloadit/node/onboarding` (and `transloadit/onboarding`) single-source-of-truth onboarding defaults, compiled/tested snippet exports, and markdown renderers backed by real TypeScript/React examples under `examples/onboarding/`, widen `Transloadit#calcSignature` types to accept `CreateAssemblyParams`, and wire `transloadit onboard init` to share `ONBOARDING_DEFAULTS`.
+- Updated dependencies [2e66deb]
+  - @transloadit/node@6.15.0
+
 ## 0.10.1
 
 ### Patch Changes
