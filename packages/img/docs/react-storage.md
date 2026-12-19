@@ -75,11 +75,25 @@ Validate complete canonical receipts with Types/Zod at ingestion.
 
 The server reads `TRANSLOADIT_KEY`, `TRANSLOADIT_SECRET` and `TRANSLOADIT_WORKSPACE` on each
 request. You can override any of them with `authKey`, `authSecret` and `workspace`, respectively.
-Use a key scoped to `smart_cdn:sign` where available. To use a separate Smart CDN key pair,
-pass both `authKey` and `authSecret`. All other `createStorageRoute` options work unchanged.
+Use a key scoped to `smart_cdn:sign` where available. If you override only one credential, the
+other must belong to the same pair.
 
-`next build` needs no credentials for this route. Missing settings return a private, uncached
-500 before authorization. The server logs the missing names and keeps their values private.
+If you already use `TRANSLOADIT_SMART_CDN_KEY` and `TRANSLOADIT_SMART_CDN_SECRET` for private
+catalog images, pass them explicitly. Empty overrides prevent fallback to a broader key if
+either setting is missing.
+
+```ts
+export const { GET, HEAD } = createNextStorageRoute({
+  authorizeAsset,
+  authKey: process.env.TRANSLOADIT_SMART_CDN_KEY ?? '',
+  authSecret: process.env.TRANSLOADIT_SMART_CDN_SECRET ?? '',
+})
+```
+
+`next build` needs no credentials for this route. Missing settings and credentials with
+surrounding whitespace return a private, uncached 500 before authorization. The server logs
+only the affected names. Static options such as `policy`, `baseUrl` and `lifetimeMs` are
+validated when you create the route, as with `createStorageRoute`.
 
 ## Other server runtimes
 

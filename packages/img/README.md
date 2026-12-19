@@ -142,7 +142,8 @@ export const { GET, HEAD } = createNextStorageRoute({ authorizeAsset })
 ```
 
 Set `TRANSLOADIT_KEY`, `TRANSLOADIT_SECRET` and `TRANSLOADIT_WORKSPACE` on the server at runtime.
-This route needs no credentials during `next build`.
+This route needs no credentials during `next build`. If you use the separate Smart CDN key
+pair above, [pass it explicitly](./docs/react-storage.md#nextjs-app-router).
 
 ## When it breaks
 

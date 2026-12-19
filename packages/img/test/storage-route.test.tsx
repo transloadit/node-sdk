@@ -70,7 +70,7 @@ test('Next resolves credentials per request and recovers without recreating the 
   expect(missing.headers.has('location')).toBe(false)
   expect(await missing.text()).toBe('Storage route is not configured.')
   expect(error).toHaveBeenCalledExactlyOnceWith(
-    '[Viewer] Missing Storage configuration: TRANSLOADIT_KEY, TRANSLOADIT_SECRET, TRANSLOADIT_WORKSPACE.',
+    '[Viewer] Missing or invalid Storage configuration: TRANSLOADIT_KEY, TRANSLOADIT_SECRET, TRANSLOADIT_WORKSPACE.',
   )
   expect(authorizeAsset).not.toHaveBeenCalled()
 
@@ -93,7 +93,7 @@ test('Next resolves credentials per request and recovers without recreating the 
   expect(unavailable.status).toBe(500)
   expect(await unavailable.text()).toBe('')
   expect(error).toHaveBeenLastCalledWith(
-    '[Viewer] Missing Storage configuration: TRANSLOADIT_SECRET.',
+    '[Viewer] Missing or invalid Storage configuration: TRANSLOADIT_SECRET.',
   )
   expect(authorizeAsset).toHaveBeenCalledTimes(2)
 })
@@ -129,7 +129,9 @@ test('Next keeps invalid config private and never falls back from an empty overr
   const authorizeAsset = vi.fn(() => receipt)
   const empty = createNextStorageRoute({ ...credentials, authSecret: '', authorizeAsset })
   expect((await empty.GET(request())).status).toBe(500)
-  expect(error).toHaveBeenLastCalledWith('[Viewer] Missing Storage configuration: authSecret.')
+  expect(error).toHaveBeenLastCalledWith(
+    '[Viewer] Missing or invalid Storage configuration: authSecret.',
+  )
 
   const invalid = createNextStorageRoute({
     ...credentials,
@@ -140,9 +142,55 @@ test('Next keeps invalid config private and never falls back from an empty overr
   expect(response.status).toBe(500)
   expect(await response.text()).toBe('Storage route is not configured.')
   expect(error).toHaveBeenLastCalledWith(
-    '[Viewer] Invalid Storage route configuration. Check workspace and route options.',
+    '[Viewer] Missing or invalid Storage configuration: workspace.',
   )
   expect(authorizeAsset).not.toHaveBeenCalled()
+})
+
+test('Next rejects padded credentials and logs each configuration failure once until recovery', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubEnv('TRANSLOADIT_KEY', credentials.authKey)
+  vi.stubEnv('TRANSLOADIT_SECRET', 'private-value\n')
+  const authorizeAsset = vi.fn(() => receipt)
+  const { GET, HEAD } = createNextStorageRoute({ workspace: credentials.workspace, authorizeAsset })
+  expect((await GET(request())).status).toBe(500)
+  expect((await HEAD(request(undefined, 'HEAD'))).status).toBe(500)
+  expect(error).toHaveBeenCalledExactlyOnceWith(
+    '[Viewer] Missing or invalid Storage configuration: TRANSLOADIT_SECRET.',
+  )
+  vi.stubEnv('TRANSLOADIT_SECRET', credentials.authSecret)
+  vi.stubEnv('TRANSLOADIT_KEY', ' padded-key')
+  expect((await GET(request())).status).toBe(500)
+  expect(error).toHaveBeenLastCalledWith(
+    '[Viewer] Missing or invalid Storage configuration: TRANSLOADIT_KEY.',
+  )
+  expect(authorizeAsset).not.toHaveBeenCalled()
+  vi.stubEnv('TRANSLOADIT_KEY', credentials.authKey)
+  expect((await GET(request())).status).toBe(307)
+  vi.stubEnv('TRANSLOADIT_KEY', undefined)
+  expect((await GET(request())).status).toBe(500)
+  expect(error).toHaveBeenCalledTimes(3)
+})
+
+test('Next rejects unsupported methods before looking up credentials', async () => {
+  vi.stubEnv('TRANSLOADIT_SECRET', undefined)
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { GET } = createNextStorageRoute({ authorizeAsset: () => receipt })
+  const response = await GET(request(undefined, 'POST'))
+  expect(response.status).toBe(405)
+  expect(response.headers.get('allow')).toBe('GET, HEAD')
+  expect(error).not.toHaveBeenCalled()
+})
+
+test.each([
+  [{ lifetimeMs: 0 }, /lifetimeMs/],
+  [{ rotationIntervalMs: 0 }, /rotationIntervalMs/],
+  [{ baseUrl: 'invalid' }, /baseUrl/],
+  [{ policy: { widths: [] } }, /Policy widths/],
+] as const)('Next identifies invalid static options before serving requests %j', (option, message) => {
+  expect(() => createNextStorageRoute({ authorizeAsset: () => receipt, ...option })).toThrow(
+    message,
+  )
 })
 
 test('Next snapshots the rendition policy but checks access again on every request', async () => {
