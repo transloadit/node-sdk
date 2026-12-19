@@ -126,6 +126,24 @@ TRANSLOADIT_SMART_CDN_SECRET=…
 
 Restart `next dev` after adding the authorizer. [Private setup and authorization contract](./docs/reference.md#private).
 
+## Private uploads in Next.js
+
+For [live Storage receipts](./docs/react-storage.md#nextjs-app-router), install the current
+release with `npm install --save-exact @transloadit/viewer@latest`. Your app's `authorizeAsset`
+checks the current user's access to the requested version and action and returns its stored
+receipt or `null`.
+
+```ts
+// app/api/transloadit/media/route.ts
+import { createNextStorageRoute } from '@transloadit/viewer/next'
+import { authorizeAsset } from '../../../../lib/media-delivery'
+
+export const { GET, HEAD } = createNextStorageRoute({ authorizeAsset })
+```
+
+Set `TRANSLOADIT_KEY`, `TRANSLOADIT_SECRET` and `TRANSLOADIT_WORKSPACE` on the server at runtime.
+This route needs no credentials during `next build`.
+
 ## When it breaks
 
 Use `errorFallback` for failed delivery; development adds the HEAD result. See the terminal.

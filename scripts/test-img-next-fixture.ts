@@ -14,11 +14,17 @@ import { installFixtureBrowsers } from './install-fixture-browsers.ts'
 import { withProcess } from './withProcess.ts'
 
 const fixtureSecret = 'fixture-secret-must-never-reach-the-browser'
-const renderingEnvironment = {
-  TRANSLOADIT_KEY: 'fixture-auth-key',
-  TRANSLOADIT_SECRET: fixtureSecret,
+const secretlessEnvironment = {
+  TRANSLOADIT_KEY: undefined,
+  TRANSLOADIT_SECRET: undefined,
   TRANSLOADIT_SMART_CDN_KEY: undefined,
   TRANSLOADIT_SMART_CDN_SECRET: undefined,
+  TRANSLOADIT_WORKSPACE: undefined,
+}
+const renderingEnvironment = {
+  ...secretlessEnvironment,
+  TRANSLOADIT_KEY: 'fixture-auth-key',
+  TRANSLOADIT_SECRET: fixtureSecret,
   TRANSLOADIT_WORKSPACE: 'fixture',
 }
 const benchmarkCounts: readonly number[] = [1, 20, 100]
@@ -78,8 +84,17 @@ async function withFixtureServer(
   cdnOrigin: string,
   cacheComponents: string,
   verify: (baseUrl: string) => Promise<void>,
-  mode: 'development' | 'production' = 'production',
+  options: {
+    mode?: 'development' | 'production'
+    environment?: NodeJS.ProcessEnv
+    readyPath?: string
+  } = {},
 ): Promise<void> {
+  const {
+    mode = 'production',
+    environment = renderingEnvironment,
+    readyPath = '/fixture/cli-empty/app/storage-image-example',
+  } = options
   const generatedOptions = resolve(
     fixtureDir,
     'node_modules/.cache/transloadit-images/options.json',
@@ -105,7 +120,7 @@ async function withFixtureServer(
       {
         cwd: fixtureDir,
         env: {
-          ...renderingEnvironment,
+          ...environment,
           IMG_FIXTURE_CDN_ORIGIN: cdnOrigin,
           IMG_FIXTURE_CACHE_COMPONENTS: cacheComponents,
         },
@@ -119,10 +134,7 @@ async function withFixtureServer(
       try {
         const outcome = await Promise.race([
           // The empty scaffold has no image probe before Playwright starts its local CDN.
-          fetchWhenReady(
-            `${baseUrl}/fixture/cli-empty/app/storage-image-example`,
-            abortController.signal,
-          ).then(() => undefined),
+          fetchWhenReady(`${baseUrl}${readyPath}`, abortController.signal).then(() => undefined),
           server,
         ])
         if (outcome === undefined) {
@@ -147,6 +159,47 @@ async function withFixtureServer(
   }
 
   throw new Error('Next.js fixture could not reserve a port after five attempts')
+}
+
+async function checkMediaRoute(
+  directory: string,
+  cdnOrigin: string,
+  cacheComponents: string,
+): Promise<void> {
+  const { asset_id, version_id } = fixtureStorageIdentity('documents/avatar.jpg')
+  const query = new URLSearchParams({ asset_id, version_id, action: 'download' })
+  // Start the same build twice to catch a configuration error frozen by prerendering.
+  for (const { environment, status, message } of [
+    {
+      environment: secretlessEnvironment,
+      status: 500,
+      message: 'Storage route is not configured.',
+    },
+    { environment: renderingEnvironment, status: 404, message: 'Not found' },
+  ]) {
+    await withFixtureServer(
+      directory,
+      cdnOrigin,
+      cacheComponents,
+      async (baseUrl) => {
+        const url = `${baseUrl}/fixture/api/transloadit/media?${query}`
+        for (const method of ['GET', 'HEAD']) {
+          const response = await fetch(url, { method, redirect: 'manual' })
+          assert(response.status === status, `${method} expected ${status}, got ${response.status}`)
+          assert(
+            response.headers.get('cache-control') === 'private, no-store',
+            'Media errors must be private',
+          )
+          assert(!response.headers.has('location'), 'Media errors must not redirect')
+          assert(
+            (await response.text()) === (method === 'HEAD' ? '' : message),
+            `Unexpected ${method} error body`,
+          )
+        }
+      },
+      { environment, readyPath: '/fixture/storage-image-example' },
+    )
+  }
 }
 
 async function assertTreeExcludes(directory: string, forbidden: string): Promise<void> {
@@ -335,8 +388,7 @@ async function main(): Promise<void> {
       env: { IMG_DOGFOOD_DOC: dogfoodPath },
       stdio: 'inherit',
     })
-    // Build the actual generated public app in isolation: no private routes that could mask a
-    // public-only credential dependency, no custom compiler options, and no secrets in its env.
+    // Keep the generated public app isolated from private images, compiler overrides and keys.
     const publicDir = resolve(temporaryRoot, 'public-only')
     await cp(resolve(fixtureDir, 'app/cli-image'), publicDir, { recursive: true })
     for (const file of [
@@ -351,6 +403,10 @@ async function main(): Promise<void> {
     await cp(
       resolve(fixtureDir, 'app/package-public/page.tsx'),
       resolve(publicDir, 'app/storage-image-example/page.tsx'),
+    )
+    await cp(
+      resolve(fixtureDir, 'secretless-route.ts'),
+      resolve(publicDir, 'app/api/transloadit/media/route.ts'),
     )
     await execa('npx', ['--no-install', 'tsc', '--project', 'tsconfig.tooling.json'], {
       cwd: fixtureDir,
@@ -402,17 +458,14 @@ async function main(): Promise<void> {
           {
             cwd: publicDir,
             env: {
-              TRANSLOADIT_WORKSPACE: undefined,
-              TRANSLOADIT_KEY: undefined,
-              TRANSLOADIT_SECRET: undefined,
-              TRANSLOADIT_SMART_CDN_KEY: undefined,
-              TRANSLOADIT_SMART_CDN_SECRET: undefined,
+              ...secretlessEnvironment,
               IMG_FIXTURE_CDN_ORIGIN: cdnOrigin,
               IMG_FIXTURE_CACHE_COMPONENTS: cacheComponents,
             },
             stdio: 'inherit',
           },
         )
+        await checkMediaRoute(publicDir, cdnOrigin, cacheComponents)
       } finally {
         await rename(resolve(publicDir, 'node_modules'), resolve(fixtureDir, 'node_modules'))
       }
@@ -646,7 +699,7 @@ async function main(): Promise<void> {
           stdio: 'inherit',
         })
       },
-      'development',
+      { mode: 'development' },
     )
   } finally {
     await rm(temporaryRoot, { force: true, recursive: true })

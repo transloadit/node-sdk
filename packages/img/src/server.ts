@@ -11,6 +11,7 @@ import {
 } from './imageSource.ts'
 import { previewUrlParams } from './previewUrlParams.ts'
 import { createStorageModel, snapshotStoragePolicy } from './storage.ts'
+import { respond } from './storageResponse.ts'
 import { storageServeTemplate } from './storageTemplates.ts'
 
 export type {
@@ -91,22 +92,6 @@ function parseSelection(request: Request): Selection | undefined {
   )
     return
   return { asset_id, version_id, action, w, f, crop }
-}
-
-function respond(
-  request: Request,
-  status: number,
-  message: string,
-  headers?: HeadersInit,
-): Response {
-  const responseHeaders = new Headers(headers)
-  responseHeaders.set('Cache-Control', 'private, no-store')
-  responseHeaders.set('Vary', 'Cookie, Authorization')
-  responseHeaders.set('Referrer-Policy', 'no-referrer')
-  return new Response(request.method === 'HEAD' ? null : message, {
-    status,
-    headers: responseHeaders,
-  })
 }
 
 function validateConfiguration(options: StorageRouteOptions): void {

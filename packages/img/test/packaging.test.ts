@@ -139,12 +139,14 @@ test('the initial Viewer bundle defers document parsers and HLS', async () => {
   ).toBe(true)
 })
 
-test('browser bundles cannot import the credential-bearing server factory', async () => {
+test.each([
+  ['@transloadit/viewer/server', 'createStorageRoute'],
+  ['@transloadit/viewer/next', 'createNextStorageRoute'],
+])('browser bundles cannot import the credential-bearing factory from %s', async (entry, factory) => {
   await expect(
     build({
       stdin: {
-        contents:
-          "import { createStorageRoute } from '@transloadit/viewer/server'; console.log(createStorageRoute)",
+        contents: `import { ${factory} } from '${entry}'; console.log(${factory})`,
         resolveDir: import.meta.dirname,
       },
       bundle: true,

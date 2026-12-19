@@ -1,6 +1,7 @@
 import type { StorageAssetReceipt, StorageImageReceipt } from '@transloadit/viewer/react'
 
 import { parseSmartCdnUrl } from '@transloadit/utils'
+import { createNextStorageRoute } from '@transloadit/viewer/next'
 import { getStorageAssetHref, Image } from '@transloadit/viewer/react'
 import { createStorageRoute } from '@transloadit/viewer/server'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -52,6 +53,108 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+test('Next resolves credentials per request and recovers without recreating the route', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubEnv('TRANSLOADIT_KEY', undefined)
+  vi.stubEnv('TRANSLOADIT_SECRET', undefined)
+  vi.stubEnv('TRANSLOADIT_WORKSPACE', undefined)
+  const authorizeAsset = vi.fn(() => receipt)
+  const { GET, HEAD } = createNextStorageRoute({ authorizeAsset })
+  expect(error).not.toHaveBeenCalled()
+
+  const missing = await GET(request())
+  expect(missing.status).toBe(500)
+  expect(missing.headers.get('cache-control')).toBe('private, no-store')
+  expect(missing.headers.has('location')).toBe(false)
+  expect(await missing.text()).toBe('Storage route is not configured.')
+  expect(error).toHaveBeenCalledExactlyOnceWith(
+    '[Viewer] Missing Storage configuration: TRANSLOADIT_KEY, TRANSLOADIT_SECRET, TRANSLOADIT_WORKSPACE.',
+  )
+  expect(authorizeAsset).not.toHaveBeenCalled()
+
+  vi.stubEnv('TRANSLOADIT_KEY', credentials.authKey)
+  vi.stubEnv('TRANSLOADIT_SECRET', credentials.authSecret)
+  vi.stubEnv('TRANSLOADIT_WORKSPACE', credentials.workspace)
+  const configured = await GET(request())
+  expect(configured.status).toBe(307)
+  const location = new URL(configured.headers.get('location') ?? '')
+  expect(location.searchParams.get('auth_key')).toBe(credentials.authKey)
+
+  vi.stubEnv('TRANSLOADIT_KEY', 'rotated-key')
+  const rotated = await HEAD(request(undefined, 'HEAD'))
+  expect(rotated.status).toBe(307)
+  expect(new URL(rotated.headers.get('location') ?? '').searchParams.get('auth_key')).toBe(
+    'rotated-key',
+  )
+  vi.stubEnv('TRANSLOADIT_SECRET', '  ')
+  const unavailable = await HEAD(request(undefined, 'HEAD'))
+  expect(unavailable.status).toBe(500)
+  expect(await unavailable.text()).toBe('')
+  expect(error).toHaveBeenLastCalledWith(
+    '[Viewer] Missing Storage configuration: TRANSLOADIT_SECRET.',
+  )
+  expect(authorizeAsset).toHaveBeenCalledTimes(2)
+})
+
+test.each([
+  { workspace: credentials.workspace },
+  { authKey: credentials.authKey },
+  { authSecret: credentials.authSecret },
+  credentials,
+])('Next accepts independent overrides and preserves the Web route options %j', async (overrides) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-01-01T00:01:05Z'))
+  vi.stubEnv('TRANSLOADIT_WORKSPACE', 'workspace' in overrides ? 'other' : credentials.workspace)
+  vi.stubEnv('TRANSLOADIT_KEY', 'authKey' in overrides ? 'other' : credentials.authKey)
+  vi.stubEnv('TRANSLOADIT_SECRET', 'authSecret' in overrides ? 'other' : credentials.authSecret)
+  const options = {
+    authorizeAsset: () => receipt,
+    lifetimeMs: 300_000,
+    rotationIntervalMs: 150_000,
+    baseUrl: 'https://cdn.example/file/{workspace}',
+  }
+  const next = createNextStorageRoute({ ...options, ...overrides })
+  const explicit = createStorageRoute({ ...options, ...credentials })
+  const expected = await explicit.GET(request())
+  const response = await next.GET(request())
+  expect(response.status).toBe(307)
+  expect(response.headers.get('location')).toBe(expected.headers.get('location'))
+})
+
+test('Next keeps invalid config private and never falls back from an empty override', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubEnv('TRANSLOADIT_SECRET', credentials.authSecret)
+  const authorizeAsset = vi.fn(() => receipt)
+  const empty = createNextStorageRoute({ ...credentials, authSecret: '', authorizeAsset })
+  expect((await empty.GET(request())).status).toBe(500)
+  expect(error).toHaveBeenLastCalledWith('[Viewer] Missing Storage configuration: authSecret.')
+
+  const invalid = createNextStorageRoute({
+    ...credentials,
+    workspace: 'private value',
+    authorizeAsset,
+  })
+  const response = await invalid.GET(request())
+  expect(response.status).toBe(500)
+  expect(await response.text()).toBe('Storage route is not configured.')
+  expect(error).toHaveBeenLastCalledWith(
+    '[Viewer] Invalid Storage route configuration. Check workspace and route options.',
+  )
+  expect(authorizeAsset).not.toHaveBeenCalled()
+})
+
+test('Next snapshots the rendition policy but checks access again on every request', async () => {
+  const policy = { maximumWidth: 320 }
+  const url = preview(receipt, { policy })
+  const authorizeAsset = vi.fn((): StorageAssetReceipt | null => receipt)
+  const { GET, HEAD } = createNextStorageRoute({ ...credentials, policy, authorizeAsset })
+  policy.maximumWidth = 1001
+  expect((await GET(request(preview()))).status).toBe(404)
+  expect((await GET(request(url))).status).toBe(307)
+  authorizeAsset.mockReturnValue(null)
+  expect((await HEAD(request(url, 'HEAD'))).status).toBe(404)
 })
 
 test.each([
