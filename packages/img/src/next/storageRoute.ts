@@ -22,10 +22,10 @@ export function createNextStorageRoute(options: NextStorageRouteOptions): Storag
   const { authKey: key, authSecret: secret, workspace: slug } = options
   let lastProblem: string | undefined
   return createStorageHandlers(options, () => {
-    // Each override is independent. A blank override must not fall back to another signing key.
-    const authKey = key ?? process.env.TRANSLOADIT_KEY
-    const authSecret = secret ?? process.env.TRANSLOADIT_SECRET
-    const workspace = slug ?? process.env.TRANSLOADIT_WORKSPACE
+    // Only omission selects a default. Null or blank overrides must not select another key.
+    const authKey = key === undefined ? process.env.TRANSLOADIT_KEY : key
+    const authSecret = secret === undefined ? process.env.TRANSLOADIT_SECRET : secret
+    const workspace = slug === undefined ? process.env.TRANSLOADIT_WORKSPACE : slug
     const validKey = isCredential(authKey)
     const validSecret = isCredential(authSecret)
     const validWorkspace = isStorageWorkspace(workspace)

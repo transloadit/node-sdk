@@ -29,8 +29,8 @@ interface Selection {
   crop?: string
 }
 
-function parseSelection(url: string): Selection | undefined {
-  const params = new URL(url).searchParams
+function parseSelection(request: Request): Selection | undefined {
+  const params = new URL(request.url).searchParams
   const action = params.get('action')
   if (action !== 'preview' && action !== 'original' && action !== 'download') return
   const allowed =
@@ -114,12 +114,11 @@ export function createStorageHandlers(
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return respond(request, 405, 'Method not allowed', { Allow: 'GET, HEAD' })
     // Reading the request URL first keeps Next.js from prerendering a configuration error.
-    const url = request.url
+    const selection = parseSelection(request)
+    if (selection === undefined) return respond(request, 404, 'Not found')
     const credentials = getCredentials()
     if (!credentials) return respond(request, 500, 'Storage route is not configured.')
     const { workspace, authKey, authSecret } = credentials
-    const selection = parseSelection(url)
-    if (selection === undefined) return respond(request, 404, 'Not found')
     let failureStage = 'authorization'
     try {
       const { asset_id, version_id, action } = selection
@@ -150,7 +149,7 @@ export function createStorageHandlers(
           if (candidate === undefined) {
             if (diagnostics)
               console.warn(
-                '[Viewer] Use the same policy on Image and createStorageRoute. Permitted candidate shape:',
+                '[Viewer] Use the same policy on Image and the Storage route. Permitted candidate shape:',
                 candidates.map(({ urlParams }) => ({
                   w: urlParams.w,
                   f: urlParams.f,

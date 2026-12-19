@@ -172,13 +172,30 @@ test('Next rejects padded credentials and logs each configuration failure once u
   expect(error).toHaveBeenCalledTimes(3)
 })
 
-test('Next rejects unsupported methods before looking up credentials', async () => {
+test.each([
+  { authKey: null },
+  { authSecret: null },
+  { workspace: null },
+])('Next never falls back from an explicit null override %j', async (override) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubEnv('TRANSLOADIT_KEY', credentials.authKey)
+  vi.stubEnv('TRANSLOADIT_SECRET', credentials.authSecret)
+  vi.stubEnv('TRANSLOADIT_WORKSPACE', credentials.workspace)
+  const authorizeAsset = vi.fn(() => receipt)
+  // @ts-expect-error JavaScript callers can supply null through a configuration file.
+  const { GET } = createNextStorageRoute({ ...override, authorizeAsset })
+  expect((await GET(request())).status).toBe(500)
+  expect(authorizeAsset).not.toHaveBeenCalled()
+})
+
+test('Next rejects unsupported methods and malformed requests before looking up credentials', async () => {
   vi.stubEnv('TRANSLOADIT_SECRET', undefined)
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
   const { GET } = createNextStorageRoute({ authorizeAsset: () => receipt })
   const response = await GET(request(undefined, 'POST'))
   expect(response.status).toBe(405)
   expect(response.headers.get('allow')).toBe('GET, HEAD')
+  expect((await GET(request(mutate({ action: 'unknown' })))).status).toBe(404)
   expect(error).not.toHaveBeenCalled()
 })
 
@@ -750,7 +767,7 @@ test('drift diagnostics run only after authorization and contain only candidate 
   await handler.GET(request(mutate({ w: '999' })))
   expect(warn).toHaveBeenCalledOnce()
   const message = JSON.stringify(warn.mock.calls)
-  expect(message).toContain('same policy')
+  expect(message).toContain('same policy on Image and the Storage route')
   expect(message).toContain('1001')
   expect(message).not.toContain(receipt.asset_id)
   expect(message).not.toContain(receipt.path)

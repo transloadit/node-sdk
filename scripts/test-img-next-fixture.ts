@@ -166,16 +166,12 @@ async function checkMediaRoute(
   cdnOrigin: string,
   cacheComponents: string,
 ): Promise<void> {
-  const { asset_id, version_id } = fixtureStorageIdentity('documents/avatar.jpg')
+  const { asset_id, version_id } = fixtureStorageIdentity('website/hero.jpg')
   const query = new URLSearchParams({ asset_id, version_id, action: 'download' })
   // Start the same build twice to catch a configuration error frozen by prerendering.
-  for (const { environment, status, message } of [
-    {
-      environment: secretlessEnvironment,
-      status: 500,
-      message: 'Storage route is not configured.',
-    },
-    { environment: renderingEnvironment, status: 404, message: 'Not found' },
+  for (const { environment, status } of [
+    { environment: secretlessEnvironment, status: 500 },
+    { environment: renderingEnvironment, status: 307 },
   ]) {
     await withFixtureServer(
       directory,
@@ -184,15 +180,36 @@ async function checkMediaRoute(
       async (baseUrl) => {
         const url = `${baseUrl}/fixture/api/transloadit/media?${query}`
         for (const method of ['GET', 'HEAD']) {
-          const response = await fetch(url, { method, redirect: 'manual' })
+          const response = await fetch(url, {
+            method,
+            headers: { Cookie: 'fixture-session=fixture' },
+            redirect: 'manual',
+          })
           assert(response.status === status, `${method} expected ${status}, got ${response.status}`)
           assert(
             response.headers.get('cache-control') === 'private, no-store',
-            'Media errors must be private',
+            'Media responses must be private',
           )
-          assert(!response.headers.has('location'), 'Media errors must not redirect')
+          const location = response.headers.get('location')
+          if (status === 307) {
+            assert(location, 'Configured media route must redirect')
+            const target = new URL(location)
+            assert(
+              target.hostname === `${renderingEnvironment.TRANSLOADIT_WORKSPACE}.tlcdn.com`,
+              'Wrong runtime workspace',
+            )
+            assert(
+              target.searchParams.get('auth_key') === renderingEnvironment.TRANSLOADIT_KEY,
+              'Wrong runtime signing key',
+            )
+            assert(target.searchParams.get('sig'), 'Missing runtime signature')
+            assert((await response.text()) === '', 'Media redirect must have an empty body')
+            continue
+          }
+          assert(!location, 'Media errors must not redirect')
           assert(
-            (await response.text()) === (method === 'HEAD' ? '' : message),
+            (await response.text()) ===
+              (method === 'HEAD' ? '' : 'Storage route is not configured.'),
             `Unexpected ${method} error body`,
           )
         }
