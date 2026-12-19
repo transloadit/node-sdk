@@ -1,6 +1,6 @@
 # Dynamic receipts in React
 
-Install `@transloadit/viewer@0.5.2` with `--save-exact` alongside React 19. The `/react` and
+Run `npm install --save-exact @transloadit/viewer@latest` alongside React 19. The `/react` and
 `/server` entries require Viewer 0.0.3 or newer. Storage requires a matching API2 deployment
 with the pinned Built-ins.
 Receipts come from your authenticated data layer. Keep credentials in your server route.
@@ -55,6 +55,50 @@ absolute path without query/fragment; include your application's base path. Pass
 to the href helper, which requires `action: 'original' | 'download'`. Originals support non-image
 receipts too. Downloads use the last path segment of the authoritative receipt as their filename.
 
+## Next.js App Router
+
+Connect the default endpoint to your application's permission check.
+No image catalog or Next.js plugin is required for this route.
+
+```ts
+// app/api/transloadit/media/route.ts
+import { createNextStorageRoute } from '@transloadit/viewer/next'
+import { authorizeAsset } from '../../../../lib/media-delivery'
+
+export const { GET, HEAD } = createNextStorageRoute({ authorizeAsset })
+```
+
+`authorizeAsset({ request, asset_id, version_id, action })` must return the authorized canonical
+receipt or `null`, synchronously or asynchronously. Authorize `preview`, `original` and `download`
+separately. The route checks the workspace, exact IDs, safe path and preview geometry.
+Validate complete canonical receipts with Types/Zod at ingestion.
+
+The server reads `TRANSLOADIT_KEY`, `TRANSLOADIT_SECRET` and `TRANSLOADIT_WORKSPACE` on each
+request. You can override any of them with `authKey`, `authSecret` and `workspace`, respectively.
+Use a key scoped to `smart_cdn:sign` where available. If you override only one credential, the
+other must belong to the same pair.
+
+If you already use `TRANSLOADIT_SMART_CDN_KEY` and `TRANSLOADIT_SMART_CDN_SECRET` for private
+catalog images, pass them explicitly. Empty overrides prevent fallback to a broader key if
+either setting is missing.
+
+```ts
+export const { GET, HEAD } = createNextStorageRoute({
+  authorizeAsset,
+  authKey: process.env.TRANSLOADIT_SMART_CDN_KEY ?? '',
+  authSecret: process.env.TRANSLOADIT_SMART_CDN_SECRET ?? '',
+})
+```
+
+`next build` needs no credentials for this route. Missing settings and credentials with
+surrounding whitespace return a private, uncached 500 before authorization. The server logs
+only the affected names. Static options such as `policy`, `baseUrl` and `lifetimeMs` are
+validated when you create the route, as with `createStorageRoute`.
+
+## Other server runtimes
+
+Pass explicit credentials and the same authorizer contract to the Web handler.
+
 ```ts
 import { createStorageRoute } from '@transloadit/viewer/server'
 
@@ -66,17 +110,9 @@ export const { GET, HEAD } = createStorageRoute({
 })
 ```
 
-`authorizeAsset({ request, asset_id, version_id, action })` must return the authorized canonical
-receipt or `null`, synchronously or asynchronously. Actions are `preview`, `original`, and
-`download`; authorize each separately. The route validates workspace, exact IDs, safe path, and
-preview geometry. Its structural receipt types describe the delivery fields; validate complete
-canonical receipts with Types/Zod at ingestion.
-
 The neutral handler uses Web Request/Response/WebCrypto with explicit configuration, no
 environment reads, filesystem, Next, or Node SDK. Its `/server` export is unavailable to browser
-bundles. Keep configuration in server modules; Next applications can add `import 'server-only'`
-there. Use credentials scoped to `smart_cdn:sign` where available. Environment configuration in
-the recipe below is an application choice, never an implicit package lookup.
+bundles. Keep configuration in server modules.
 
 Worker server conditions (`workerd`, `edge-light`) resolve the same Web handler before the
 browser guard. See [Wrangler's conditional exports](https://developers.cloudflare.com/workers/wrangler/bundling/#conditional-exports).
@@ -93,21 +129,12 @@ No bearer grants or capabilities belong in query arguments.
 ```ts
 // app/api/transloadit/media/route.ts
 import { convexAuthNextjsToken } from '@convex-dev/auth/nextjs/server'
-import { createStorageRoute } from '@transloadit/viewer/server'
+import { createNextStorageRoute } from '@transloadit/viewer/next'
 import { fetchQuery } from 'convex/nextjs'
 
 import { api } from '../../../../convex/_generated/api'
 
-function required(name: string): string {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing server configuration: ${name}`)
-  return value
-}
-
-export const { GET, HEAD } = createStorageRoute({
-  workspace: required('TRANSLOADIT_WORKSPACE'),
-  authKey: required('TRANSLOADIT_SMART_CDN_KEY'),
-  authSecret: required('TRANSLOADIT_SMART_CDN_SECRET'),
+export const { GET, HEAD } = createNextStorageRoute({
   async authorizeAsset({ asset_id, version_id, action }) {
     const token = await convexAuthNextjsToken()
     if (!token) return null
