@@ -2,7 +2,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { createMcpClient, isRecord, parseToolPayload } from '../e2e/mcp-client.ts'
+import { createMcpClient } from '../e2e/mcp-client.ts'
 
 describe('mcp-server robots (unit)', { timeout: 20000 }, () => {
   let client: Client
@@ -15,28 +15,35 @@ describe('mcp-server robots (unit)', { timeout: 20000 }, () => {
     await client?.close()
   })
 
-  it('returns full docs for multiple robots', async () => {
+  const httpImportHelp = {
+    name: '/http/import',
+    summary: expect.any(String),
+    required_params: expect.any(Array),
+    optional_params: expect.any(Array),
+    examples: expect.arrayContaining([expect.objectContaining({ snippet: expect.any(Object) })]),
+  }
+
+  it('returns full help for a single Robot even with the legacy summary option', async () => {
+    const result = await client.callTool({
+      name: 'transloadit_get_robot_help',
+      arguments: { robot_name: '/http/import', detail_level: 'summary' },
+    })
+
+    expect(result.structuredContent).toMatchObject({ status: 'ok', robot: httpImportHelp })
+  })
+
+  it('returns full docs for multiple robots and identifies unknown names', async () => {
     const helpResult = await client.callTool({
       name: 'transloadit_get_robot_help',
       arguments: {
-        robot_names: ['/http/import', '/image/resize'],
+        robot_names: ['/http/import', '/unknown/robot', '/image/resize'],
       },
     })
 
-    const helpPayload = parseToolPayload(helpResult)
-    expect(helpPayload.status).toBe('ok')
-    expect(Array.isArray(helpPayload.robots)).toBe(true)
-
-    const robots = helpPayload.robots as unknown[]
-    const httpImport = robots.find((robot) => isRecord(robot) && robot.name === '/http/import') as
-      | Record<string, unknown>
-      | undefined
-
-    expect(httpImport).toBeDefined()
-    expect(typeof httpImport?.summary).toBe('string')
-    expect(Array.isArray(httpImport?.required_params)).toBe(true)
-    expect(Array.isArray(httpImport?.optional_params)).toBe(true)
-    expect(Array.isArray(httpImport?.examples)).toBe(true)
-    expect((httpImport?.examples as unknown[] | undefined)?.length).toBeGreaterThan(0)
+    expect(helpResult.structuredContent).toMatchObject({
+      status: 'ok',
+      robots: [httpImportHelp, { name: '/image/resize' }],
+      not_found: ['/unknown/robot'],
+    })
   })
 })
