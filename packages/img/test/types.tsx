@@ -1,3 +1,5 @@
+import type { Preview, PreviewEnvelope } from '@transloadit/viewer/embed'
+
 import type { TransloaditImageModelOptions, TransloaditImageSource } from '../src/index.ts'
 import type {
   TransloaditImageComponent,
@@ -6,9 +8,30 @@ import type {
   TransloaditRedirectImageIntegration,
 } from '../src/next/server.tsx'
 
+import { DocumentEmbed } from '@transloadit/viewer/react'
+
 import { createTransloaditImageModel } from '../src/index.ts'
 import { Image as ProjectImage, TransloaditPicture } from '../src/next/index.tsx'
 import { createImages } from '../src/next/server.tsx'
+
+declare const reader: Preview
+reader.on('pageChange', (page) => page.toFixed())
+// @ts-expect-error The reader reports a one-based number.
+reader.on('pageChange', (page: string) => page)
+const blocked: PreviewEnvelope = {
+  source: 'transloadit-preview',
+  v: 1,
+  type: 'error',
+  // @ts-expect-error Only the helper can infer a blocked frame.
+  reason: 'blocked',
+}
+// @ts-expect-error A bare token needs a Workspace.
+const missingWorkspace = <DocumentEmbed token="share" />
+// @ts-expect-error A share is supplied once, as a URL or a token.
+const duplicateShare = <DocumentEmbed src="url" token="share" workspace="course" />
+void blocked
+void missingWorkspace
+void duplicateShare
 
 const modelOptions: TransloaditImageModelOptions = {
   expiresAt: Date.UTC(2030, 0, 1),
