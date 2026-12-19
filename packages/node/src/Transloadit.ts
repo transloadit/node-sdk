@@ -1645,7 +1645,7 @@ export class Transloadit {
   }
 
   calcSignature(
-    params: OptionalAuthParams,
+    params: CreateAssemblyParams | OptionalAuthParams,
     algorithm?: string,
   ): { signature: string; params: string } {
     if (!this._authKey || !this._authSecret) {

@@ -42,7 +42,13 @@ const config: KnipConfig = {
       ],
     },
     'packages/node': {
-      entry: ['src/Transloadit.ts', 'src/cli.ts', 'test/**/*.{ts,tsx,js,jsx}', 'vitest.config.ts'],
+      entry: [
+        'src/Transloadit.ts',
+        'src/cli.ts',
+        'src/onboarding.ts',
+        'test/**/*.{ts,tsx,js,jsx}',
+        'vitest.config.ts',
+      ],
       project: ['{src,test}/**/*.{ts,tsx,js,jsx}'],
       ignore: [...sharedIgnore, alphalibIgnore],
       ignoreDependencies: [
@@ -78,6 +84,7 @@ const config: KnipConfig = {
         'src/cli.ts',
         'src/cli/commands/**/*.ts',
         'src/cli/types.ts',
+        'src/onboarding.ts',
         'src/tus.ts',
       ],
       project: ['src/**/*.{ts,tsx,js,jsx}'],
