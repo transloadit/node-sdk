@@ -15,6 +15,12 @@ import { getSignedSmartCdnUrl } from '@transloadit/utils/node'
 import { Command, Option } from 'clipanion'
 
 import { tryCatch } from '../../alphalib/tryCatch.ts'
+import {
+  ONBOARDING_DEFAULTS,
+  ONBOARDING_NEXTJS_QUICKSTART_SNIPPET,
+  renderOnboardingQuickstartHash,
+  renderOnboardingQuickstartMarkdown,
+} from '../../onboarding.ts'
 import { Transloadit } from '../../Transloadit.ts'
 import { deviceLogin } from '../deviceLogin.ts'
 import {
@@ -38,14 +44,7 @@ import { UnauthenticatedCommand } from './BaseCommand.ts'
 const probePngBase64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 
-const defaultStorageRobot = '/transloadit/store'
-
-const recommendedSkills = [
-  'transloadit',
-  'docs-transloadit-robots',
-  'integrate-asset-delivery-with-transloadit-smartcdn-in-nextjs',
-  'integrate-uppy-transloadit-s3-uploading-to-nextjs',
-] as const
+const defaultStorageRobot = ONBOARDING_DEFAULTS.storageRobot
 
 type OnboardAuthMode = 'device' | 'device-no-browser' | 'env' | 'saved' | 'stdin'
 
@@ -103,7 +102,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       'Run a zero-config /transloadit/store verification Assembly; pass --no-verify-assembly to skip',
   })
 
-  storagePrefix = Option.String('--storage-prefix', 'onboard/', {
+  storagePrefix = Option.String('--storage-prefix', ONBOARDING_DEFAULTS.defaultStoragePrefix, {
     description: 'Destination directory prefix in Transloadit Storage for the verification probe',
   })
 
@@ -116,7 +115,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       'Write an offline agent onboarding manifest (.agents/transloadit-onboarding.json) with /transloadit/store defaults',
   })
 
-  skillsFile = Option.String('--skills-file', '.agents/transloadit-onboarding.json', {
+  skillsFile = Option.String('--skills-file', ONBOARDING_DEFAULTS.skillsManifestFile, {
     description: 'Destination path for the optional --skills manifest',
   })
 
@@ -171,9 +170,17 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
     }
 
     const workspace = verifiedAssembly?.workspace ?? resolvedWorkspace ?? credentials.workspace
+    const quickstartMarkdown = renderOnboardingQuickstartMarkdown()
+    const quickstartHash = renderOnboardingQuickstartHash(quickstartMarkdown)
     let skillsManifestPath: string | undefined
     if (this.skills) {
-      skillsManifestPath = await this.#writeSkillsManifest(origin, prefix, workspace)
+      skillsManifestPath = await this.#writeSkillsManifest(
+        origin,
+        prefix,
+        quickstartMarkdown,
+        quickstartHash,
+        workspace,
+      )
     }
 
     const payload = {
@@ -183,6 +190,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       defaultStorageRobot,
       storagePrefix: prefix,
       storagePolicyAccess,
+      quickstartHash,
       ...(workspace === undefined ? {} : { workspace }),
       ...(savedFile === undefined ? {} : { savedCredentialsFile: savedFile }),
       ...(verifiedAssembly === undefined ? {} : { verifiedAssembly }),
@@ -204,6 +212,8 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       ...(skillsManifestPath === undefined
         ? []
         : [`Wrote offline agent onboarding manifest to ${skillsManifestPath}.`]),
+      '',
+      quickstartMarkdown,
     ]
 
     this.output.print(lines.join('\n'), payload)
@@ -403,7 +413,13 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
     }
   }
 
-  async #writeSkillsManifest(origin: string, prefix: string, workspace?: string): Promise<string> {
+  async #writeSkillsManifest(
+    origin: string,
+    prefix: string,
+    quickstartMarkdown: string,
+    quickstartHash: string,
+    workspace?: string,
+  ): Promise<string> {
     const target = resolve(this.skillsFile)
     const parentDir = dirname(target)
     if (parentDir !== process.cwd()) {
@@ -424,13 +440,16 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
       defaultStorageRobot,
       storagePrefix: prefix,
       ...(workspace === undefined ? {} : { workspace }),
-      recommendedCommands: [
-        'transloadit onboard init --headless --json',
-        'transloadit storage store <file> <prefix/> --hashed --json',
-        'transloadit docs robots get /transloadit/store --json',
-        'transloadit assemblies create --steps <file> --input <file>',
-      ],
-      skills: [...recommendedSkills],
+      envVars: [...ONBOARDING_DEFAULTS.envVars],
+      viewerPackage: ONBOARDING_DEFAULTS.viewerPackage,
+      mediaRoute: ONBOARDING_DEFAULTS.mediaRoute,
+      recommendedCommands: [...ONBOARDING_DEFAULTS.recommendedCommands],
+      skills: [...ONBOARDING_DEFAULTS.recommendedSkills],
+      quickstart: {
+        hash: quickstartHash,
+        snippet: ONBOARDING_NEXTJS_QUICKSTART_SNIPPET,
+        markdown: quickstartMarkdown,
+      },
     }
     const flags =
       constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0)

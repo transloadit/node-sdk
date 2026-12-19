@@ -8,6 +8,12 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import OutputCtl from '../../../src/cli/OutputCtl.ts'
 import { main } from '../../../src/cli.ts'
+import {
+  ONBOARDING_DEFAULTS,
+  ONBOARDING_NEXTJS_QUICKSTART_SNIPPET,
+  renderOnboardingQuickstartHash,
+  renderOnboardingQuickstartMarkdown,
+} from '../../../src/onboarding.ts'
 import { Transloadit } from '../../../src/Transloadit.ts'
 
 const { waits, userHome } = vi.hoisted(() => {
@@ -118,18 +124,22 @@ test('headless onboarding uses shell credentials, verifies /transloadit/store As
 
   await main(['onboard', 'init', '--headless', '--endpoint', origin, '--skills', '--json'])
 
+  const expectedMarkdown = renderOnboardingQuickstartMarkdown()
+  const expectedHash = renderOnboardingQuickstartHash(expectedMarkdown)
+
   expect(process.exitCode).toBeUndefined()
   expect(OutputCtl.prototype.print).toHaveBeenCalledWith(
-    expect.stringContaining('/transloadit/store'),
+    expect.stringContaining(expectedMarkdown),
     expect.objectContaining({
       ok: true,
       authMode: 'env',
       endpoint: origin,
-      defaultStorageRobot: '/transloadit/store',
+      defaultStorageRobot: ONBOARDING_DEFAULTS.storageRobot,
       storagePolicyAccess: true,
+      quickstartHash: expectedHash,
       workspace: 'ci-workspace',
       verifiedAssembly: expect.objectContaining({
-        storageRobot: '/transloadit/store',
+        storageRobot: ONBOARDING_DEFAULTS.storageRobot,
         workspace: 'ci-workspace',
         asset_id: 'A'.repeat(22),
         path: expect.stringMatching(/^onboard\/probe-\d+-[0-9a-f-]{36}\.png$/),
@@ -146,8 +156,18 @@ test('headless onboarding uses shell credentials, verifies /transloadit/store As
   expect(manifestText).not.toContain('headless-secret-never-printed')
   expect(JSON.parse(manifestText)).toMatchObject({
     schemaVersion: 1,
-    defaultStorageRobot: '/transloadit/store',
+    defaultStorageRobot: ONBOARDING_DEFAULTS.storageRobot,
     workspace: 'ci-workspace',
+    envVars: [...ONBOARDING_DEFAULTS.envVars],
+    viewerPackage: ONBOARDING_DEFAULTS.viewerPackage,
+    mediaRoute: ONBOARDING_DEFAULTS.mediaRoute,
+    recommendedCommands: [...ONBOARDING_DEFAULTS.recommendedCommands],
+    skills: [...ONBOARDING_DEFAULTS.recommendedSkills],
+    quickstart: {
+      hash: expectedHash,
+      snippet: ONBOARDING_NEXTJS_QUICKSTART_SNIPPET,
+      markdown: expectedMarkdown,
+    },
   })
 })
 

@@ -93,6 +93,10 @@
   "main": "./dist/Transloadit.js",
   "exports": {
     ".": "./dist/Transloadit.js",
+    "./onboarding": {
+      "types": "./dist/onboarding.d.ts",
+      "default": "./dist/onboarding.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
