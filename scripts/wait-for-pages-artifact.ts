@@ -16,12 +16,13 @@ async function main(): Promise<void> {
 
   // deploy-pages looks up the name once, but a finalized upload can still be missing from the list.
   const endpoint = `repos/${repo}/actions/runs/${runId}/artifacts?name=${encodeURIComponent(name)}`
+  const query = '.artifacts[] | [.id, .expired] | @tsv'
   let lookupError: unknown
   for (const delay of [0, 1000, 2000, 4000, 8000, 16000]) {
     await setTimeout(delay)
-    let ids: string
+    let listing: string
     try {
-      ids = execFileSync('gh', ['api', endpoint, '--jq', '.artifacts[].id'], {
+      listing = execFileSync('gh', ['api', endpoint, '--jq', query], {
         encoding: 'utf8',
         stdio: 'pipe',
         timeout: 10_000,
@@ -30,8 +31,14 @@ async function main(): Promise<void> {
       lookupError = error
       continue
     }
-    if (!ids) continue
-    if (ids !== id) throw new Error(`Expected only artifact ${id} named ${name} in run ${runId}`)
+    lookupError = undefined
+    if (!listing) continue
+    if (listing === `${id}\ttrue`) {
+      throw new Error(`Artifact ${name} expired. Rerun E2E tests to upload a fresh report.`)
+    }
+    if (listing !== `${id}\tfalse`) {
+      throw new Error(`Expected only artifact ${id} named ${name} in run ${runId}`)
+    }
     await appendFile(output, `name=${name}\n`)
     return
   }
