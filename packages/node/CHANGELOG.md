@@ -1,5 +1,11 @@
 # @transloadit/node
 
+## 6.15.1
+
+### Patch Changes
+
+- 7fd5570: Close files opened by `createAssembly({ files })` before an awaited upload returns, including when tus confirms completion after a lost response.
+
 ## 6.15.0
 
 ### Minor Changes

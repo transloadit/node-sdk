@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "transloadit",
-  "version": "0.10.3",
+  "version": "0.10.4",
   "description": "Process video, audio, images and documents with Transloadit: encode, resize, transcribe, convert and deliver files from the chat.",
   "author": {
     "name": "Transloadit",

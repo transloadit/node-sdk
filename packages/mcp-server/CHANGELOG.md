@@ -1,5 +1,13 @@
 # @transloadit/mcp-server
 
+## 0.10.4
+
+### Patch Changes
+
+- 7fd5570: Close files opened by `createAssembly({ files })` before an awaited upload returns, including when tus confirms completion after a lost response.
+- Updated dependencies [7fd5570]
+  - @transloadit/node@6.15.1
+
 ## 0.10.3
 
 ### Patch Changes
