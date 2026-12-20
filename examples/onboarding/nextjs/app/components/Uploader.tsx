@@ -28,8 +28,13 @@ export function Uploader(): ReactNode {
       },
     })
 
+    uppy.on('upload', () => {
+      setError(null)
+    })
+
     uppy.on('transloadit:complete', async (assembly) => {
-      if (!assembly.assembly_id) {
+      if (assembly.ok !== 'ASSEMBLY_COMPLETED' || !assembly.assembly_id) {
+        setError(assembly.message ?? 'Assembly did not complete.')
         setUploading(false)
         return
       }
@@ -43,6 +48,9 @@ export function Uploader(): ReactNode {
           throw new Error(`Failed to verify receipt (${response.status})`)
         }
         const data = (await response.json()) as { assets: StorageAssetReceipt[] }
+        if (data.assets.length === 0) {
+          throw new Error('Assembly produced no stored assets.')
+        }
         setAssets((current) => [...data.assets, ...current])
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to save receipt')

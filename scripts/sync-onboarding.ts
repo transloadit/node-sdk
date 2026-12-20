@@ -8,13 +8,20 @@ import { diff } from 'jest-diff'
 
 export const ONBOARDING_SNIPPET_SOURCES = {
   serverUpload: 'examples/onboarding/server.ts',
+  serverVideoUpload: 'examples/onboarding/server-video.ts',
   nextjsReceiptStore: 'examples/onboarding/nextjs/lib/receiptStore.ts',
   nextjsAssemblyOptionsRoute:
     'examples/onboarding/nextjs/app/api/transloadit/assembly-options/route.ts',
+  nextjsVideoAssemblyOptionsRoute:
+    'examples/onboarding/nextjs/app/api/transloadit/video-assembly-options/route.ts',
   nextjsReceiptsRoute: 'examples/onboarding/nextjs/app/api/transloadit/receipts/route.ts',
   nextjsMediaRoute: 'examples/onboarding/nextjs/app/api/transloadit/media/route.ts',
   nextjsUploader: 'examples/onboarding/nextjs/app/components/Uploader.tsx',
+  nextjsUppyUploader: 'examples/onboarding/nextjs/app/components/UppyUploader.tsx',
+  nextjsVideoUploader: 'examples/onboarding/nextjs/app/components/VideoUploader.tsx',
+  nextjsUppyVideoUploader: 'examples/onboarding/nextjs/app/components/UppyVideoUploader.tsx',
   nextjsPage: 'examples/onboarding/nextjs/app/page.tsx',
+  nextjsVideoPage: 'examples/onboarding/nextjs/app/video/page.tsx',
 } as const
 
 export type OnboardingSnippetKey = keyof typeof ONBOARDING_SNIPPET_SOURCES
