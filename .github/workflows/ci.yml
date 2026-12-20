@@ -307,11 +307,9 @@ jobs:
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
     outputs:
-      pages_artifact: ${{ steps.pages.outputs.name }}
+      pages_artifact: ${{ env.PAGES_ARTIFACT }}
+      pages_artifact_id: ${{ steps.upload.outputs.artifact_id }}
     env:
       NODE_OPTIONS: --trace-deprecation --trace-warnings
       PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
@@ -366,17 +364,37 @@ jobs:
           name: ${{ env.PAGES_ARTIFACT }}
           path: static-build
           retention-days: ${{ github.retention_days }}
+
+  check-pages:
+    name: Verify coverage artifact
+    needs: e2e
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      pages_artifact: ${{ steps.pages.outputs.name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/wait-for-pages-artifact.ts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.13.1'
       - name: Wait for the coverage artifact to be listed
-        if: github.event_name != 'pull_request'
         id: pages
         run: node scripts/wait-for-pages-artifact.ts
         env:
           GH_TOKEN: ${{ github.token }}
-          PAGES_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+          PAGES_ARTIFACT: ${{ needs.e2e.outputs.pages_artifact }}
+          PAGES_ARTIFACT_ID: ${{ needs.e2e.outputs.pages_artifact_id }}
 
   pages:
     name: Publish coverage Pages
-    needs: e2e
+    needs: check-pages
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request'
     permissions:
@@ -392,7 +410,7 @@ jobs:
         uses: actions/deploy-pages@v5
         with:
           # A Pages-only rerun must use the original upload attempt.
-          artifact_name: ${{ needs.e2e.outputs.pages_artifact }}
+          artifact_name: ${{ needs.check-pages.outputs.pages_artifact }}
 
   coverage:
     name: Upload coverage

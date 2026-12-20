@@ -1,7 +1,6 @@
+import { execFileSync } from 'node:child_process'
 import { appendFile } from 'node:fs/promises'
 import { setTimeout } from 'node:timers/promises'
-
-import { execa } from 'execa'
 
 async function main(): Promise<void> {
   const {
@@ -17,17 +16,28 @@ async function main(): Promise<void> {
 
   // deploy-pages looks up the name once, but a finalized upload can still be missing from the list.
   const endpoint = `repos/${repo}/actions/runs/${runId}/artifacts?name=${encodeURIComponent(name)}`
+  let lookupError: unknown
   for (const delay of [0, 1000, 2000, 4000, 8000, 16000]) {
     await setTimeout(delay)
-    const { stdout } = await execa('gh', ['api', endpoint, '--jq', '.artifacts[].id'], {
-      timeout: 10_000,
-    })
-    if (!stdout) continue
-    if (stdout !== id) throw new Error(`Expected only artifact ${id} named ${name} in run ${runId}`)
+    let ids: string
+    try {
+      ids = execFileSync('gh', ['api', endpoint, '--jq', '.artifacts[].id'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 10_000,
+      }).trimEnd()
+    } catch (error) {
+      lookupError = error
+      continue
+    }
+    if (!ids) continue
+    if (ids !== id) throw new Error(`Expected only artifact ${id} named ${name} in run ${runId}`)
     await appendFile(output, `name=${name}\n`)
     return
   }
-  throw new Error(`Timed out waiting for ${name} (artifact ${id}) in run ${runId}`)
+  throw new Error(`Timed out waiting for ${name} (artifact ${id}) in run ${runId}`, {
+    cause: lookupError,
+  })
 }
 
 await main()
