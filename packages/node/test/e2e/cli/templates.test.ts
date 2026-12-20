@@ -4,7 +4,7 @@ import type { OutputEntry } from './test-utils.ts'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 
 import * as templates from '../../../src/cli/commands/templates.ts'
 import { zip } from '../../../src/cli/helpers.ts'
@@ -232,31 +232,31 @@ describeLive('templates', () => {
       testCase(async (client) => {
         // Other tests can rename listed templates before sync downloads them by ID.
         const files: { file: string; id: string; steps: TemplateContent['steps'] }[] = []
-        try {
-          for (const [index, dirname] of ['d', 'd/d', 'd/d/d'].entries()) {
-            const name = `recursive-${testId}-${index}`
-            const steps: TemplateContent['steps'] = {
-              import: { robot: '/http/import', url: `https://example.com/${index}` },
-            }
-            const { id } = await client.createTemplate({ name, template: { steps } })
-            const file = path.join(dirname, `${name}.json`)
-            files.push({ file, id, steps })
-            await fsp.mkdir(dirname, { recursive: true })
-            await fsp.writeFile(file, JSON.stringify({ transloadit_template_id: id }))
+        for (const [index, dirname] of ['d', 'd/d', 'd/d/d'].entries()) {
+          const name = `recursive-${testId}-${index}`
+          const steps: TemplateContent['steps'] = {
+            import: { robot: '/http/import', url: `https://example.com/${index}` },
           }
+          const { id } = await client.createTemplate({ name, template: { steps } })
+          onTestFinished(async () => {
+            await client.deleteTemplate(id)
+          })
 
-          const output = new OutputCtl()
-          await templates.sync(output, client, { recursive: true, files: ['d'] })
+          const file = path.join(dirname, `${name}.json`)
+          await fsp.mkdir(dirname, { recursive: true })
+          await fsp.writeFile(file, JSON.stringify({ transloadit_template_id: id }))
+          files.push({ file, id, steps })
+        }
 
-          expect(output.get()).to.have.lengthOf(0)
-          for (const { file, id, steps } of files) {
-            expect(JSON.parse(await fsp.readFile(file, 'utf8'))).toMatchObject({
-              transloadit_template_id: id,
-              steps,
-            })
-          }
-        } finally {
-          await Promise.all(files.map(({ id }) => client.deleteTemplate(id)))
+        const output = new OutputCtl()
+        await templates.sync(output, client, { recursive: true, files: ['d'] })
+
+        expect(output.get()).to.have.lengthOf(0)
+        for (const { file, id, steps } of files) {
+          expect(JSON.parse(await fsp.readFile(file, 'utf8'))).toMatchObject({
+            transloadit_template_id: id,
+            steps,
+          })
         }
       }),
     )
