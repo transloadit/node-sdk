@@ -698,6 +698,37 @@ it('stages HLS files on their destination filesystem', async () => {
   expect(await readFile(path.join(outputDir, 'video', 'segment.ts'), 'utf8')).toBe('stream bytes')
 })
 
+function simulateFilenameRules(
+  mount: string,
+  mountKey: (name: string) => string,
+  rootKey = (name: string) => name,
+): void {
+  async function resolveEquivalentPath(
+    value: fs.PathLike,
+    requireExisting = false,
+  ): Promise<fs.PathLike> {
+    if (typeof value !== 'string') return value
+    const [error, siblings] = await tryCatch(readdir(path.dirname(value)))
+    if (error) {
+      if ('code' in error && error.code === 'ENOENT') return value
+      throw error
+    }
+    const key = value.startsWith(mount + path.sep) ? mountKey : rootKey
+    const match = siblings.find((name) => key(name) === key(path.basename(value)))
+    if (match == null && requireExisting) {
+      throw Object.assign(new Error('No equivalent filename'), { code: 'ENOENT' })
+    }
+    return match == null ? value : path.join(path.dirname(value), match)
+  }
+  const { lstat, rename } = fs.promises
+  vi.spyOn(fs.promises, 'lstat').mockImplementation(
+    async (target, ...args) => await lstat(await resolveEquivalentPath(target, true), ...args),
+  )
+  vi.spyOn(fs.promises, 'rename').mockImplementation(
+    async (source, target) => await rename(source, await resolveEquivalentPath(target)),
+  )
+}
+
 it.each([
   {
     firstName: 'Photo.jpg',
@@ -736,33 +767,10 @@ it.each([
       ok: 'ASSEMBLY_COMPLETED',
       results: { resized: [{ name: secondName, url: 'https://downloads.test/second' }] },
     })
-  function filenameKey(name: string): string {
+  simulateFilenameRules(resultDir, (name) => {
     const folded = caseSensitive ? name : name.toLowerCase()
     return normalizationSensitive ? folded : folded.normalize('NFC')
-  }
-  async function resolveEquivalentPath(
-    value: fs.PathLike,
-    requireExisting = false,
-  ): Promise<fs.PathLike> {
-    if (typeof value !== 'string') return value
-    const [error, siblings] = await tryCatch(readdir(path.dirname(value)))
-    if (error) {
-      if ('code' in error && error.code === 'ENOENT') return value
-      throw error
-    }
-    const match = siblings.find((name) => filenameKey(name) === filenameKey(path.basename(value)))
-    if (match == null && requireExisting) {
-      throw Object.assign(new Error('No equivalent filename'), { code: 'ENOENT' })
-    }
-    return match == null ? value : path.join(path.dirname(value), match)
-  }
-  const { lstat, rename } = fs.promises
-  vi.spyOn(fs.promises, 'lstat').mockImplementation(
-    async (target, ...args) => await lstat(await resolveEquivalentPath(target, true), ...args),
-  )
-  vi.spyOn(fs.promises, 'rename').mockImplementation(
-    async (source, target) => await rename(source, await resolveEquivalentPath(target)),
-  )
+  })
   nock('https://downloads.test')
     .get('/first')
     .delayBody(40)
@@ -779,6 +787,92 @@ it.each([
   )
   expect(await readFile(path.join(resultDir, firstName), 'utf8')).toBe('first result')
   expect(await readFile(path.join(resultDir, secondOutput), 'utf8')).toBe('second result')
+})
+
+const foldCase = (name: string): string => name.toLowerCase()
+
+it.each([
+  { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
+  {
+    first: 'new/\u00e9.ts',
+    second: 'new/e\u0301.ts',
+    mountKey: (name: string) => name.normalize('NFC'),
+  },
+  { first: 'High', second: 'high/segment.ts', mountKey: foldCase },
+  { first: 'A.ts', second: 'a.ts', mountKey: (name: string) => name, rootKey: foldCase },
+])('rejects linked aliases on the selected filesystem before publishing ($first, $second)', async ({
+  first,
+  second,
+  mountKey,
+  rootKey,
+}) => {
+  function segment(file: string, url: string): AssemblyResultEntryLike {
+    const { dir, base } = path.posix.parse(`video/${file}`)
+    return { name: base, url, meta: { relative_path: dir } }
+  }
+  const { inputPath, outputDir, run } = await fixture({
+    adaptive: [
+      { name: 'master.m3u8', url: 'https://downloads.test/master', meta: { relative_path: '' } },
+      segment(first, 'https://downloads.test/first'),
+      segment(second, 'https://downloads.test/second'),
+    ],
+  })
+  const mount = path.join(outputDir, 'video')
+  await mkdir(mount, { recursive: true })
+  simulateFilenameRules(mount, mountKey, rootKey)
+  const downloads = nock('https://downloads.test')
+    .get('/master')
+    .reply(200, '#EXTM3U\n')
+    .get('/first')
+    .reply(200, 'first segment')
+    .get('/second')
+    .reply(200, 'second segment')
+
+  if (rootKey) {
+    // The first bundle fits on the mount. A repeat would move it onto the insensitive root.
+    expect(await run(['-i', inputPath])).toBe(0)
+    expect(downloads.isDone()).toBe(true)
+    expect(await run(['-i', inputPath])).toBe(1)
+    expect(await readdir(outputDir)).toEqual(['master.m3u8', 'video'])
+    return
+  }
+  expect(await run(['-i', inputPath])).toBe(1)
+  expect(downloads.pendingMocks()).toHaveLength(3)
+  expect(await readdir(outputDir)).toEqual(['video'])
+  expect(await readdir(mount)).toEqual([])
+})
+
+it('moves a whole playlist when two bundles reserve equivalent names below a mount', async () => {
+  const meta = { relative_path: 'video/new' }
+  const { inputPath, outputDir, run } = await fixture({
+    first: [
+      { name: 'one.m3u8', url: 'https://downloads.test/one', meta: { relative_path: '' } },
+      { name: 'Segment.ts', url: 'https://downloads.test/upper', meta },
+    ],
+    second: [
+      { name: 'two.m3u8', url: 'https://downloads.test/two', meta: { relative_path: '' } },
+      { name: 'segment.ts', url: 'https://downloads.test/lower', meta },
+    ],
+  })
+  const mount = path.join(outputDir, 'video')
+  await mkdir(mount, { recursive: true })
+  simulateFilenameRules(mount, foldCase)
+  nock('https://downloads.test')
+    .get('/one')
+    .reply(200, 'video/new/Segment.ts')
+    .get('/upper')
+    .reply(200, 'first segment')
+    .get('/two')
+    .reply(200, 'video/new/segment.ts')
+    .get('/lower')
+    .reply(200, 'second segment')
+
+  expect(await run(['--single-assembly', '-i', inputPath])).toBe(0)
+  const secondDir = path.join(outputDir, 'second')
+  const first = await readFile(path.join(outputDir, 'one.m3u8'), 'utf8')
+  expect(await readFile(path.join(outputDir, first), 'utf8')).toBe('first segment')
+  const second = await readFile(path.join(secondDir, 'two.m3u8'), 'utf8')
+  expect(await readFile(path.join(secondDir, second), 'utf8')).toBe('second segment')
 })
 
 it.each([
