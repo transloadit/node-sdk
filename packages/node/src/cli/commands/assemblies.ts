@@ -790,6 +790,7 @@ async function downloadResultBundle(
 ): Promise<void> {
   const stagingDirs = new Map<string, string>()
   const staged: StagedBundleDownloadTarget[] = []
+  let publicationFailed = false
   try {
     for (const [index, target] of targets.entries()) {
       if (!isCurrent()) return
@@ -810,17 +811,54 @@ async function downloadResultBundle(
       if (!isCurrent()) return
       // Finish publication once it starts, even if superseded. A failed newer job must not
       // strand this playlist without its segments, and newer commits must wait for this one.
-      for (const { stagingPath, targetPath } of staged) {
-        await fsp.mkdir(path.dirname(targetPath), { recursive: true })
-        await fsp.rename(stagingPath, targetPath)
+      const published: { targetPath: string; backupPath: string | null }[] = []
+      // Publish segments first. An older playlist can still reference reused segment names.
+      const playlistOrder = ({ targetPath }: BundleDownloadTarget): number =>
+        /\.m3u8$/i.test(targetPath) ? 1 : 0
+      staged.sort((a, b) => playlistOrder(a) - playlistOrder(b))
+      try {
+        for (const { stagingPath, targetPath } of staged) {
+          await fsp.mkdir(path.dirname(targetPath), { recursive: true })
+          // Clone where supported, keeping the old file readable until replacement.
+          const backupPath = `${stagingPath}.bak`
+          const [backupError] = await tryCatch(
+            fsp.copyFile(targetPath, backupPath, fs.constants.COPYFILE_FICLONE),
+          )
+          if (backupError && (!isErrnoException(backupError) || backupError.code !== 'ENOENT')) {
+            throw backupError
+          }
+          await fsp.rename(stagingPath, targetPath)
+          published.push({ targetPath, backupPath: backupError ? null : backupPath })
+        }
+      } catch (error) {
+        publicationFailed = true
+        const rollbackErrors: Error[] = []
+        for (const { targetPath, backupPath } of published.reverse()) {
+          const [rollbackError] = await tryCatch(
+            backupPath == null
+              ? fsp.rm(targetPath, { force: true })
+              : fsp.rename(backupPath, targetPath),
+          )
+          if (!rollbackError) continue
+          // Keep the backup for manual recovery if it could not be restored.
+          if (backupPath != null) stagingDirs.delete(path.dirname(targetPath))
+          rollbackErrors.push(rollbackError)
+        }
+        if (rollbackErrors.length === 0) throw error
+        throw new AggregateError(
+          [error, ...rollbackErrors],
+          `${ensureError(error).message}. Bundle rollback incomplete: ${rollbackErrors[0].message}`,
+          { cause: error },
+        )
       }
     })
   } finally {
-    await Promise.all(
-      [...stagingDirs.values()].map(
-        async (dir) => await fsp.rm(dir, { recursive: true, force: true }),
-      ),
+    const cleanup = [...stagingDirs.values()].map((dir) =>
+      fsp.rm(dir, { recursive: true, force: true }),
     )
+    // A cleanup error must not mask the publication failure.
+    if (publicationFailed) await Promise.allSettled(cleanup)
+    else await Promise.all(cleanup)
   }
 }
 

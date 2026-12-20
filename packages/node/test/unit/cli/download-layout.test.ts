@@ -1,6 +1,6 @@
 import type { AssemblyResultEntryLike } from '../../../src/cli/resultFiles.ts'
 
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import fs from 'node:fs'
 import {
   mkdir,
@@ -869,6 +869,141 @@ it('finishes publishing a linked watch bundle when a newer Assembly fails', asyn
   expect(await readFile(path.join(outputDir, 'video', 'segment.ts'), 'utf8')).toBe(
     'complete stream',
   )
+})
+
+function mockPlaylist(id: string, ...segments: string[]): nock.Scope {
+  const origin = 'https://downloads.test'
+  const master = `#EXTM3U\n${segments.map((name) => `video/${name}\n`).join('')}`
+  const downloads = nock(origin).get(`/${id}/master`).reply(200, master)
+  for (const name of segments) downloads.get(`/${id}/${name}`).reply(200, `${id} ${name}`)
+
+  vi.mocked(Transloadit.prototype.createAssembly).mockResolvedValueOnce({
+    assembly_id: id,
+    ok: 'ASSEMBLY_EXECUTING',
+  })
+  vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
+    assembly_id: id,
+    ok: 'ASSEMBLY_COMPLETED',
+    results: {
+      adaptive: [
+        { name: 'master.m3u8', url: `${origin}/${id}/master`, meta: { relative_path: '' } },
+        ...segments.map((name) => ({
+          name,
+          url: `${origin}/${id}/${name}`,
+          meta: { relative_path: 'video' },
+        })),
+      ],
+    },
+  })
+  return downloads
+}
+
+async function watchedPlaylist() {
+  const { inputPath, outputDir } = await fixture({})
+  const watcher = new EventEmitter()
+  const ready = once(watcher, 'ready')
+  vi.doMock('node-watch', () => ({
+    default: () => {
+      watcher.emit('ready')
+      return watcher
+    },
+  }))
+  vi.resetModules()
+  const { create } = await import('../../../src/cli/commands/assemblies.ts')
+  const output = new OutputCtl()
+  const close = () => watcher.emit('close')
+  const errors = vi.spyOn(output, 'error').mockImplementation(close)
+  const update = async () => {
+    await ready
+    watcher.emit('change', 'update', inputPath)
+  }
+  const run = async (onComplete: () => void = close) => {
+    vi.spyOn(output, 'debug').mockImplementation((message) => {
+      if (String(message).startsWith('COMPLETED ')) onComplete()
+    })
+    const result = await create(output, new Transloadit({ authKey: 'key', authSecret: 'secret' }), {
+      inputs: [inputPath],
+      output: `${outputDir}/`,
+      watch: true,
+      concurrency: 2,
+      stepsData: { adaptive: { robot: '/video/adaptive', use: ':original' } },
+    })
+    expect(nock.pendingMocks()).toEqual([])
+    return result
+  }
+  const master = path.join(outputDir, 'master.m3u8')
+  const video = path.join(outputDir, 'video')
+  return { close, errors, master, outputDir, run, update, video, watcher }
+}
+
+it.each([
+  false,
+  true,
+])('rolls back failed segment publication (previous bundle: %s)', async (previous) => {
+  const { close, errors, master, outputDir, run, update, video } = await watchedPlaylist()
+  if (previous) mockPlaylist('old', 'shared.ts', 'last.ts')
+  mockPlaylist('new', 'shared.ts', 'extra.ts', 'last.ts')
+
+  const shared = path.join(video, 'shared.ts')
+  const last = path.join(video, 'last.ts')
+  const failure = Object.assign(new Error(`EIO: rename to ${last}`), { code: 'EIO' })
+  const rename = fs.promises.rename
+  let publishingNew = !previous
+  const failures: { staged: string; shared: string }[] = []
+  vi.spyOn(fs.promises, 'rename').mockImplementation(async (source, target) => {
+    if (publishingNew && target === last && failures.length === 0) {
+      failures.push({
+        staged: await readFile(source, 'utf8'),
+        shared: await readFile(shared, 'utf8'),
+      })
+      throw failure
+    }
+    await rename(source, target)
+  })
+
+  const result = await run(() => {
+    if (publishingNew) return close()
+    publishingNew = true
+    void update()
+  })
+  expect(failures).toEqual([{ staged: 'new last.ts', shared: 'new shared.ts' }])
+  expect(result.hasFailures).toBe(true)
+  expect(result.results).toMatchObject(previous ? [{ assembly_id: 'old' }] : [])
+  expect(new Set(errors.mock.calls.flat())).toEqual(new Set([failure.message]))
+  expect.soft(await readdir(outputDir)).toEqual(previous ? ['master.m3u8', 'video'] : ['video'])
+  expect.soft(await readdir(video)).toEqual(previous ? ['last.ts', 'shared.ts'] : [])
+  if (previous) {
+    expect.soft(await readFile(master, 'utf8')).toBe('#EXTM3U\nvideo/shared.ts\nvideo/last.ts\n')
+    expect.soft(await readFile(shared, 'utf8')).toBe('old shared.ts')
+    expect(await readFile(last, 'utf8')).toBe('old last.ts')
+  }
+})
+
+it('publishes the latest playlist after overlapping watch updates', async () => {
+  const { errors, master, outputDir, run, update, video, watcher } = await watchedPlaylist()
+  mockPlaylist('old', 'old.ts')
+  const newer = mockPlaylist('new', 'new.ts')
+  const old = path.join(video, 'old.ts')
+  const pending = new Set([master, old])
+  const rename = fs.promises.rename
+  vi.spyOn(fs.promises, 'rename').mockImplementation(async (source, target) => {
+    await rename(source, target)
+    if (!pending.delete(String(target)) || pending.size > 0) return
+    // Hold the first commit open until the second job starts downloading or reports an error.
+    const started = Promise.race([once(newer, 'request'), once(watcher, 'close')])
+    await update()
+    await started
+  })
+
+  const result = await run()
+  expect(errors).not.toHaveBeenCalled()
+  expect(result.hasFailures).toBe(false)
+  expect(result.results).toMatchObject([{ assembly_id: 'old' }, { assembly_id: 'new' }])
+  expect(await readdir(outputDir)).toEqual(['master.m3u8', 'video'])
+  expect(await readdir(video)).toEqual(['new.ts', 'old.ts'])
+  expect(await readFile(master, 'utf8')).toBe('#EXTM3U\nvideo/new.ts\n')
+  expect(await readFile(old, 'utf8')).toBe('old old.ts')
+  expect(await readFile(path.join(video, 'new.ts'), 'utf8')).toBe('new new.ts')
 })
 
 it.each([
