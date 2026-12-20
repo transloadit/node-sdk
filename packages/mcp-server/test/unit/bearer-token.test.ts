@@ -1,6 +1,6 @@
 import type { ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createSecureServer, constants as http2Constants } from 'node:http2'
 import { tmpdir } from 'node:os'
@@ -76,7 +76,8 @@ const createSelfSignedCert = (): { key: Buffer; cert: string } => {
 }
 
 const nodeMajor = Number(process.versions.node.split('.')[0])
-const describeHttp2Fetch = nodeMajor >= 26 ? describe : describe.skip
+const hasOpenSsl = spawnSync('openssl', ['version']).status === 0
+const describeHttp2Fetch = nodeMajor >= 26 && hasOpenSsl ? describe : describe.skip
 
 describe('isRefusedHttp2StreamError', () => {
   it('matches ERR_HTTP2_STREAM_ERROR with NGHTTP2_REFUSED_STREAM in the cause chain', () => {
