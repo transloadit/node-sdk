@@ -800,17 +800,8 @@ it.each([
     .delayBody(40)
     .reply(200, 'second result')
 
-  expect(
-    await run([
-      '-i',
-      inputPath,
-      '-i',
-      secondInput,
-      '--concurrency',
-      concurrency,
-      '--reprocess-stale',
-    ]),
-  ).toBe(0)
+  const inputs = ['-i', inputPath, '-i', secondInput]
+  expect(await run([...inputs, '--concurrency', concurrency, '--reprocess-stale'])).toBe(0)
   const { name, ext } = path.parse(secondName)
   const secondOutput = `${name}__1${ext}`
   expect((await readdir(resultDir)).map((value) => value.normalize('NFC')).sort()).toEqual(
@@ -849,12 +840,16 @@ it('skips occupied symlinks when choosing a suffix', async () => {
   expect(await readFile(inputPath, 'utf8')).toBe('input bytes')
 })
 
-function linkedFile(file: string, route: string): AssemblyResultEntryLike {
+function linkedFile(file: string, route: string) {
   const { dir, base } = path.posix.parse(file)
-  return { name: base, url: `https://downloads.test/${route}`, meta: { relative_path: dir } }
+  return {
+    name: base,
+    url: `https://downloads.test/${route}`,
+    meta: { relative_path: dir },
+  } satisfies AssemblyResultEntryLike
 }
 
-it.each([
+it.for([
   { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
   { first: 'segment.ts', second: 'seg\u200dment.ts', mountKey: ignoreJoiners },
   { first: 'video', second: 'vi\u200ddeo/segment.ts', mountKey: ignoreJoiners },
@@ -878,7 +873,7 @@ it.each([
   mountKey,
   rootKey,
   distinct,
-}) => {
+}, context) => {
   const { inputPath, outputDir, run } = await fixture({
     adaptive: [
       linkedFile('master.m3u8', 'master'),
@@ -888,6 +883,9 @@ it.each([
   })
   const mount = path.join(outputDir, 'video')
   await mkdir(mount, { recursive: true })
+  if (rootKey && fs.existsSync(path.join(path.dirname(inputPath), 'LOGO.PNG'))) {
+    context.skip('The backing filesystem must support distinct case variants')
+  }
   simulateFilenameRules(mount, mountKey, rootKey)
   const downloads = nock('https://downloads.test')
     .get('/master')
@@ -1411,6 +1409,7 @@ it.each([
 it.each([
   'remove conflict',
   'replace mount',
+  'reuse inode',
   'empty replacement',
   'failed probe',
   'remove folder',
@@ -1465,7 +1464,17 @@ it.each([
   if (conflict) await unlink(path.join(outputDir, 'master.m3u8'))
   if (change === 'remove folder') await rm(mount, { recursive: true })
   if (change === 'chmod') await chmod(mount, 0o700)
-  const replaced = change === 'replace mount'
+  const reused = change === 'reuse inode'
+  if (reused) {
+    const { lstat } = fs.promises
+    const { ino } = await lstat(mount, { bigint: true })
+    vi.spyOn(fs.promises, 'lstat').mockImplementation(async (file, ...args) => {
+      const current = await lstat(file, ...args)
+      if (file === mount && typeof current.ino === 'bigint') current.ino = ino
+      return current
+    })
+  }
+  const replaced = change === 'replace mount' || reused
   const quota = change === 'failed probe'
   if (replaced || change === 'empty replacement') {
     await fs.promises.rename(mount, `${mount}-old`)
@@ -1746,13 +1755,16 @@ it('moves a linked Step together when an existing file occupies a rendition dire
   expect(await readFile(path.join(outputDir, 'video'), 'utf8')).toBe('existing file')
 })
 
-it.each([
+it.for([
   'unchanged',
   'recreated',
   'casefold enabled',
-])('rechecks watched filenames after reordering (%s)', async (change) => {
+])('rechecks watched filenames after reordering (%s)', async (change, context) => {
   const recreate = change !== 'unchanged'
   const { inputPath, outputDir } = await fixture({})
+  if (recreate && fs.existsSync(path.join(path.dirname(inputPath), 'LOGO.PNG'))) {
+    context.skip('The backing filesystem must support distinct case variants')
+  }
   const resultDir = path.join(
     path.dirname(mappedOutputPath(outputDir, inputPath)),
     'logo',
@@ -1816,11 +1828,9 @@ it.each([
   })
 
   expect(result.hasFailures).toBe(false)
-  const names = await readdir(resultDir)
-  expect(names).toHaveLength(2)
-  const [first, second] = names
-  expect(first).toMatch(recreate ? /^Photo(__1)?\.png$/ : /^a\.png$/)
-  expect(second).toMatch(recreate ? /^photo(__1)?\.png$/ : /^b\.png$/)
+  const first = change === 'recreated' ? 'Photo__1.png' : a.name
+  const second = change === 'casefold enabled' ? 'photo__1.png' : b.name
+  expect(await readdir(resultDir)).toEqual([first, second])
   expect(await readFile(path.join(resultDir, first), 'utf8')).toBe('new a')
   expect(await readFile(path.join(resultDir, second), 'utf8')).toBe('new b')
 })

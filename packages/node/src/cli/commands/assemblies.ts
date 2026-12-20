@@ -643,7 +643,7 @@ interface DownloadPathReservations {
   allocations: PQueue
   bundleCommits: PQueue
   directoryIds: Map<string, string>
-  names: Map<string, Map<string, string>>
+  names: Map<string, Set<string>>
   ownersByPath: Map<string, string>
   pathsByOwner: Map<string, string>
   root: string
@@ -652,14 +652,15 @@ interface DownloadPathReservations {
 async function equivalentName(
   directory: string,
   name: string,
-  others: Map<string, string>,
+  others: Set<string>,
 ): Promise<string> {
   const probe = await fsp.mkdtemp(path.join(directory, '.transloadit-names-'))
   try {
     await fsp.writeFile(path.join(probe, name), '', { flag: 'wx' })
-    for (const [other, key] of others) {
+    for (const other of others) {
+      if (other === name) break
       const [error] = await tryCatch(fsp.lstat(path.join(probe, other)))
-      if (!error) return key
+      if (!error) return other
       if (!isErrnoException(error) || error.code !== 'ENOENT') throw error
     }
     return name
@@ -676,30 +677,38 @@ async function downloadName(
   name: string,
   reservations: DownloadPathReservations,
 ): Promise<string> {
-  const folded = name.normalize('NFD').toLowerCase().toUpperCase().normalize('NFD')
-  const bucket = path.join(identity, folded)
+  // Casefolded filesystems can also discard characters such as zero-width joiners.
+  const folded = name
+    .replaceAll(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .normalize('NFKD')
+    .toLowerCase()
+    .toUpperCase()
+    .normalize('NFD')
+  const bucket = identity + path.sep + folded
   const names = reservations.names.get(bucket)
   if (!names) {
-    reservations.names.set(bucket, new Map([[name, name]]))
+    reservations.names.set(bucket, new Set([name]))
     return name
   }
-  const known = names.get(name)
-  if (known != null) return known
+  const [first] = names
+  if (name === first) return name
+  // An empty directory can change its naming rules without changing its inode.
   const [error, equivalent] = await tryCatch(equivalentName(directory, name, names))
-  // A file-only share may deny probe creation. Avoid overwrites without guessing
-  // which of several already distinct names this one might alias.
-  if (
-    error &&
-    (new Set(names.values()).size > 1 ||
-      !isErrnoException(error) ||
-      !['EACCES', 'EDQUOT', 'EILSEQ', 'EINVAL', 'ENOSPC', 'EPERM', 'EROFS'].includes(
+  if (error) {
+    // A file-only share may deny probe creation. A possible alias blocks a
+    // conflicting reservation, but never grants permission to replace a file.
+    if (
+      names.size === 1 &&
+      isErrnoException(error) &&
+      ['EACCES', 'EDQUOT', 'EILSEQ', 'EINVAL', 'ENOSPC', 'EPERM', 'EROFS'].includes(
         error.code ?? '',
-      ))
-  )
+      )
+    )
+      return first
     throw error
-  const key = equivalent ?? [...names.values()][0]
-  names.set(name, key)
-  return key
+  }
+  names.add(equivalent)
+  return equivalent
 }
 
 function hasFileAncestor(key: string, isFile: (key: string) => boolean): boolean {
@@ -722,16 +731,21 @@ async function ensureUniquePath(
   // A watched path is a preference. A recreated directory has its own reservations.
   const selectedPath = reservedPaths.pathsByOwner.get(owner)
   const parsed = path.parse(targetPath)
+  const parent = path.resolve(parsed.dir)
   let key: string | null
   return await ensureUniqueCounterValue({
     initialValue: selectedPath ?? targetPath,
     isTaken: async (candidate) => {
+      // Once the first candidate has resolved the parent, check suffix reservations
+      // before repeating filesystem lookups.
+      const generated = candidate !== targetPath && candidate !== selectedPath
       key = await availableDownloadKey(
         candidate,
         reservedPaths,
         owner,
         directory,
         selectedPath == null && overwriteExistingFile && candidate === targetPath,
+        generated ? reservedPaths.directoryIds.get(parent) : undefined,
       )
       return key == null
     },
@@ -834,13 +848,12 @@ async function downloadResultBundle(
 function recordDirectory(
   directory: string,
   stats: { dev: bigint; ino: bigint },
-  ids: Map<string, string>,
+  reservations: DownloadPathReservations,
 ): string {
+  const ids = reservations.directoryIds
   const identity = `${stats.dev}:${stats.ino}`
   const previous = ids.get(directory)
-  if (previous && previous !== identity) {
-    throw new Error('Output directory changed during download. Restart the command.')
-  }
+  if (previous && previous !== identity) forgetDirectory(directory, reservations)
   ids.set(directory, identity)
   return identity
 }
@@ -893,7 +906,7 @@ async function downloadPathKey(
       }
       return key
     }
-    identity = recordDirectory(current, stats, directoryIds)
+    identity = recordDirectory(current, stats, reservedPaths)
     directory = current
   }
   return identity
@@ -905,8 +918,14 @@ async function availableDownloadKey(
   owner: string,
   directory = false,
   overwriteExistingFile = false,
+  parentId?: string,
 ): Promise<string | null> {
-  const key = await downloadPathKey(target, reservedPaths)
+  const key = parentId
+    ? path.join(
+        parentId,
+        await downloadName(path.dirname(target), parentId, path.basename(target), reservedPaths),
+      )
+    : await downloadPathKey(target, reservedPaths)
   const existingOwner = reservedPaths.ownersByPath.get(key)
   if (existingOwner != null) return existingOwner === owner ? key : null
   if (hasFileAncestor(path.dirname(key), (parent) => reservedPaths.ownersByPath.has(parent)))
@@ -1019,16 +1038,18 @@ async function bundleKeys(
   paths: string[],
   reservedPaths: DownloadPathReservations,
   owner: string,
-): Promise<Set<string> | null> {
-  const keys = new Set<string>()
+): Promise<Map<string, string> | null> {
+  const keys = new Map<string, string>()
   for (const file of paths) {
-    const key = await availableDownloadKey(file, reservedPaths, owner)
+    // Ownership belongs to the exact member, even if a probe suggests an alias.
+    const member = JSON.stringify([owner, file])
+    const key = await availableDownloadKey(file, reservedPaths, member)
     if (!key) return null
-    keys.add(key)
+    keys.set(key, member)
   }
   if (
     keys.size !== paths.length ||
-    [...keys].some((key) => hasFileAncestor(path.dirname(key), (parent) => keys.has(parent)))
+    [...keys.keys()].some((key) => hasFileAncestor(path.dirname(key), (parent) => keys.has(parent)))
   ) {
     throw new Error('Assembly results have duplicate relative paths')
   }
@@ -1071,7 +1092,7 @@ async function buildDirectoryDownloadTargets({
         await prepareDownloadDirectory(path.dirname(targetDir), reservedPaths)
       }
       const initialDir = targetDir
-      let keys: Set<string> | null
+      let keys: Map<string, string> | null
       // A linked bundle moves as a unit. Validate before creating directories, then
       // reserve using the final parent identities under the same allocation lock.
       targetDir = await ensureUniqueCounterValue({
@@ -1085,13 +1106,16 @@ async function buildDirectoryDownloadTargets({
           const paths = names.map((name) => path.join(candidate, name))
           keys = await bundleKeys(paths, reservedPaths, groupOwner)
           if (keys) {
-            let created = false
-            for (const parent of new Set(paths.map((file) => path.dirname(file)))) {
-              if (reservedPaths.directoryIds.has(path.resolve(parent))) continue
-              await fsp.mkdir(parent, { recursive: true })
-              created = true
+            const parents = new Set(paths.map((file) => path.resolve(path.dirname(file))))
+            for (const parent of parents)
+              if (reservedPaths.directoryIds.has(parent)) parents.delete(parent)
+            if (parents.size > 0) {
+              for (const parent of parents) await fsp.mkdir(parent, { recursive: true })
+              keys = await bundleKeys(paths, reservedPaths, groupOwner)
+              // A new directory occupied another member’s path. Retrying under
+              // a new suffix would reproduce the same conflict indefinitely.
+              if (!keys) throw new Error('Assembly results have duplicate relative paths')
             }
-            if (created) keys = await bundleKeys(paths, reservedPaths, groupOwner)
           }
           if (!keys && selectedGroupDir != null) {
             throw new Error('Assembly result path conflicts with an existing download')
@@ -1100,7 +1124,7 @@ async function buildDirectoryDownloadTargets({
         },
         reserve: (candidate) => {
           if (!keys) throw new Error('Missing bundle reservations')
-          for (const key of keys) reservedPaths.ownersByPath.set(key, groupOwner)
+          for (const [key, member] of keys) reservedPaths.ownersByPath.set(key, member)
           reservedPaths.pathsByOwner.set(groupOwner, candidate)
         },
         nextValue: (counter) => {
@@ -1217,9 +1241,9 @@ async function resolveResultDownloadTargets({
     return getSingleResultDownloadTarget(allFiles, outputPath)
   }
 
-  const { root, directoryIds } = reservedPaths
+  const { root } = reservedPaths
   if (await fsp.mkdir(root, { recursive: true })) forgetDirectory(root, reservedPaths)
-  recordDirectory(root, await fsp.stat(root, { bigint: true }), directoryIds)
+  recordDirectory(root, await fsp.stat(root, { bigint: true }), reservedPaths)
 
   if (singleAssembly) {
     return await buildDirectoryDownloadTargets({
