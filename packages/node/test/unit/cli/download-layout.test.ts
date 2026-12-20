@@ -809,8 +809,20 @@ it.each([
   expect(await readFile(path.join(resultDir, secondOutput), 'utf8')).toBe('second result')
 })
 
+it('reserves duplicate files after creating their Step folder', async () => {
+  const file = { name: 'Photo.jpg', url: 'https://downloads.test/result' }
+  const { outputDir, run } = await fixture({ photos: [file, file] })
+  const photos = path.join(outputDir, 'photos')
+  blockDirectoryCreation(photos, 'EACCES')
+  nock('https://downloads.test').get('/result').twice().reply(200, 'photo')
+
+  expect(await run(['--single-assembly'])).toBe(0)
+  expect(await readdir(photos)).toEqual(['Photo.jpg', 'Photo__1.jpg'])
+})
+
 it.each([
   { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
+  { first: 'σ.ts', second: 'ς.ts', mountKey: (name: string) => name.toUpperCase() },
   {
     first: 'new/\u00e9.ts',
     second: 'new/e\u0301.ts',
@@ -863,6 +875,7 @@ it.each([
 it.each([
   'read-only',
   'full',
+  'quota-limited',
 ])('can reach a writable destination through a %s directory', async (state) => {
   const { inputPath, outputDir, run } = await fixture({
     adaptive: [
@@ -876,7 +889,16 @@ it.each([
   const media = path.join(outputDir, 'media')
   await mkdir(path.join(media, 'video'), { recursive: true })
   if (state === 'read-only') await chmod(media, 0o555)
-  else blockDirectoryCreation(media, 'ENOSPC')
+  if (state === 'full') blockDirectoryCreation(media, 'ENOSPC')
+  if (state === 'quota-limited') {
+    const write = fs.promises.writeFile
+    vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, ...args) => {
+      if (path.dirname(path.dirname(String(file))) === media) {
+        throw Object.assign(new Error('Quota exceeded'), { code: 'EDQUOT', syscall: 'open' })
+      }
+      return await write(file, ...args)
+    })
+  }
   nock('https://downloads.test').get('/segment').reply(200, 'stream bytes')
   try {
     expect(await run(['-i', inputPath])).toBe(0)
@@ -1372,9 +1394,11 @@ it.each([
 })
 
 it.each([
-  false,
-  true,
-])('keeps a watched HLS Step in its selected folder (mount replaced: %s)', async (replaceMount) => {
+  'remove conflict',
+  'replace mount',
+  'remove folder',
+  'chmod',
+])('checks the watched HLS destination again after %s', async (change) => {
   const { inputPath, outputDir } = await fixture({
     adaptive: [
       { name: 'master.m3u8', url: 'https://downloads.test/master', meta: { relative_path: '' } },
@@ -1386,9 +1410,10 @@ it.each([
     ],
   })
   await mkdir(outputDir)
-  const mount = path.join(outputDir, 'video')
-  if (replaceMount) await mkdir(mount)
-  else await writeFile(path.join(outputDir, 'master.m3u8'), 'unrelated file')
+  const conflict = change === 'remove conflict'
+  const mount = path.join(outputDir, ...(conflict ? ['adaptive'] : []), 'video')
+  if (conflict) await writeFile(path.join(outputDir, 'master.m3u8'), 'unrelated file')
+  if (change === 'remove folder' || change === 'chmod') await mkdir(mount)
   class FakeWatcher extends EventEmitter {
     close(): void {
       this.emit('close')
@@ -1426,34 +1451,22 @@ it.each([
     stepsData: { adaptive: { robot: '/video/adaptive', use: ':original' } },
   })
   await firstCompletion
-  await unlink(path.join(outputDir, 'master.m3u8'))
-  if (replaceMount) {
+  if (conflict) await unlink(path.join(outputDir, 'master.m3u8'))
+  if (change === 'remove folder') await rm(mount, { recursive: true })
+  if (change === 'chmod') await chmod(mount, 0o700)
+  if (change === 'replace mount') {
     await fs.promises.rename(mount, `${mount}-old`)
     await mkdir(mount)
-    simulateFilenameRules(mount, foldCase)
-    const meta = { relative_path: 'video' }
-    vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
-      ok: 'ASSEMBLY_COMPLETED',
-      results: {
-        adaptive: [
-          { name: 'Segment.ts', url: 'https://downloads.test/upper', meta },
-          { name: 'segment.ts', url: 'https://downloads.test/segment', meta },
-        ],
-      },
-    })
-    nock('https://downloads.test').get('/upper').reply(200, 'upper segment')
+    await writeFile(path.join(mount, 'segment.ts'), 'unrelated segment')
   }
   watcher.emit('change', 'update', inputPath)
 
-  expect((await processing).hasFailures).toBe(replaceMount)
-  if (replaceMount) {
-    expect(await readdir(mount)).toEqual([])
-    return
-  }
-  expect(completions).toBe(2)
-  expect(await readdir(outputDir)).toEqual(['adaptive'])
-  expect(await readFile(path.join(outputDir, 'adaptive', 'video', 'segment.ts'), 'utf8')).toBe(
-    'new segment',
+  const replaced = change === 'replace mount'
+  expect((await processing).hasFailures).toBe(replaced)
+  expect(completions).toBe(replaced ? 1 : 2)
+  if (conflict) expect(await readdir(outputDir)).toEqual(['adaptive'])
+  expect(await readFile(path.join(mount, 'segment.ts'), 'utf8')).toBe(
+    replaced ? 'unrelated segment' : 'new segment',
   )
 })
 
