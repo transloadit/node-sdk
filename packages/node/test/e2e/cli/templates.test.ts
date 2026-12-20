@@ -4,7 +4,7 @@ import type { OutputEntry } from './test-utils.ts'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 
 import * as templates from '../../../src/cli/commands/templates.ts'
 import { zip } from '../../../src/cli/helpers.ts'
@@ -230,32 +230,33 @@ describeLive('templates', () => {
     it(
       'should handle directories recursively',
       testCase(async (client) => {
-        const response = await client.listTemplates({ pagesize: 5 })
-        const templateIds = response.items.map((item) => ({ id: item.id, name: item.name }))
+        // Other tests can rename listed templates before sync downloads them by ID.
+        const files: { file: string; id: string; steps: TemplateContent['steps'] }[] = []
+        for (const [index, dirname] of ['d', 'd/d', 'd/d/d'].entries()) {
+          const name = `recursive-${testId}-${index}`
+          const steps: TemplateContent['steps'] = {
+            import: { robot: '/http/import', url: `https://example.com/${index}` },
+          }
+          const { id } = await client.createTemplate({ name, template: { steps } })
+          onTestFinished(async () => {
+            await client.deleteTemplate(id)
+          })
 
-        let dirname = 'd'
-        const files: string[] = []
-        for (const { id, name } of templateIds) {
-          const fname = path.join(dirname, `${name}.json`)
+          const file = path.join(dirname, `${name}.json`)
           await fsp.mkdir(dirname, { recursive: true })
-          await fsp.writeFile(fname, `{"transloadit_template_id":"${id}"}`)
-          files.push(fname)
-          dirname = path.join(dirname, 'd')
+          await fsp.writeFile(file, JSON.stringify({ transloadit_template_id: id }))
+          files.push({ file, id, steps })
         }
 
         const output = new OutputCtl()
         await templates.sync(output, client, { recursive: true, files: ['d'] })
-        const result = output.get()
 
-        expect(result).to.have.lengthOf(0)
-        const contents = await Promise.all(
-          files.map(
-            async (file) => JSON.parse(await fsp.readFile(file, 'utf8')) as Record<string, unknown>,
-          ),
-        )
-        for (const [content, idObj] of zip(contents, templateIds)) {
-          expect(content).to.have.property('transloadit_template_id').that.equals(idObj.id)
-          expect(content).to.have.property('steps')
+        expect(output.get()).to.have.lengthOf(0)
+        for (const { file, id, steps } of files) {
+          expect(JSON.parse(await fsp.readFile(file, 'utf8'))).toMatchObject({
+            transloadit_template_id: id,
+            steps,
+          })
         }
       }),
     )
