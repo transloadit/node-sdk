@@ -3,6 +3,7 @@ import type { AssemblyResultEntryLike } from '../../../src/cli/resultFiles.ts'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -840,6 +841,28 @@ it.each([
   expect(downloads.pendingMocks()).toHaveLength(3)
   expect(await readdir(outputDir)).toEqual(['video'])
   expect(await readdir(mount)).toEqual([])
+})
+
+it('can reach a writable destination through a read-only directory', async () => {
+  const { inputPath, outputDir, run } = await fixture({
+    adaptive: [
+      {
+        name: 'segment.ts',
+        url: 'https://downloads.test/segment',
+        meta: { relative_path: 'media/video' },
+      },
+    ],
+  })
+  const media = path.join(outputDir, 'media')
+  await mkdir(path.join(media, 'video'), { recursive: true })
+  await chmod(media, 0o555)
+  nock('https://downloads.test').get('/segment').reply(200, 'stream bytes')
+  try {
+    expect(await run(['-i', inputPath])).toBe(0)
+    expect(await readFile(path.join(media, 'video', 'segment.ts'), 'utf8')).toBe('stream bytes')
+  } finally {
+    await chmod(media, 0o755)
+  }
 })
 
 it('moves a whole playlist when two bundles reserve equivalent names below a mount', async () => {

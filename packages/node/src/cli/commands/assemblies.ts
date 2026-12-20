@@ -644,6 +644,8 @@ interface OutputNameSensitivity {
   normalizationSensitive: boolean
 }
 
+type DirectoryNames = OutputNameSensitivity | Map<string, string>
+
 interface DownloadPathReservations extends OutputNameSensitivity {
   allocations: PQueue
   bundleCommits: PQueue
@@ -651,7 +653,7 @@ interface DownloadPathReservations extends OutputNameSensitivity {
   ownersByPath: Map<string, string>
   pathsByOwner: Map<string, string>
   root: string
-  sensitivityByDirectory: Map<string, OutputNameSensitivity>
+  namesByDirectory: Map<string, DirectoryNames>
 }
 
 async function outputNameSensitivity(root: string): Promise<OutputNameSensitivity> {
@@ -676,13 +678,17 @@ async function outputNameSensitivity(root: string): Promise<OutputNameSensitivit
 function downloadPathKey(target: string, reservedPaths: DownloadPathReservations): string {
   let directory = reservedPaths.root
   let key = directory
-  let rules: OutputNameSensitivity = reservedPaths
+  let rules: DirectoryNames = reservedPaths
   // Each component belongs to its parent filesystem. Missing directories inherit the
   // rules of the deepest existing ancestor checked by inspectOutputPath.
   for (const name of path.relative(directory, target).split(path.sep)) {
-    rules = reservedPaths.sensitivityByDirectory.get(directory) ?? rules
-    const folded = rules.caseSensitive ? name : name.toLowerCase()
-    key = path.join(key, rules.normalizationSensitive ? folded : folded.normalize('NFC'))
+    rules = reservedPaths.namesByDirectory.get(directory) ?? rules
+    if (rules instanceof Map) {
+      key = path.join(key, rules.get(name) ?? name)
+    } else {
+      const folded = rules.caseSensitive ? name : name.toLowerCase()
+      key = path.join(key, rules.normalizationSensitive ? folded : folded.normalize('NFC'))
+    }
     directory = path.join(directory, name)
   }
   return key
@@ -843,7 +849,7 @@ async function inspectOutputPath(
   target: string,
   reservedPaths: DownloadPathReservations,
 ): Promise<void> {
-  const { root, sensitivityByDirectory } = reservedPaths
+  const { root, namesByDirectory } = reservedPaths
   // Reject preexisting descendant symlinks; another process can still race filesystem checks.
   const relativePath = path.relative(root, target)
   // The caller explicitly selected the root; only descendants come from result/input metadata.
@@ -857,7 +863,9 @@ async function inspectOutputPath(
   }
 
   let current = root
+  const destination = path.resolve(target)
   for (const part of relativePath.split(path.sep)) {
+    const parentNames = namesByDirectory.get(current)
     current = path.join(current, part)
     const [error, stats] = await tryCatch(fsp.lstat(current))
     if (error) {
@@ -867,13 +875,23 @@ async function inspectOutputPath(
     if (stats.isSymbolicLink()) {
       throw new Error('Assembly result path contains a symbolic link')
     }
-    if (
-      stats.isDirectory() &&
-      current !== path.resolve(target) &&
-      !sensitivityByDirectory.has(current)
-    ) {
-      sensitivityByDirectory.set(current, await outputNameSensitivity(current))
+    // A read-only directory can lead to writable mounts. Identify its existing children
+    // by device and inode so different spellings of the same directory still agree.
+    if (parentNames instanceof Map) parentNames.set(part, `\0${stats.dev}:${stats.ino}`)
+    if (!stats.isDirectory() || current === destination || namesByDirectory.has(current)) continue
+    const [probeError, rules] = await tryCatch(outputNameSensitivity(current))
+    if (!probeError) {
+      namesByDirectory.set(current, rules)
+      continue
     }
+    if (
+      !isErrnoException(probeError) ||
+      probeError.syscall !== 'mkdtemp' ||
+      !['EACCES', 'EPERM', 'EROFS'].includes(probeError.code ?? '')
+    ) {
+      throw probeError
+    }
+    namesByDirectory.set(current, new Map())
   }
 }
 
@@ -2026,7 +2044,7 @@ async function createWithLocalInputs(
       ownersByPath: new Map(),
       pathsByOwner: new Map(),
       root: path.resolve(resolvedOutput ?? '.'),
-      sensitivityByDirectory: new Map(),
+      namesByDirectory: new Map(),
     }
     const latestWatchJobTokenByOutputPath = new Map<string, number>()
     let hasFailures = false
