@@ -824,6 +824,11 @@ it.each([
   { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
   { first: 'σ.ts', second: 'ς.ts', mountKey: (name: string) => name.toUpperCase() },
   {
+    first: '\u1fb3\u0301.ts',
+    second: '\u1fb4.ts',
+    mountKey: (name: string) => foldCase(normalize(name)),
+  },
+  {
     first: 'new/\u00e9.ts',
     second: 'new/e\u0301.ts',
     mountKey: normalize,
@@ -870,6 +875,24 @@ it.each([
   expect(downloads.pendingMocks()).toHaveLength(3)
   expect(await readdir(outputDir)).toEqual(['video'])
   expect(await readdir(mount)).toEqual([])
+})
+
+it('preserves distinct segments even when uppercasing expands a character', async () => {
+  const meta = { relative_path: 'video' }
+  const { inputPath, outputDir, run } = await fixture({
+    adaptive: [
+      { name: 'straße.ts', url: 'https://downloads.test/first', meta },
+      { name: 'strasse.ts', url: 'https://downloads.test/second', meta },
+    ],
+  })
+  const mount = path.join(outputDir, 'video')
+  await mkdir(mount, { recursive: true })
+  simulateFilenameRules(mount, foldCase)
+  nock('https://downloads.test').get('/first').reply(200, 'one').get('/second').reply(200, 'two')
+
+  expect(await run(['-i', inputPath])).toBe(0)
+  expect(await readFile(path.join(mount, 'straße.ts'), 'utf8')).toBe('one')
+  expect(await readFile(path.join(mount, 'strasse.ts'), 'utf8')).toBe('two')
 })
 
 it.each([
@@ -1727,7 +1750,10 @@ it('moves a linked Step together when an existing file occupies a rendition dire
   expect(await readFile(path.join(outputDir, 'video'), 'utf8')).toBe('existing file')
 })
 
-it('reuses watched filenames when the Assembly returns its results in a different order', async () => {
+it.each([
+  false,
+  true,
+])('rechecks watched filenames after reordering (folder recreated: %s)', async (recreate) => {
   const { inputPath, outputDir } = await fixture({})
   const resultDir = path.join(
     path.dirname(mappedOutputPath(outputDir, inputPath)),
@@ -1743,8 +1769,13 @@ it('reuses watched filenames when the Assembly returns its results in a differen
   vi.doMock('node-watch', () => ({ default: () => watcher }))
   vi.resetModules()
   const { create } = await import('../../../src/cli/commands/assemblies.ts')
-  const a = { name: 'a.png', url: 'https://downloads.test/a' }
-  const b = { name: 'b.png', url: 'https://downloads.test/b' }
+  let mounted = true
+  if (recreate) {
+    await mkdir(resultDir, { recursive: true })
+    simulateFilenameRules(resultDir, (name) => (mounted ? name : foldCase(name)), foldCase)
+  }
+  const a = { name: recreate ? 'Photo.png' : 'a.png', url: 'https://downloads.test/a' }
+  const b = { name: recreate ? 'photo.png' : 'b.png', url: 'https://downloads.test/b' }
   vi.mocked(Transloadit.prototype.awaitAssemblyCompletion)
     .mockResolvedValueOnce({ ok: 'ASSEMBLY_COMPLETED', results: { resized: [a, b] } })
     .mockResolvedValueOnce({ ok: 'ASSEMBLY_COMPLETED', results: { resized: [b, a] } })
@@ -1752,8 +1783,12 @@ it('reuses watched filenames when the Assembly returns its results in a differen
   let completions = 0
   vi.spyOn(output, 'debug').mockImplementation((message) => {
     if (!String(message).startsWith('COMPLETED')) return
-    if (++completions === 1) watcher.emit('change', 'update', inputPath)
-    else watcher.close()
+    if (++completions !== 1) return watcher.close()
+    if (recreate) {
+      fs.renameSync(resultDir, `${resultDir}-old`)
+      mounted = false
+    }
+    watcher.emit('change', 'update', inputPath)
   })
   nock('https://downloads.test')
     .get('/a')
@@ -1773,7 +1808,8 @@ it('reuses watched filenames when the Assembly returns its results in a differen
   })
 
   expect(result.hasFailures).toBe(false)
-  expect(await readdir(resultDir)).toEqual(['a.png', 'b.png'])
-  expect(await readFile(path.join(resultDir, 'a.png'), 'utf8')).toBe('new a')
-  expect(await readFile(path.join(resultDir, 'b.png'), 'utf8')).toBe('new b')
+  const firstName = recreate ? 'Photo__1.png' : 'a.png'
+  expect(await readdir(resultDir)).toEqual([firstName, b.name])
+  expect(await readFile(path.join(resultDir, firstName), 'utf8')).toBe('new a')
+  expect(await readFile(path.join(resultDir, b.name), 'utf8')).toBe('new b')
 })
