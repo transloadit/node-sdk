@@ -5,7 +5,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createSecureServer, constants as http2Constants } from 'node:http2'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { getCACertificates, setDefaultCACertificates } from 'node:tls'
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -284,6 +283,9 @@ describeHttp2Fetch('fetchBearerToken over real HTTP/2', () => {
       throw new Error('Expected test TLS certificate to be initialized.')
     }
     const { key, cert } = certMaterial
+    // Load `node:tls` lazily inside the Node 26+ HTTP/2 helper so older supported Node releases
+    // without `setDefaultCACertificates` can still load and run the portable tests in this file.
+    const { getCACertificates, setDefaultCACertificates } = await import('node:tls')
     const originalCas = getCACertificates('default')
     const sessions = new Set<ServerHttp2Session>()
     const server = createSecureServer({ key, cert })
