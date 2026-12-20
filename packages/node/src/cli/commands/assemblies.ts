@@ -644,7 +644,12 @@ interface OutputNameSensitivity {
   normalizationSensitive: boolean
 }
 
-type DirectoryNames = OutputNameSensitivity | Map<string, string>
+const nameProbePrefix = `.transloadit-names-${randomUUID()}-`
+
+interface DirectoryNames {
+  identity: string
+  rules: OutputNameSensitivity | Map<string, string>
+}
 
 interface DownloadPathReservations extends OutputNameSensitivity {
   allocations: PQueue
@@ -658,7 +663,7 @@ interface DownloadPathReservations extends OutputNameSensitivity {
 
 async function outputNameSensitivity(root: string): Promise<OutputNameSensitivity> {
   await fsp.mkdir(root, { recursive: true })
-  const probe = await fsp.mkdtemp(path.join(root, '.transloadit-names-'))
+  const probe = await fsp.mkdtemp(path.join(root, nameProbePrefix))
   async function distinguishesNames(first: string, second: string): Promise<boolean> {
     await fsp.writeFile(path.join(probe, first), '')
     const [error] = await tryCatch(fsp.lstat(path.join(probe, second)))
@@ -678,13 +683,15 @@ async function outputNameSensitivity(root: string): Promise<OutputNameSensitivit
 function downloadPathKey(target: string, reservedPaths: DownloadPathReservations): string {
   let directory = reservedPaths.root
   let key = directory
-  let rules: DirectoryNames = reservedPaths
+  let rules: DirectoryNames['rules'] = reservedPaths
   // Each component belongs to its parent filesystem. Missing directories inherit the
   // rules of the deepest existing ancestor checked by inspectOutputPath.
   for (const name of path.relative(directory, target).split(path.sep)) {
-    rules = reservedPaths.namesByDirectory.get(directory) ?? rules
+    rules = reservedPaths.namesByDirectory.get(directory)?.rules ?? rules
     if (rules instanceof Map) {
-      key = path.join(key, rules.get(name) ?? name)
+      // Some shares allow files but prohibit probe directories. Reserve conservatively,
+      // keeping the same key before and after the file is published.
+      key = path.join(key, rules.get(name) ?? name.toLowerCase().normalize('NFC'))
     } else {
       const folded = rules.caseSensitive ? name : name.toLowerCase()
       key = path.join(key, rules.normalizationSensitive ? folded : folded.normalize('NFC'))
@@ -865,33 +872,45 @@ async function inspectOutputPath(
   let current = root
   const destination = path.resolve(target)
   for (const part of relativePath.split(path.sep)) {
-    const parentNames = namesByDirectory.get(current)
+    const parentNames = namesByDirectory.get(current)?.rules
     current = path.join(current, part)
-    const [error, stats] = await tryCatch(fsp.lstat(current))
+    const previous = namesByDirectory.get(current)
+    const [error, stats] = await tryCatch(fsp.lstat(current, { bigint: true }))
     if (error) {
-      if (isErrnoException(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return
+      if (
+        !previous &&
+        isErrnoException(error) &&
+        (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      )
+        return
       throw error
     }
     if (stats.isSymbolicLink()) {
       throw new Error('Assembly result path contains a symbolic link')
     }
+    // Reservations from earlier watch jobs cannot safely be reused across a remount.
+    const identity = `${stats.dev}:${stats.ino}:${stats.mode}`
+    if (previous && previous.identity !== identity) {
+      throw new Error('Output directory changed during download. Restart the command.')
+    }
+    if (!stats.isDirectory()) continue
     // A read-only directory can lead to writable mounts. Identify its existing children
     // by device and inode so different spellings of the same directory still agree.
     if (parentNames instanceof Map) parentNames.set(part, `\0${stats.dev}:${stats.ino}`)
-    if (!stats.isDirectory() || current === destination || namesByDirectory.has(current)) continue
+    if (current === destination || previous) continue
     const [probeError, rules] = await tryCatch(outputNameSensitivity(current))
     if (!probeError) {
-      namesByDirectory.set(current, rules)
+      namesByDirectory.set(current, { identity, rules })
       continue
     }
     if (
       !isErrnoException(probeError) ||
       probeError.syscall !== 'mkdtemp' ||
-      !['EACCES', 'EPERM', 'EROFS'].includes(probeError.code ?? '')
+      !['EACCES', 'EDQUOT', 'ENOSPC', 'EPERM', 'EROFS'].includes(probeError.code ?? '')
     ) {
       throw probeError
     }
-    namesByDirectory.set(current, new Map())
+    namesByDirectory.set(current, { identity, rules: new Map() })
   }
 }
 
@@ -1575,6 +1594,7 @@ class WatchJobEmitter extends MyEventEmitter {
     this.watcher.on('close', () => this.emit('end'))
     this.watcher.on('change', (_evt: string, filename: string) => {
       const normalizedFile = path.normalize(filename)
+      if (normalizedFile.split(path.sep).some((part) => part.startsWith(nameProbePrefix))) return
       this.handleChange(normalizedFile, topdir, outputPlanProvider).catch((err) => {
         this.emit('error', err)
       })

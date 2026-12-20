@@ -730,30 +730,41 @@ function simulateFilenameRules(
   )
 }
 
+function blockDirectoryCreation(directory: string, code: string): void {
+  const { mkdtemp } = fs.promises
+  vi.spyOn(fs.promises, 'mkdtemp').mockImplementation(async (prefix, ...args) => {
+    if (path.dirname(String(prefix)) === directory) {
+      throw Object.assign(new Error(code), { code, syscall: 'mkdtemp' })
+    }
+    return await mkdtemp(prefix, ...args)
+  })
+}
+
+const foldCase = (name: string): string => name.toLowerCase()
+const normalize = (name: string): string => name.normalize('NFC')
+
 it.each([
-  {
-    firstName: 'Photo.jpg',
-    secondName: 'photo.jpg',
-    caseSensitive: false,
-    normalizationSensitive: true,
-  },
+  { firstName: 'Photo.jpg', secondName: 'photo.jpg', key: foldCase },
   {
     firstName: '\u0390.jpg',
     secondName: '\u03aa\u0301.jpg',
-    caseSensitive: false,
-    normalizationSensitive: false,
+    key: (name: string) => normalize(foldCase(name)),
   },
+  { firstName: '\u00e9.jpg', secondName: 'e\u0301.jpg', key: normalize },
+  { firstName: 'Cover.jpg', secondName: 'cover.jpg', key: foldCase, fileOnly: true },
   {
-    firstName: '\u00e9.jpg',
-    secondName: 'e\u0301.jpg',
-    caseSensitive: true,
-    normalizationSensitive: false,
+    firstName: 'second.png',
+    secondName: 'second.png',
+    key: foldCase,
+    fileOnly: true,
+    concurrency: '1',
   },
-])('keeps concurrent equivalent result names separate ($firstName, $secondName)', async ({
+])('keeps equivalent result names separate ($firstName, $secondName)', async ({
   firstName,
   secondName,
-  caseSensitive,
-  normalizationSensitive,
+  key,
+  fileOnly,
+  concurrency = '2',
 }) => {
   const { inputPath, outputDir, run } = await fixture({})
   const resultDir = path.dirname(mappedOutputPath(outputDir, inputPath))
@@ -768,10 +779,8 @@ it.each([
       ok: 'ASSEMBLY_COMPLETED',
       results: { resized: [{ name: secondName, url: 'https://downloads.test/second' }] },
     })
-  simulateFilenameRules(resultDir, (name) => {
-    const folded = caseSensitive ? name : name.toLowerCase()
-    return normalizationSensitive ? folded : folded.normalize('NFC')
-  })
+  simulateFilenameRules(resultDir, key)
+  if (fileOnly) blockDirectoryCreation(resultDir, 'EACCES')
   nock('https://downloads.test')
     .get('/first')
     .delayBody(40)
@@ -780,7 +789,17 @@ it.each([
     .delayBody(40)
     .reply(200, 'second result')
 
-  expect(await run(['-i', inputPath, '-i', secondInput, '--concurrency', '2'])).toBe(0)
+  expect(
+    await run([
+      '-i',
+      inputPath,
+      '-i',
+      secondInput,
+      '--concurrency',
+      concurrency,
+      '--reprocess-stale',
+    ]),
+  ).toBe(0)
   const { name, ext } = path.parse(secondName)
   const secondOutput = `${name}__1${ext}`
   expect((await readdir(resultDir)).map((value) => value.normalize('NFC')).sort()).toEqual(
@@ -790,14 +809,12 @@ it.each([
   expect(await readFile(path.join(resultDir, secondOutput), 'utf8')).toBe('second result')
 })
 
-const foldCase = (name: string): string => name.toLowerCase()
-
 it.each([
   { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
   {
     first: 'new/\u00e9.ts',
     second: 'new/e\u0301.ts',
-    mountKey: (name: string) => name.normalize('NFC'),
+    mountKey: normalize,
   },
   { first: 'High', second: 'high/segment.ts', mountKey: foldCase },
   { first: 'A.ts', second: 'a.ts', mountKey: (name: string) => name, rootKey: foldCase },
@@ -843,7 +860,10 @@ it.each([
   expect(await readdir(mount)).toEqual([])
 })
 
-it('can reach a writable destination through a read-only directory', async () => {
+it.each([
+  'read-only',
+  'full',
+])('can reach a writable destination through a %s directory', async (state) => {
   const { inputPath, outputDir, run } = await fixture({
     adaptive: [
       {
@@ -855,7 +875,8 @@ it('can reach a writable destination through a read-only directory', async () =>
   })
   const media = path.join(outputDir, 'media')
   await mkdir(path.join(media, 'video'), { recursive: true })
-  await chmod(media, 0o555)
+  if (state === 'read-only') await chmod(media, 0o555)
+  else blockDirectoryCreation(media, 'ENOSPC')
   nock('https://downloads.test').get('/segment').reply(200, 'stream bytes')
   try {
     expect(await run(['-i', inputPath])).toBe(0)
@@ -1305,6 +1326,11 @@ it.each([
     }
   }
   const watcher = new FakeWatcher()
+  const remove = fs.promises.rm
+  vi.spyOn(fs.promises, 'rm').mockImplementation(async (file, ...args) => {
+    await remove(file, ...args)
+    if (path.dirname(String(file)) === resultDir) watcher.emit('change', 'remove', file)
+  })
   vi.doMock('node-watch', () => ({ default: () => watcher }))
   vi.resetModules()
   const { create } = await import('../../../src/cli/commands/assemblies.ts')
@@ -1345,7 +1371,10 @@ it.each([
     expect(await readFile(path.join(resultDir, 'result.png'), 'utf8')).toBe('unrelated file')
 })
 
-it('keeps a watched HLS Step in its selected folder after the original conflict disappears', async () => {
+it.each([
+  false,
+  true,
+])('keeps a watched HLS Step in its selected folder (mount replaced: %s)', async (replaceMount) => {
   const { inputPath, outputDir } = await fixture({
     adaptive: [
       { name: 'master.m3u8', url: 'https://downloads.test/master', meta: { relative_path: '' } },
@@ -1357,7 +1386,9 @@ it('keeps a watched HLS Step in its selected folder after the original conflict 
     ],
   })
   await mkdir(outputDir)
-  await writeFile(path.join(outputDir, 'master.m3u8'), 'unrelated file')
+  const mount = path.join(outputDir, 'video')
+  if (replaceMount) await mkdir(mount)
+  else await writeFile(path.join(outputDir, 'master.m3u8'), 'unrelated file')
   class FakeWatcher extends EventEmitter {
     close(): void {
       this.emit('close')
@@ -1373,6 +1404,7 @@ it('keeps a watched HLS Step in its selected folder after the original conflict 
   })
   let completions = 0
   const output = new OutputCtl()
+  vi.spyOn(output, 'error').mockImplementation(() => watcher.close())
   vi.spyOn(output, 'debug').mockImplementation((message) => {
     if (!String(message).startsWith('COMPLETED')) return
     if (++completions === 1) resolveFirstCompletion?.()
@@ -1395,9 +1427,29 @@ it('keeps a watched HLS Step in its selected folder after the original conflict 
   })
   await firstCompletion
   await unlink(path.join(outputDir, 'master.m3u8'))
+  if (replaceMount) {
+    await fs.promises.rename(mount, `${mount}-old`)
+    await mkdir(mount)
+    simulateFilenameRules(mount, foldCase)
+    const meta = { relative_path: 'video' }
+    vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
+      ok: 'ASSEMBLY_COMPLETED',
+      results: {
+        adaptive: [
+          { name: 'Segment.ts', url: 'https://downloads.test/upper', meta },
+          { name: 'segment.ts', url: 'https://downloads.test/segment', meta },
+        ],
+      },
+    })
+    nock('https://downloads.test').get('/upper').reply(200, 'upper segment')
+  }
   watcher.emit('change', 'update', inputPath)
 
-  expect((await processing).hasFailures).toBe(false)
+  expect((await processing).hasFailures).toBe(replaceMount)
+  if (replaceMount) {
+    expect(await readdir(mount)).toEqual([])
+    return
+  }
   expect(completions).toBe(2)
   expect(await readdir(outputDir)).toEqual(['adaptive'])
   expect(await readFile(path.join(outputDir, 'adaptive', 'video', 'segment.ts'), 'utf8')).toBe(
