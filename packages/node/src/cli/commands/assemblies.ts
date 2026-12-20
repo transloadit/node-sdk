@@ -650,6 +650,8 @@ interface DownloadPathReservations extends OutputNameSensitivity {
   directories: Set<string>
   ownersByPath: Map<string, string>
   pathsByOwner: Map<string, string>
+  root: string
+  sensitivityByDirectory: Map<string, OutputNameSensitivity>
 }
 
 async function outputNameSensitivity(root: string): Promise<OutputNameSensitivity> {
@@ -662,7 +664,6 @@ async function outputNameSensitivity(root: string): Promise<OutputNameSensitivit
     return error != null
   }
   try {
-    // Assume this tree shares the root's naming rules; nested filesystems are tracked in #615.
     return {
       caseSensitive: await distinguishesNames('case', 'CASE'),
       normalizationSensitive: await distinguishesNames('\u00e9', 'e\u0301'),
@@ -673,21 +674,35 @@ async function outputNameSensitivity(root: string): Promise<OutputNameSensitivit
 }
 
 function downloadPathKey(target: string, reservedPaths: DownloadPathReservations): string {
-  const absolutePath = path.resolve(target)
-  const folded = reservedPaths.caseSensitive ? absolutePath : absolutePath.toLowerCase()
-  return reservedPaths.normalizationSensitive ? folded : folded.normalize('NFC')
+  let directory = reservedPaths.root
+  let key = directory
+  let rules: OutputNameSensitivity = reservedPaths
+  // Each component belongs to its parent filesystem. Missing directories inherit the
+  // rules of the deepest existing ancestor checked by inspectOutputPath.
+  for (const name of path.relative(directory, target).split(path.sep)) {
+    rules = reservedPaths.sensitivityByDirectory.get(directory) ?? rules
+    const folded = rules.caseSensitive ? name : name.toLowerCase()
+    key = path.join(key, rules.normalizationSensitive ? folded : folded.normalize('NFC'))
+    directory = path.join(directory, name)
+  }
+  return key
 }
 
-function hasReservedFileAncestor(target: string, reservedPaths: DownloadPathReservations): boolean {
-  let current = downloadPathKey(target, reservedPaths)
+function hasFileAncestor(key: string, isFile: (key: string) => boolean): boolean {
+  let current = key
   while (true) {
-    if (reservedPaths.ownersByPath.has(current) && !reservedPaths.directories.has(current)) {
-      return true
-    }
+    if (isFile(current)) return true
     const parent = path.dirname(current)
     if (parent === current) return false
     current = parent
   }
+}
+
+function hasReservedFileAncestor(key: string, reservedPaths: DownloadPathReservations): boolean {
+  return hasFileAncestor(
+    key,
+    (current) => reservedPaths.ownersByPath.has(current) && !reservedPaths.directories.has(current),
+  )
 }
 
 function reserveDownloadPath(
@@ -824,7 +839,11 @@ async function downloadResultBundle(
   }
 }
 
-async function assertNoOutputSymlinks(root: string, target: string): Promise<void> {
+async function inspectOutputPath(
+  target: string,
+  reservedPaths: DownloadPathReservations,
+): Promise<void> {
+  const { root, sensitivityByDirectory } = reservedPaths
   // Reject preexisting descendant symlinks; another process can still race filesystem checks.
   const relativePath = path.relative(root, target)
   // The caller explicitly selected the root; only descendants come from result/input metadata.
@@ -848,6 +867,13 @@ async function assertNoOutputSymlinks(root: string, target: string): Promise<voi
     if (stats.isSymbolicLink()) {
       throw new Error('Assembly result path contains a symbolic link')
     }
+    if (
+      stats.isDirectory() &&
+      current !== path.resolve(target) &&
+      !sensitivityByDirectory.has(current)
+    ) {
+      sensitivityByDirectory.set(current, await outputNameSensitivity(current))
+    }
   }
 }
 
@@ -862,7 +888,7 @@ async function isDownloadPathTaken(
   if (directory && reservedPaths.directories.has(key)) return false
   const existingOwner = reservedPaths.ownersByPath.get(key)
   if (existingOwner != null) return existingOwner !== owner
-  if (reservedPaths.directories.has(key) || hasReservedFileAncestor(target, reservedPaths)) {
+  if (reservedPaths.directories.has(key) || hasReservedFileAncestor(key, reservedPaths)) {
     return true
   }
   const [error, stats] = await tryCatch(fsp.lstat(target))
@@ -874,12 +900,11 @@ async function isDownloadPathTaken(
 }
 
 async function prepareDownloadDirectory(
-  root: string,
   target: string,
   reservedPaths: DownloadPathReservations,
 ): Promise<void> {
-  await assertNoOutputSymlinks(root, target)
-  if (hasReservedFileAncestor(target, reservedPaths)) {
+  await inspectOutputPath(target, reservedPaths)
+  if (hasReservedFileAncestor(downloadPathKey(target, reservedPaths), reservedPaths)) {
     throw new Error('Output directory conflicts with a result file')
   }
   await fsp.mkdir(target, { recursive: true })
@@ -974,7 +999,6 @@ async function buildDirectoryDownloadTargets({
   baseDir,
   groupByStep,
   owner,
-  outputRoot,
   overwritePath,
   reservedPaths,
 }: {
@@ -982,11 +1006,10 @@ async function buildDirectoryDownloadTargets({
   baseDir: string
   groupByStep: boolean
   owner: string
-  outputRoot: string
   overwritePath?: string
   reservedPaths: DownloadPathReservations
 }): Promise<AssemblyDownloadTarget[]> {
-  await prepareDownloadDirectory(outputRoot, baseDir, reservedPaths)
+  await prepareDownloadDirectory(baseDir, reservedPaths)
 
   const targets: AssemblyDownloadTarget[] = []
   for (const { directoryName, files, ownerKey, stepName } of groupDirectoryResults(allFiles)) {
@@ -1000,24 +1023,14 @@ async function buildDirectoryDownloadTargets({
     const names = files.map(
       ({ file, relativePath }) => relativePath ?? sanitizeResultName(file.name),
     )
-    if (
-      linked &&
-      new Set(names.map((name) => downloadPathKey(path.join(targetDir, name), reservedPaths)))
-        .size !== names.length
-    ) {
-      // Merged Steps can hide distinct bundles sharing one upload (#619). Reject ambiguous
-      // linked paths rather than guessing bundle boundaries and overwriting their contents.
-      throw new Error('Assembly results have duplicate relative paths')
-    }
-
     for (const name of names) {
-      await assertNoOutputSymlinks(outputRoot, path.join(targetDir, name))
+      await inspectOutputPath(path.join(targetDir, name), reservedPaths)
     }
 
     if (linked) {
       // Source folders share this parent, so changing their suffix cannot fix a blocked parent.
       if (directoryName != null) {
-        await prepareDownloadDirectory(outputRoot, path.dirname(targetDir), reservedPaths)
+        await prepareDownloadDirectory(path.dirname(targetDir), reservedPaths)
       }
       const initialDir = targetDir
       // Selection and reservation share the same lock as ordinary result paths. A bundle must
@@ -1043,6 +1056,19 @@ async function buildDirectoryDownloadTargets({
           return collides
         },
         reserve: (candidate) => {
+          // A fallback folder may be on a different filesystem. Check the selected bundle
+          // before reserving any file, including names that alias another file's parent.
+          const keys = new Set(
+            names.map((name) => downloadPathKey(path.join(candidate, name), reservedPaths)),
+          )
+          if (
+            keys.size !== names.length ||
+            [...keys].some((key) =>
+              hasFileAncestor(path.dirname(key), (parent) => keys.has(parent)),
+            )
+          ) {
+            throw new Error('Assembly results have duplicate relative paths')
+          }
           if (candidate !== initialDir)
             reserveDownloadPath(candidate, groupOwner, reservedPaths, true)
           for (const name of names) {
@@ -1061,7 +1087,7 @@ async function buildDirectoryDownloadTargets({
       })
     }
 
-    await prepareDownloadDirectory(outputRoot, targetDir, reservedPaths)
+    await prepareDownloadDirectory(targetDir, reservedPaths)
     const nameOccurrences = new Map<string, number>()
     for (const [index, { file }] of files.entries()) {
       const name = names[index]
@@ -1077,7 +1103,7 @@ async function buildDirectoryDownloadTargets({
             false,
             overwritePath != null && path.resolve(targetPath) === path.resolve(overwritePath),
           )
-      await assertNoOutputSymlinks(outputRoot, selectedPath)
+      await inspectOutputPath(selectedPath, reservedPaths)
       targets.push({
         bundleRoot: linked ? targetDir : undefined,
         resultUrl: file.url,
@@ -1172,7 +1198,6 @@ async function resolveResultDownloadTargets({
       baseDir: outputRoot,
       groupByStep: inputs.length === 0,
       owner,
-      outputRoot,
       reservedPaths,
     })
   }
@@ -1181,8 +1206,8 @@ async function resolveResultDownloadTargets({
   if (path.resolve(baseDir) !== path.resolve(outputRoot)) {
     // Input grouping directories share the result namespace, including files already reserved
     // by another Assembly. Reuse existing directories and suffix a conflicting filename.
-    await assertNoOutputSymlinks(outputRoot, baseDir)
-    await prepareDownloadDirectory(outputRoot, path.dirname(baseDir), reservedPaths)
+    await inspectOutputPath(baseDir, reservedPaths)
+    await prepareDownloadDirectory(path.dirname(baseDir), reservedPaths)
     baseDir = await ensureUniquePath(
       baseDir,
       reservedPaths,
@@ -1196,7 +1221,6 @@ async function resolveResultDownloadTargets({
     baseDir,
     groupByStep: keepInputStepLayout || inPath == null || entries.length > 1,
     owner,
-    outputRoot,
     // The mapped single-file destination is also the historical freshness marker. Updating it
     // lets an unchanged rerun skip processing; differently named results retain collision suffixes.
     overwritePath:
@@ -2001,6 +2025,8 @@ async function createWithLocalInputs(
       directories: new Set(),
       ownersByPath: new Map(),
       pathsByOwner: new Map(),
+      root: path.resolve(resolvedOutput ?? '.'),
+      sensitivityByDirectory: new Map(),
     }
     const latestWatchJobTokenByOutputPath = new Map<string, number>()
     let hasFailures = false
