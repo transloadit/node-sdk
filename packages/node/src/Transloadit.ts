@@ -78,7 +78,7 @@ import type { Stream, UploadBehavior } from './tus.ts'
 
 import * as assert from 'node:assert'
 import { randomUUID } from 'node:crypto'
-import { addAbortListener, setMaxListeners } from 'node:events'
+import { addAbortListener, once, setMaxListeners } from 'node:events'
 import { constants, createReadStream } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
@@ -792,6 +792,12 @@ export class Transloadit {
       openedFileStreams.add(stream)
       stream.once('close', () => openedFileStreams.delete(stream))
     }
+    const closeInputFile = async (stream: ReadStream): Promise<void> => {
+      if (stream.closed) return
+      const closed = once(stream, 'close')
+      if (!stream.destroyed) stream.destroy()
+      await closed
+    }
     const onFileSliceStarted = (slice: Promise<unknown>): void => {
       pendingFileSlices.add(slice)
       const remove = (): void => {
@@ -824,6 +830,8 @@ export class Transloadit {
       ]
 
       const allStreamsMap = buildStreamsMap(descriptors, onFileStreamOpened)
+      // Capture the SDK's own inputs before tus adds its chunk streams to the same set.
+      const inputFileStreams = [...openedFileStreams]
 
       const allStreams = Object.values(allStreamsMap)
 
@@ -867,6 +875,10 @@ export class Transloadit {
             onFileStreamOpened,
             onFileSliceStarted,
           })
+          // A retry can succeed at HEAD without tus closing the original file stream.
+          if (uploadBehavior === 'await' && inputFileStreams.length > 0) {
+            await Promise.all(inputFileStreams.map(closeInputFile))
+          }
           if (uploadBehavior === 'background') backgroundUploadsComplete = uploadsComplete
           if (uploadBehavior !== 'await' && Object.keys(uploadUrls).length > 0) {
             result.upload_urls = uploadUrls
