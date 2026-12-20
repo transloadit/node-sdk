@@ -820,8 +820,14 @@ it('reserves duplicate files after creating their Step folder', async () => {
   expect(await readdir(photos)).toEqual(['Photo.jpg', 'Photo__1.jpg'])
 })
 
+function linkedFile(file: string, route: string): AssemblyResultEntryLike {
+  const { dir, base } = path.posix.parse(file)
+  return { name: base, url: `https://downloads.test/${route}`, meta: { relative_path: dir } }
+}
+
 it.each([
   { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
+  { first: 'straße.ts', second: 'strasse.ts', mountKey: foldCase, distinct: true },
   { first: 'σ.ts', second: 'ς.ts', mountKey: (name: string) => name.toUpperCase() },
   {
     first: '\u1fb3\u0301.ts',
@@ -835,21 +841,18 @@ it.each([
   },
   { first: 'High', second: 'high/segment.ts', mountKey: foldCase },
   { first: 'A.ts', second: 'a.ts', mountKey: (name: string) => name, rootKey: foldCase },
-])('rejects linked aliases on the selected filesystem before publishing ($first, $second)', async ({
+])('checks linked paths on the selected filesystem before publishing ($first, $second)', async ({
   first,
   second,
   mountKey,
   rootKey,
+  distinct,
 }) => {
-  function segment(file: string, url: string): AssemblyResultEntryLike {
-    const { dir, base } = path.posix.parse(`video/${file}`)
-    return { name: base, url, meta: { relative_path: dir } }
-  }
   const { inputPath, outputDir, run } = await fixture({
     adaptive: [
-      { name: 'master.m3u8', url: 'https://downloads.test/master', meta: { relative_path: '' } },
-      segment(first, 'https://downloads.test/first'),
-      segment(second, 'https://downloads.test/second'),
+      linkedFile('master.m3u8', 'master'),
+      linkedFile(`video/${first}`, 'first'),
+      linkedFile(`video/${second}`, 'second'),
     ],
   })
   const mount = path.join(outputDir, 'video')
@@ -863,10 +866,12 @@ it.each([
     .get('/second')
     .reply(200, 'second segment')
 
-  if (rootKey) {
-    // The first bundle fits on the mount. A repeat would move it onto the insensitive root.
+  if (rootKey || distinct) {
     expect(await run(['-i', inputPath])).toBe(0)
-    expect(downloads.isDone()).toBe(true)
+    expect(await readFile(path.join(mount, first), 'utf8')).toBe('first segment')
+    expect(await readFile(path.join(mount, second), 'utf8')).toBe('second segment')
+    if (distinct) return
+    // A repeat would move the bundle onto the insensitive root.
     expect(await run(['-i', inputPath])).toBe(1)
     expect(await readdir(outputDir)).toEqual(['master.m3u8', 'video'])
     return
@@ -877,37 +882,13 @@ it.each([
   expect(await readdir(mount)).toEqual([])
 })
 
-it('preserves distinct segments even when uppercasing expands a character', async () => {
-  const meta = { relative_path: 'video' }
-  const { inputPath, outputDir, run } = await fixture({
-    adaptive: [
-      { name: 'straße.ts', url: 'https://downloads.test/first', meta },
-      { name: 'strasse.ts', url: 'https://downloads.test/second', meta },
-    ],
-  })
-  const mount = path.join(outputDir, 'video')
-  await mkdir(mount, { recursive: true })
-  simulateFilenameRules(mount, foldCase)
-  nock('https://downloads.test').get('/first').reply(200, 'one').get('/second').reply(200, 'two')
-
-  expect(await run(['-i', inputPath])).toBe(0)
-  expect(await readFile(path.join(mount, 'straße.ts'), 'utf8')).toBe('one')
-  expect(await readFile(path.join(mount, 'strasse.ts'), 'utf8')).toBe('two')
-})
-
 it.each([
   'read-only',
   'full',
   'quota-limited',
 ])('can reach a writable destination through a %s directory', async (state) => {
   const { inputPath, outputDir, run } = await fixture({
-    adaptive: [
-      {
-        name: 'segment.ts',
-        url: 'https://downloads.test/segment',
-        meta: { relative_path: 'media/video' },
-      },
-    ],
+    adaptive: [linkedFile('media/video/segment.ts', 'segment')],
   })
   const media = path.join(outputDir, 'media')
   await mkdir(path.join(media, 'video'), { recursive: true })
@@ -932,16 +913,9 @@ it.each([
 })
 
 it('moves a whole playlist when two bundles reserve equivalent names below a mount', async () => {
-  const meta = { relative_path: 'video/new' }
   const { inputPath, outputDir, run } = await fixture({
-    first: [
-      { name: 'one.m3u8', url: 'https://downloads.test/one', meta: { relative_path: '' } },
-      { name: 'Segment.ts', url: 'https://downloads.test/upper', meta },
-    ],
-    second: [
-      { name: 'two.m3u8', url: 'https://downloads.test/two', meta: { relative_path: '' } },
-      { name: 'segment.ts', url: 'https://downloads.test/lower', meta },
-    ],
+    first: [linkedFile('one.m3u8', 'one'), linkedFile('video/new/Segment.ts', 'upper')],
+    second: [linkedFile('two.m3u8', 'two'), linkedFile('video/new/segment.ts', 'lower')],
   })
   const mount = path.join(outputDir, 'video')
   await mkdir(mount, { recursive: true })
@@ -1371,11 +1345,6 @@ it.each([
     }
   }
   const watcher = new FakeWatcher()
-  const remove = fs.promises.rm
-  vi.spyOn(fs.promises, 'rm').mockImplementation(async (file, ...args) => {
-    await remove(file, ...args)
-    if (path.dirname(String(file)) === resultDir) watcher.emit('change', 'remove', file)
-  })
   vi.doMock('node-watch', () => ({ default: () => watcher }))
   vi.resetModules()
   const { create } = await import('../../../src/cli/commands/assemblies.ts')
@@ -1766,6 +1735,11 @@ it.each([
     }
   }
   const watcher = new FakeWatcher()
+  const remove = fs.promises.rm
+  vi.spyOn(fs.promises, 'rm').mockImplementation(async (file, ...args) => {
+    await remove(file, ...args)
+    if (path.dirname(String(file)) === resultDir) watcher.emit('change', 'remove', file)
+  })
   vi.doMock('node-watch', () => ({ default: () => watcher }))
   vi.resetModules()
   const { create } = await import('../../../src/cli/commands/assemblies.ts')
@@ -1781,6 +1755,7 @@ it.each([
     .mockResolvedValueOnce({ ok: 'ASSEMBLY_COMPLETED', results: { resized: [b, a] } })
   const output = new OutputCtl()
   let completions = 0
+  vi.spyOn(output, 'error').mockImplementation(() => watcher.close())
   vi.spyOn(output, 'debug').mockImplementation((message) => {
     if (!String(message).startsWith('COMPLETED')) return
     if (++completions !== 1) return watcher.close()
