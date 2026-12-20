@@ -847,11 +847,12 @@ async function downloadResultBundle(
 
 function recordDirectory(
   directory: string,
-  stats: { dev: bigint; ino: bigint },
+  stats: { dev: bigint; ino: bigint; birthtimeNs: bigint },
   reservations: DownloadPathReservations,
 ): string {
   const ids = reservations.directoryIds
-  const identity = `${stats.dev}:${stats.ino}`
+  // A directory replaced between watch events may already have the old inode.
+  const identity = `${stats.dev}:${stats.ino}:${stats.birthtimeNs}`
   const previous = ids.get(directory)
   if (previous && previous !== identity) forgetDirectory(directory, reservations)
   ids.set(directory, identity)
