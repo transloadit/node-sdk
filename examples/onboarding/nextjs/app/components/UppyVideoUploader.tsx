@@ -4,6 +4,7 @@
 import type { StorageAssetReceipt } from '@transloadit/viewer/react'
 import type { ReactNode } from 'react'
 
+import { getStorageAssetHref } from '@transloadit/viewer/react'
 import { Video } from '@transloadit/viewer/react/video'
 import Uppy from '@uppy/core'
 import '@uppy/core/css/style.min.css'
@@ -12,9 +13,14 @@ import '@uppy/dashboard/css/style.min.css'
 import Transloadit from '@uppy/transloadit'
 import { useEffect, useRef, useState } from 'react'
 
+import styles from './Uploader.module.css'
+
+type UploadPhase = 'idle' | 'uploading' | 'verifying' | 'done'
+
 export function Uploader(): ReactNode {
   const dashboardRef = useRef<HTMLDivElement | null>(null)
   const [assets, setAssets] = useState<StorageAssetReceipt[]>([])
+  const [phase, setPhase] = useState<UploadPhase>('idle')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -28,7 +34,9 @@ export function Uploader(): ReactNode {
       .use(Dashboard, {
         inline: true,
         target,
-        height: 320,
+        width: '100%',
+        height: 300,
+        note: 'MP4, MOV, or WebM — encoded to 720p web MP4',
         proudlyDisplayPoweredByUppy: false,
       })
       .use(Transloadit, {
@@ -44,13 +52,16 @@ export function Uploader(): ReactNode {
 
     uppy.on('upload', () => {
       setError(null)
+      setPhase('uploading')
     })
 
     uppy.on('transloadit:complete', async (assembly) => {
       if (assembly.ok !== 'ASSEMBLY_COMPLETED' || !assembly.assembly_id) {
         setError(assembly.message ?? 'Assembly did not complete.')
+        setPhase('idle')
         return
       }
+      setPhase('verifying')
       try {
         const response = await fetch('/api/transloadit/receipts', {
           method: 'POST',
@@ -65,17 +76,21 @@ export function Uploader(): ReactNode {
           throw new Error('Assembly produced no stored assets.')
         }
         setAssets((current) => [...data.assets, ...current])
+        setPhase('done')
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to save receipt')
+        setPhase('idle')
       }
     })
 
     uppy.on('upload-error', (_file, err) => {
       setError(err.message)
+      setPhase('idle')
     })
 
     uppy.on('error', (err) => {
       setError(err.message)
+      setPhase('idle')
     })
 
     return () => {
@@ -84,17 +99,60 @@ export function Uploader(): ReactNode {
   }, [])
 
   return (
-    <div>
-      <div ref={dashboardRef} />
-      {error && <p role="alert">{error}</p>}
-      {assets.map((asset) => (
-        <Video
-          key={`${asset.asset_id}:${asset.version_id}`}
-          src={asset}
-          preload="metadata"
-          aria-label={asset.path}
-        />
-      ))}
+    <div className={styles.stack}>
+      <div className={styles.dashboardFrame}>
+        <div ref={dashboardRef} />
+      </div>
+
+      {phase === 'verifying' && (
+        <div role="status" aria-live="polite" className={styles.status}>
+          <span>Encoding 720p MP4 and verifying stored receipt…</span>
+        </div>
+      )}
+
+      {phase === 'done' && !error && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`${styles.status} ${styles.statusSuccess}`}
+        >
+          <span>Encoded and saved privately to Transloadit Storage.</span>
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className={styles.alert}>
+          <span>{error}</span>
+          <button type="button" className={styles.retryButton} onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {assets.length > 0 && (
+        <section className={styles.resultsSection} aria-label="Stored results">
+          <h2 className={styles.resultsHeading}>Stored results</h2>
+          {assets.map((asset) => {
+            const href = getStorageAssetHref(asset, { action: 'original' })
+            return (
+              <figure key={`${asset.asset_id}:${asset.version_id}`} className={styles.resultCard}>
+                <Video
+                  src={asset}
+                  preload="metadata"
+                  aria-label={asset.path}
+                  className={styles.mediaVideo}
+                />
+                <figcaption className={styles.caption}>
+                  <span className={styles.captionPath}>{asset.path}</span>
+                  <a href={href} target="_blank" rel="noreferrer" className={styles.captionLink}>
+                    Open original
+                  </a>
+                </figcaption>
+              </figure>
+            )
+          })}
+        </section>
+      )}
     </div>
   )
 }

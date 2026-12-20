@@ -48,6 +48,7 @@ describe('@transloadit/node/onboarding', () => {
       'nextjsUppyUploader',
       'nextjsVideoUploader',
       'nextjsUppyVideoUploader',
+      'nextjsUploaderStyles',
       'nextjsPage',
       'nextjsVideoPage',
     ]
@@ -96,7 +97,8 @@ describe('@transloadit/node/onboarding', () => {
     )
     expect(ONBOARDING_SNIPPETS.nextjsUppyVideoUploader).toContain('<Video')
     expect(ONBOARDING_SNIPPETS.nextjsPage).toContain('<Uploader />')
-    expect(ONBOARDING_SNIPPETS.nextjsVideoPage).toContain('<h1>Upload a video</h1>')
+    expect(ONBOARDING_SNIPPETS.nextjsVideoPage).toContain('Upload a video')
+    expect(ONBOARDING_SNIPPETS.nextjsUploaderStyles).toContain('.resultCard')
   })
 
   it('exposes the structured six-guide V1 onboarding catalog and renders catalog entries directly', () => {
@@ -127,6 +129,7 @@ describe('@transloadit/node/onboarding', () => {
       'app/api/transloadit/receipts/route.ts',
       'app/api/transloadit/media/route.ts',
       'app/components/Uploader.tsx',
+      'app/components/Uploader.module.css',
       'app/page.tsx',
     ])
 

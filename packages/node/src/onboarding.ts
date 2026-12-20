@@ -44,7 +44,7 @@ export type OnboardingGuideRequest =
 
 export interface OnboardingGuideFile {
   readonly path: string
-  readonly language: 'ts' | 'tsx'
+  readonly language: 'ts' | 'tsx' | 'css'
   readonly content: string
 }
 
@@ -78,6 +78,7 @@ const NEXTJS_GUARDRAILS = [
   '**Browser-direct uploads:** Sign Assembly instructions on the server and upload directly from Uppy to Transloadit. Never proxy or buffer uploaded bytes through a Next.js API route.',
   '**Secretless builds:** Read `TRANSLOADIT_KEY`, `TRANSLOADIT_SECRET`, and `TRANSLOADIT_WORKSPACE` lazily inside request handlers (and use `createNextStorageRoute`) so `next build` succeeds without secrets.',
   '**Server-verified receipts:** Always call `client.getStoredAssemblyResults` on the server after completion instead of trusting client-submitted asset metadata.',
+  "**Polished UI & UX states:** Keep all five states visible (idle, uploading with progress, processing/verifying, framed result preview, and readable error with retry) and adapt `Uploader.module.css` to match your app's design system (e.g. Tailwind).",
   `**Full-stack reference app:** See the Wedding Gallery example at ${ONBOARDING_DEFAULTS.fullStackExampleUrl}.`,
 ] as const
 
@@ -165,6 +166,11 @@ function buildNextjsGuide(
         content: ONBOARDING_SNIPPETS.nextjsMediaRoute,
       },
       { path: 'app/components/Uploader.tsx', language: 'tsx', content: uploaderCode },
+      {
+        path: 'app/components/Uploader.module.css',
+        language: 'css',
+        content: ONBOARDING_SNIPPETS.nextjsUploaderStyles,
+      },
       { path: 'app/page.tsx', language: 'tsx', content: pageCode },
     ],
     guardrails: NEXTJS_GUARDRAILS,

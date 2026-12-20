@@ -20,6 +20,7 @@ export const ONBOARDING_SNIPPET_SOURCES = {
   nextjsUppyUploader: 'examples/onboarding/nextjs/app/components/UppyUploader.tsx',
   nextjsVideoUploader: 'examples/onboarding/nextjs/app/components/VideoUploader.tsx',
   nextjsUppyVideoUploader: 'examples/onboarding/nextjs/app/components/UppyVideoUploader.tsx',
+  nextjsUploaderStyles: 'examples/onboarding/nextjs/app/components/Uploader.module.css',
   nextjsPage: 'examples/onboarding/nextjs/app/page.tsx',
   nextjsVideoPage: 'examples/onboarding/nextjs/app/video/page.tsx',
 } as const
@@ -37,8 +38,12 @@ function escapeRegExp(value: string): string {
 
 export function extractRegion(source: string, regionId: string, filePath: string): string {
   const lines = source.replace(/\r\n/g, '\n').split('\n')
-  const startPattern = new RegExp(`^\\s*//\\s*#region\\s+${escapeRegExp(regionId)}\\s*$`)
-  const endPattern = new RegExp(`^\\s*//\\s*#endregion\\s+${escapeRegExp(regionId)}\\s*$`)
+  const startPattern = new RegExp(
+    `^\\s*(?://\\s*#region\\s+${escapeRegExp(regionId)}|/\\*\\s*#region\\s+${escapeRegExp(regionId)}\\s*\\*/)\\s*$`,
+  )
+  const endPattern = new RegExp(
+    `^\\s*(?://\\s*#endregion\\s+${escapeRegExp(regionId)}|/\\*\\s*#endregion\\s+${escapeRegExp(regionId)}\\s*\\*/)\\s*$`,
+  )
 
   const startIndexes: number[] = []
   const endIndexes: number[] = []
