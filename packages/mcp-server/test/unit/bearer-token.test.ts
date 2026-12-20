@@ -151,6 +151,7 @@ describe('fetchBearerToken', () => {
     expect(url).toBe('https://api2.example.test/token')
     expect(init).toMatchObject({
       method: 'POST',
+      redirect: 'error',
       headers: {
         Authorization: `Basic ${Buffer.from('my-key:my-secret').toString('base64')}`,
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -382,6 +383,27 @@ describeHttp2Fetch('fetchBearerToken over real HTTP/2', () => {
     await withHttp2Server(
       (stream) => {
         stream.close(http2Constants.NGHTTP2_INTERNAL_ERROR)
+      },
+      async (tokenUrl, getStreamCount) => {
+        await expect(
+          fetchBearerToken({
+            authKey: 'key',
+            authSecret: 'secret',
+            tokenUrl,
+            maxAttempts: 3,
+            retryDelayMs: 5,
+          }),
+        ).rejects.toThrow(`POST ${tokenUrl} (attempt 1/3)`)
+        expect(getStreamCount()).toBe(1)
+      },
+    )
+  })
+
+  it('does not follow HTTP/2 redirects or retry them', async () => {
+    await withHttp2Server(
+      (stream) => {
+        stream.respond({ ':status': 303, location: '/other' })
+        stream.end()
       },
       async (tokenUrl, getStreamCount) => {
         await expect(

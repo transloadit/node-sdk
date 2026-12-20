@@ -3,6 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { z } from 'zod'
 
+import { isRecord } from '../../src/json.ts'
+
 export const defaultBearerTokenUrl = 'https://api2.transloadit.com/token'
 
 export type FetchBearerTokenOptions = {
@@ -19,9 +21,6 @@ export type FetchBearerTokenOptions = {
 const tokenResponseSchema = z.object({
   access_token: z.string().min(1),
 })
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
  * Returns true when an error (or any error in its `cause` chain) is an HTTP/2
@@ -91,6 +90,9 @@ export const fetchBearerToken = async (options: FetchBearerTokenOptions): Promis
     try {
       response = await fetchImpl(tokenUrl, {
         method: 'POST',
+        // Never follow redirects with Basic Auth credentials or retry an already-processed POST
+        // if a redirect target fails with NGHTTP2_REFUSED_STREAM.
+        redirect: 'error',
         headers: {
           Authorization: `Basic ${basic}`,
           'Content-Type': 'application/x-www-form-urlencoded',
