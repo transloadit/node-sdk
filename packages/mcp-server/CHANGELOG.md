@@ -1,5 +1,13 @@
 # @transloadit/mcp-server
 
+## 0.10.5
+
+### Patch Changes
+
+- 6bf9277: Roll back partial CLI playlist downloads if a segment fails to publish. The CLI restores previously downloaded files and removes new files from the failed update. If a restore fails, the CLI reports the error and keeps the backup for manual recovery.
+- Updated dependencies [6bf9277]
+  - @transloadit/node@6.15.2
+
 ## 0.10.4
 
 ### Patch Changes
