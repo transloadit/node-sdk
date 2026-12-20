@@ -740,8 +740,19 @@ function blockDirectoryCreation(directory: string, code: string): void {
   })
 }
 
+function simulateQuotaLimit(media: string): void {
+  const write = fs.promises.writeFile
+  vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, ...args) => {
+    if (path.dirname(path.dirname(String(file))) === media) {
+      throw Object.assign(new Error('Quota exceeded'), { code: 'EDQUOT', syscall: 'open' })
+    }
+    return await write(file, ...args)
+  })
+}
+
 const foldCase = (name: string): string => name.toLowerCase()
 const normalize = (name: string): string => name.normalize('NFC')
+const ignoreJoiners = (name: string): string => name.replaceAll('\u200d', '')
 
 it.each([
   { firstName: 'Photo.jpg', secondName: 'photo.jpg', key: foldCase },
@@ -811,13 +822,31 @@ it.each([
 
 it('reserves duplicate files after creating their Step folder', async () => {
   const file = { name: 'Photo.jpg', url: 'https://downloads.test/result' }
-  const { outputDir, run } = await fixture({ photos: [file, file] })
+  const copies = 32
+  const { outputDir, run } = await fixture({ photos: Array(copies).fill(file) })
+  const lookups = vi.spyOn(fs.promises, 'lstat')
   const photos = path.join(outputDir, 'photos')
   blockDirectoryCreation(photos, 'EACCES')
-  nock('https://downloads.test').get('/result').twice().reply(200, 'photo')
+  nock('https://downloads.test').get('/result').times(copies).reply(200, 'photo')
 
   expect(await run(['--single-assembly'])).toBe(0)
-  expect(await readdir(photos)).toEqual(['Photo.jpg', 'Photo__1.jpg'])
+  expect(await readdir(photos)).toHaveLength(copies)
+  expect(await readFile(path.join(photos, 'Photo__31.jpg'), 'utf8')).toBe('photo')
+  expect(lookups.mock.calls.length).toBeLessThan(copies * 10)
+})
+
+it('skips occupied symlinks when choosing a suffix', async () => {
+  const { inputPath, outputDir, run } = await fixture({
+    photos: [{ name: 'photo.jpg', url: 'https://downloads.test/result' }],
+  })
+  await mkdir(outputDir)
+  await writeFile(path.join(outputDir, 'photo.jpg'), 'previous')
+  await symlink(inputPath, path.join(outputDir, 'photo__1.jpg'))
+  nock('https://downloads.test').get('/result').reply(200, 'photo')
+
+  expect(await run(['--single-assembly', '-i', inputPath])).toBe(0)
+  expect(await readFile(path.join(outputDir, 'photo__2.jpg'), 'utf8')).toBe('photo')
+  expect(await readFile(inputPath, 'utf8')).toBe('input bytes')
 })
 
 function linkedFile(file: string, route: string): AssemblyResultEntryLike {
@@ -827,6 +856,8 @@ function linkedFile(file: string, route: string): AssemblyResultEntryLike {
 
 it.each([
   { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
+  { first: 'segment.ts', second: 'seg\u200dment.ts', mountKey: ignoreJoiners },
+  { first: 'video', second: 'vi\u200ddeo/segment.ts', mountKey: ignoreJoiners },
   { first: 'straße.ts', second: 'strasse.ts', mountKey: foldCase, distinct: true },
   { first: 'σ.ts', second: 'ς.ts', mountKey: (name: string) => name.toUpperCase() },
   {
@@ -894,15 +925,7 @@ it.each([
   await mkdir(path.join(media, 'video'), { recursive: true })
   if (state === 'read-only') await chmod(media, 0o555)
   if (state === 'full') blockDirectoryCreation(media, 'ENOSPC')
-  if (state === 'quota-limited') {
-    const write = fs.promises.writeFile
-    vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, ...args) => {
-      if (path.dirname(path.dirname(String(file))) === media) {
-        throw Object.assign(new Error('Quota exceeded'), { code: 'EDQUOT', syscall: 'open' })
-      }
-      return await write(file, ...args)
-    })
-  }
+  if (state === 'quota-limited') simulateQuotaLimit(media)
   nock('https://downloads.test').get('/segment').reply(200, 'stream bytes')
   try {
     expect(await run(['-i', inputPath])).toBe(0)
@@ -1388,18 +1411,14 @@ it.each([
 it.each([
   'remove conflict',
   'replace mount',
+  'empty replacement',
+  'failed probe',
   'remove folder',
   'chmod',
 ])('checks the watched HLS destination again after %s', async (change) => {
+  const playlist = linkedFile('master.m3u8', 'master')
   const { inputPath, outputDir } = await fixture({
-    adaptive: [
-      { name: 'master.m3u8', url: 'https://downloads.test/master', meta: { relative_path: '' } },
-      {
-        name: 'segment.ts',
-        url: 'https://downloads.test/segment',
-        meta: { relative_path: 'video' },
-      },
-    ],
+    adaptive: [playlist, linkedFile('video/segment.ts', 'segment')],
   })
   await mkdir(outputDir)
   const conflict = change === 'remove conflict'
@@ -1446,20 +1465,28 @@ it.each([
   if (conflict) await unlink(path.join(outputDir, 'master.m3u8'))
   if (change === 'remove folder') await rm(mount, { recursive: true })
   if (change === 'chmod') await chmod(mount, 0o700)
-  if (change === 'replace mount') {
+  const replaced = change === 'replace mount'
+  const quota = change === 'failed probe'
+  if (replaced || change === 'empty replacement') {
     await fs.promises.rename(mount, `${mount}-old`)
     await mkdir(mount)
-    await writeFile(path.join(mount, 'segment.ts'), 'unrelated segment')
   }
+  if (quota) {
+    simulateQuotaLimit(mount)
+    vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
+      ok: 'ASSEMBLY_COMPLETED',
+      results: { adaptive: [playlist, linkedFile('video/Segment.ts', 'segment')] },
+    })
+  }
+  const segment = path.join(mount, quota ? 'Segment.ts' : 'segment.ts')
+  if (replaced || quota) await writeFile(segment, 'unrelated segment')
   watcher.emit('change', 'update', inputPath)
 
-  const replaced = change === 'replace mount'
-  expect((await processing).hasFailures).toBe(replaced)
-  expect(completions).toBe(replaced ? 1 : 2)
+  const blocked = replaced || quota
+  expect((await processing).hasFailures).toBe(blocked)
+  expect(completions).toBe(blocked ? 1 : 2)
   if (conflict) expect(await readdir(outputDir)).toEqual(['adaptive'])
-  expect(await readFile(path.join(mount, 'segment.ts'), 'utf8')).toBe(
-    replaced ? 'unrelated segment' : 'new segment',
-  )
+  expect(await readFile(segment, 'utf8')).toBe(blocked ? 'unrelated segment' : 'new segment')
 })
 
 it.each([
@@ -1720,9 +1747,11 @@ it('moves a linked Step together when an existing file occupies a rendition dire
 })
 
 it.each([
-  false,
-  true,
-])('rechecks watched filenames after reordering (folder recreated: %s)', async (recreate) => {
+  'unchanged',
+  'recreated',
+  'casefold enabled',
+])('rechecks watched filenames after reordering (%s)', async (change) => {
+  const recreate = change !== 'unchanged'
   const { inputPath, outputDir } = await fixture({})
   const resultDir = path.join(
     path.dirname(mappedOutputPath(outputDir, inputPath)),
@@ -1760,7 +1789,11 @@ it.each([
     if (!String(message).startsWith('COMPLETED')) return
     if (++completions !== 1) return watcher.close()
     if (recreate) {
-      fs.renameSync(resultDir, `${resultDir}-old`)
+      if (change === 'recreated') fs.renameSync(resultDir, `${resultDir}-old`)
+      else {
+        fs.unlinkSync(path.join(resultDir, a.name))
+        fs.unlinkSync(path.join(resultDir, b.name))
+      }
       mounted = false
     }
     watcher.emit('change', 'update', inputPath)
@@ -1783,8 +1816,11 @@ it.each([
   })
 
   expect(result.hasFailures).toBe(false)
-  const firstName = recreate ? 'Photo__1.png' : 'a.png'
-  expect(await readdir(resultDir)).toEqual([firstName, b.name])
-  expect(await readFile(path.join(resultDir, firstName), 'utf8')).toBe('new a')
-  expect(await readFile(path.join(resultDir, b.name), 'utf8')).toBe('new b')
+  const names = await readdir(resultDir)
+  expect(names).toHaveLength(2)
+  const [first, second] = names
+  expect(first).toMatch(recreate ? /^Photo(__1)?\.png$/ : /^a\.png$/)
+  expect(second).toMatch(recreate ? /^photo(__1)?\.png$/ : /^b\.png$/)
+  expect(await readFile(path.join(resultDir, first), 'utf8')).toBe('new a')
+  expect(await readFile(path.join(resultDir, second), 'utf8')).toBe('new b')
 })
