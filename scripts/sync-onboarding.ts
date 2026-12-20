@@ -14,15 +14,27 @@ export const ONBOARDING_SNIPPET_SOURCES = {
     'examples/onboarding/nextjs/app/api/transloadit/assembly-options/route.ts',
   nextjsVideoAssemblyOptionsRoute:
     'examples/onboarding/nextjs/app/api/transloadit/video-assembly-options/route.ts',
+  nextjsDocumentAssemblyOptionsRoute:
+    'examples/onboarding/nextjs/app/api/transloadit/document-assembly-options/route.ts',
+  nextjsAudioAssemblyOptionsRoute:
+    'examples/onboarding/nextjs/app/api/transloadit/audio-assembly-options/route.ts',
+  nextjsBgRemoveAssemblyOptionsRoute:
+    'examples/onboarding/nextjs/app/api/transloadit/bgremove-assembly-options/route.ts',
   nextjsReceiptsRoute: 'examples/onboarding/nextjs/app/api/transloadit/receipts/route.ts',
   nextjsMediaRoute: 'examples/onboarding/nextjs/app/api/transloadit/media/route.ts',
   nextjsUploader: 'examples/onboarding/nextjs/app/components/Uploader.tsx',
   nextjsUppyUploader: 'examples/onboarding/nextjs/app/components/UppyUploader.tsx',
   nextjsVideoUploader: 'examples/onboarding/nextjs/app/components/VideoUploader.tsx',
   nextjsUppyVideoUploader: 'examples/onboarding/nextjs/app/components/UppyVideoUploader.tsx',
+  nextjsUppyDocumentUploader: 'examples/onboarding/nextjs/app/components/UppyDocumentUploader.tsx',
+  nextjsUppyAudioUploader: 'examples/onboarding/nextjs/app/components/UppyAudioUploader.tsx',
+  nextjsUppyBgRemoveUploader: 'examples/onboarding/nextjs/app/components/UppyBgRemoveUploader.tsx',
   nextjsUploaderStyles: 'examples/onboarding/nextjs/app/components/Uploader.module.css',
   nextjsPage: 'examples/onboarding/nextjs/app/page.tsx',
   nextjsVideoPage: 'examples/onboarding/nextjs/app/video/page.tsx',
+  nextjsDocumentPage: 'examples/onboarding/nextjs/app/document/page.tsx',
+  nextjsAudioPage: 'examples/onboarding/nextjs/app/audio/page.tsx',
+  nextjsBgRemovePage: 'examples/onboarding/nextjs/app/bgremove/page.tsx',
 } as const
 
 export type OnboardingSnippetKey = keyof typeof ONBOARDING_SNIPPET_SOURCES

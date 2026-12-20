@@ -454,14 +454,38 @@ describe('examples/onboarding/nextjs/', () => {
       '../examples/onboarding/nextjs/app/components/UppyVideoUploader.tsx'
     )
     expect(renderToStaticMarkup(createElement(UppyVideoUploader))).toContain('<div')
+
+    const { Uploader: UppyDocumentUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyDocumentUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(UppyDocumentUploader))).toContain('<div')
+
+    const { Uploader: UppyAudioUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyAudioUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(UppyAudioUploader))).toContain('<div')
+
+    const { Uploader: UppyBgRemoveUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyBgRemoveUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(UppyBgRemoveUploader))).toContain('<div')
   })
 
-  it('executes server-video.ts and video-assembly-options/route.ts directly and type-checks all six guides', async () => {
+  it('executes video, document, audio, and bgremove routes directly and type-checks all nine guides', async () => {
     const { Transloadit } = await import('@transloadit/node')
     const { ONBOARDING_GUIDES } = await import('@transloadit/node/onboarding')
     const { uploadAndStoreVideo } = await import('../examples/onboarding/server-video.ts')
     const { POST: postVideoOptions } = await import(
       '../examples/onboarding/nextjs/app/api/transloadit/video-assembly-options/route.ts'
+    )
+    const { POST: postDocumentOptions } = await import(
+      '../examples/onboarding/nextjs/app/api/transloadit/document-assembly-options/route.ts'
+    )
+    const { POST: postAudioOptions } = await import(
+      '../examples/onboarding/nextjs/app/api/transloadit/audio-assembly-options/route.ts'
+    )
+    const { POST: postBgRemoveOptions } = await import(
+      '../examples/onboarding/nextjs/app/api/transloadit/bgremove-assembly-options/route.ts'
     )
 
     vi.stubEnv('TRANSLOADIT_KEY', 'test-key')
@@ -555,6 +579,57 @@ describe('examples/onboarding/nextjs/', () => {
       use: 'encoded',
       path: 'uploads/user-video/${file.id}.mp4',
       conflict_strategy: 'rename',
+    })
+
+    const docResp = postDocumentOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', { method: 'POST' }),
+    )
+    expect(docResp.status).toBe(200)
+    const docPayload = JSON.parse(((await docResp.json()) as { params: string }).params) as {
+      steps: Record<string, Record<string, unknown>>
+    }
+    expect(docPayload.steps.thumbs).toMatchObject({
+      robot: '/document/thumbs',
+      format: 'png',
+      page_range: '1-6',
+    })
+    expect(docPayload.steps.stored).toMatchObject({
+      robot: '/transloadit/store',
+      use: 'thumbs',
+      path: 'uploads/user-video/${file.id}.png',
+    })
+
+    const audioResp = postAudioOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', { method: 'POST' }),
+    )
+    expect(audioResp.status).toBe(200)
+    const audioPayload = JSON.parse(((await audioResp.json()) as { params: string }).params) as {
+      steps: Record<string, Record<string, unknown>>
+    }
+    expect(audioPayload.steps.encoded).toMatchObject({ robot: '/audio/encode', preset: 'mp3' })
+    expect(audioPayload.steps.waveform).toMatchObject({
+      robot: '/audio/waveform',
+      use: 'encoded',
+      format: 'image',
+    })
+    expect(audioPayload.steps.stored).toMatchObject({
+      robot: '/transloadit/store',
+      use: ['encoded', 'waveform'],
+      path: 'uploads/user-video/${file.id}.${file.ext}',
+    })
+
+    const bgResp = postBgRemoveOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', { method: 'POST' }),
+    )
+    expect(bgResp.status).toBe(200)
+    const bgPayload = JSON.parse(((await bgResp.json()) as { params: string }).params) as {
+      steps: Record<string, Record<string, unknown>>
+    }
+    expect(bgPayload.steps.cutout).toMatchObject({ robot: '/image/bgremove', format: 'png' })
+    expect(bgPayload.steps.stored).toMatchObject({
+      robot: '/transloadit/store',
+      use: 'cutout',
+      path: 'uploads/user-video/${file.id}.png',
     })
 
     const tscBin = resolve(repoRoot, 'node_modules/typescript/bin/tsc')

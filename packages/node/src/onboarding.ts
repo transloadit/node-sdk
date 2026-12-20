@@ -27,18 +27,23 @@ export const ONBOARDING_DEFAULTS = {
 } as const
 
 export type OnboardingFrameworkId = 'nextjs' | 'node'
-export type OnboardingUseCaseId = 'image' | 'video'
+export type OnboardingUseCaseId = 'image' | 'video' | 'document' | 'audio' | 'ai-bgremove'
 export type OnboardingUploaderId = 'native' | 'uppy-dashboard'
 
 export type OnboardingGuideRequest =
   | {
       readonly framework: 'nextjs'
-      readonly useCase: OnboardingUseCaseId
+      readonly useCase: 'image' | 'video'
       readonly uploader?: OnboardingUploaderId
     }
   | {
+      readonly framework: 'nextjs'
+      readonly useCase: 'document' | 'audio' | 'ai-bgremove'
+      readonly uploader?: 'uppy-dashboard'
+    }
+  | {
       readonly framework: 'node'
-      readonly useCase: OnboardingUseCaseId
+      readonly useCase: 'image' | 'video'
       readonly uploader?: never
     }
 
@@ -92,13 +97,74 @@ function codeBlock(language: string, code: string): string {
   return `\`\`\`${language}\n${code}\n\`\`\``
 }
 
+interface NextjsRecipeSpec {
+  readonly assemblyOptions: string
+  readonly uploader: string
+  readonly page: string
+  readonly title: string
+  readonly summary: string
+}
+
+function getNextjsRecipeSpec(
+  useCase: OnboardingUseCaseId,
+  uploader: OnboardingUploaderId,
+): NextjsRecipeSpec {
+  const isUppy = uploader === 'uppy-dashboard'
+  switch (useCase) {
+    case 'image':
+      return {
+        assemblyOptions: ONBOARDING_SNIPPETS.nextjsAssemblyOptionsRoute,
+        uploader: isUppy
+          ? ONBOARDING_SNIPPETS.nextjsUppyUploader
+          : ONBOARDING_SNIPPETS.nextjsUploader,
+        page: ONBOARDING_SNIPPETS.nextjsPage,
+        title: isUppy
+          ? 'Transloadit Next.js App Router + Uppy Dashboard Quickstart'
+          : 'Transloadit Next.js App Router Quickstart',
+        summary: `Upload files directly from the browser to Transloadit, store outputs in zero-config \`${ONBOARDING_DEFAULTS.storageRobot}\` (no AWS, S3, or IAM setup required), and serve authorized private assets through \`${ONBOARDING_DEFAULTS.mediaRoute}\`.`,
+      }
+    case 'video':
+      return {
+        assemblyOptions: ONBOARDING_SNIPPETS.nextjsVideoAssemblyOptionsRoute,
+        uploader: isUppy
+          ? ONBOARDING_SNIPPETS.nextjsUppyVideoUploader
+          : ONBOARDING_SNIPPETS.nextjsVideoUploader,
+        page: ONBOARDING_SNIPPETS.nextjsVideoPage,
+        title: `Transloadit ${isUppy ? 'Uppy Dashboard' : 'Next.js App Router'} Video Quickstart`,
+        summary: `Upload videos directly from the browser to Transloadit, encode web-playable MP4s with \`/video/encode\` (\`${ONBOARDING_DEFAULTS.videoPreset}\`), store outputs in zero-config \`${ONBOARDING_DEFAULTS.storageRobot}\` (no AWS, S3, or IAM setup required), and play authorized private videos through \`${ONBOARDING_DEFAULTS.mediaRoute}\`.`,
+      }
+    case 'document':
+      return {
+        assemblyOptions: ONBOARDING_SNIPPETS.nextjsDocumentAssemblyOptionsRoute,
+        uploader: ONBOARDING_SNIPPETS.nextjsUppyDocumentUploader,
+        page: ONBOARDING_SNIPPETS.nextjsDocumentPage,
+        title: 'Transloadit Uppy Dashboard PDF Page Previews Quickstart',
+        summary: `Upload PDF documents directly from the browser to Transloadit, render up to 6 PNG page thumbnails with \`/document/thumbs\`, store them in zero-config \`${ONBOARDING_DEFAULTS.storageRobot}\` (no AWS, S3, or IAM setup required), and display authorized previews through \`${ONBOARDING_DEFAULTS.mediaRoute}\`.`,
+      }
+    case 'audio':
+      return {
+        assemblyOptions: ONBOARDING_SNIPPETS.nextjsAudioAssemblyOptionsRoute,
+        uploader: ONBOARDING_SNIPPETS.nextjsUppyAudioUploader,
+        page: ONBOARDING_SNIPPETS.nextjsAudioPage,
+        title: 'Transloadit Uppy Dashboard Audio & Waveform Quickstart',
+        summary: `Upload audio directly from the browser to Transloadit, encode an MP3 with \`/audio/encode\` and generate a waveform PNG with \`/audio/waveform\` in a single Assembly, store both in zero-config \`${ONBOARDING_DEFAULTS.storageRobot}\`, and serve them privately through \`${ONBOARDING_DEFAULTS.mediaRoute}\`.`,
+      }
+    case 'ai-bgremove':
+      return {
+        assemblyOptions: ONBOARDING_SNIPPETS.nextjsBgRemoveAssemblyOptionsRoute,
+        uploader: ONBOARDING_SNIPPETS.nextjsUppyBgRemoveUploader,
+        page: ONBOARDING_SNIPPETS.nextjsBgRemovePage,
+        title: 'Transloadit Uppy Dashboard AI Background Removal Quickstart',
+        summary: `Upload photos directly from the browser to Transloadit, remove backgrounds into transparent PNG cutouts with \`/image/bgremove\`, store results in zero-config \`${ONBOARDING_DEFAULTS.storageRobot}\` (no AWS, S3, or IAM setup required), and serve them privately through \`${ONBOARDING_DEFAULTS.mediaRoute}\`.`,
+      }
+  }
+}
+
 function buildNextjsGuide(
   useCase: OnboardingUseCaseId,
   uploader: OnboardingUploaderId,
 ): OnboardingGuide {
-  const isVideo = useCase === 'video'
   const isUppy = uploader === 'uppy-dashboard'
-
   const dependencies = isUppy
     ? [
         '@transloadit/node',
@@ -108,39 +174,15 @@ function buildNextjsGuide(
         '@uppy/transloadit',
       ]
     : ['@transloadit/node', '@transloadit/viewer', '@uppy/core', '@uppy/transloadit']
-
-  const assemblyOptionsCode = isVideo
-    ? ONBOARDING_SNIPPETS.nextjsVideoAssemblyOptionsRoute
-    : ONBOARDING_SNIPPETS.nextjsAssemblyOptionsRoute
-
-  const uploaderCode = isVideo
-    ? isUppy
-      ? ONBOARDING_SNIPPETS.nextjsUppyVideoUploader
-      : ONBOARDING_SNIPPETS.nextjsVideoUploader
-    : isUppy
-      ? ONBOARDING_SNIPPETS.nextjsUppyUploader
-      : ONBOARDING_SNIPPETS.nextjsUploader
-
-  const pageCode = isVideo ? ONBOARDING_SNIPPETS.nextjsVideoPage : ONBOARDING_SNIPPETS.nextjsPage
-
-  const uploaderLabel = isUppy ? 'Uppy Dashboard' : 'Next.js App Router'
-  const title = isVideo
-    ? `Transloadit ${uploaderLabel} Video Quickstart`
-    : isUppy
-      ? 'Transloadit Next.js App Router + Uppy Dashboard Quickstart'
-      : 'Transloadit Next.js App Router Quickstart'
-
-  const summary = isVideo
-    ? `Upload videos directly from the browser to Transloadit, encode web-playable MP4s with \`/video/encode\` (\`${ONBOARDING_DEFAULTS.videoPreset}\`), store outputs in zero-config \`${ONBOARDING_DEFAULTS.storageRobot}\` (no AWS, S3, or IAM setup required), and play authorized private videos through \`${ONBOARDING_DEFAULTS.mediaRoute}\`.`
-    : `Upload files directly from the browser to Transloadit, store outputs in zero-config \`${ONBOARDING_DEFAULTS.storageRobot}\` (no AWS, S3, or IAM setup required), and serve authorized private assets through \`${ONBOARDING_DEFAULTS.mediaRoute}\`.`
+  const recipe = getNextjsRecipeSpec(useCase, uploader)
 
   return {
     id: `nextjs-${useCase}-${uploader}`,
     framework: 'nextjs',
     useCase,
     uploader,
-    title,
-    summary,
+    title: recipe.title,
+    summary: recipe.summary,
     dependencies,
     installCommand: `npm install ${dependencies.join(' ')}`,
     envVars: ENV_VARS,
@@ -153,7 +195,7 @@ function buildNextjsGuide(
       {
         path: 'app/api/transloadit/assembly-options/route.ts',
         language: 'ts',
-        content: assemblyOptionsCode,
+        content: recipe.assemblyOptions,
       },
       {
         path: 'app/api/transloadit/receipts/route.ts',
@@ -165,19 +207,19 @@ function buildNextjsGuide(
         language: 'ts',
         content: ONBOARDING_SNIPPETS.nextjsMediaRoute,
       },
-      { path: 'app/components/Uploader.tsx', language: 'tsx', content: uploaderCode },
+      { path: 'app/components/Uploader.tsx', language: 'tsx', content: recipe.uploader },
       {
         path: 'app/components/Uploader.module.css',
         language: 'css',
         content: ONBOARDING_SNIPPETS.nextjsUploaderStyles,
       },
-      { path: 'app/page.tsx', language: 'tsx', content: pageCode },
+      { path: 'app/page.tsx', language: 'tsx', content: recipe.page },
     ],
     guardrails: NEXTJS_GUARDRAILS,
   }
 }
 
-function buildNodeGuide(useCase: OnboardingUseCaseId): OnboardingGuide {
+function buildNodeGuide(useCase: 'image' | 'video'): OnboardingGuide {
   const isVideo = useCase === 'video'
   const dependencies = ['@transloadit/node']
   const serverCode = isVideo
@@ -208,18 +250,50 @@ function buildNodeGuide(useCase: OnboardingUseCaseId): OnboardingGuide {
 
 /** Return the structured, compiled onboarding guide for a framework and use-case selection. */
 export function getOnboardingGuide(request: OnboardingGuideRequest): OnboardingGuide {
-  if (request.framework === 'node') {
-    return buildNodeGuide(request.useCase)
+  const { framework, useCase } = request
+  if (framework === 'node') {
+    if (useCase !== 'image' && useCase !== 'video') {
+      throw new RangeError(
+        `Unsupported onboarding guide combination: framework="node", useCase="${String(useCase)}"`,
+      )
+    }
+    return buildNodeGuide(useCase)
   }
-  return buildNextjsGuide(request.useCase, request.uploader ?? 'native')
+  if (framework !== 'nextjs') {
+    throw new RangeError(`Unsupported onboarding framework: "${String(framework)}"`)
+  }
+  const supportsNative = useCase === 'image' || useCase === 'video'
+  const uploader: OnboardingUploaderId =
+    request.uploader ?? (supportsNative ? 'native' : 'uppy-dashboard')
+  if (
+    useCase !== 'image' &&
+    useCase !== 'video' &&
+    useCase !== 'document' &&
+    useCase !== 'audio' &&
+    useCase !== 'ai-bgremove'
+  ) {
+    throw new RangeError(`Unsupported onboarding useCase: "${String(useCase)}"`)
+  }
+  if (uploader !== 'native' && uploader !== 'uppy-dashboard') {
+    throw new RangeError(`Unsupported onboarding uploader: "${String(uploader)}"`)
+  }
+  if (!supportsNative && uploader !== 'uppy-dashboard') {
+    throw new RangeError(
+      `Unsupported onboarding guide combination: framework="nextjs", useCase="${useCase}", uploader="${uploader}" (requires "uppy-dashboard")`,
+    )
+  }
+  return buildNextjsGuide(useCase, uploader)
 }
 
-/** All six compiled V1 onboarding guide combinations in deterministic order. */
+/** All nine compiled onboarding guide combinations in deterministic order. */
 export const ONBOARDING_GUIDES: readonly OnboardingGuide[] = [
   getOnboardingGuide({ framework: 'nextjs', useCase: 'image', uploader: 'native' }),
   getOnboardingGuide({ framework: 'nextjs', useCase: 'image', uploader: 'uppy-dashboard' }),
   getOnboardingGuide({ framework: 'nextjs', useCase: 'video', uploader: 'native' }),
   getOnboardingGuide({ framework: 'nextjs', useCase: 'video', uploader: 'uppy-dashboard' }),
+  getOnboardingGuide({ framework: 'nextjs', useCase: 'document', uploader: 'uppy-dashboard' }),
+  getOnboardingGuide({ framework: 'nextjs', useCase: 'audio', uploader: 'uppy-dashboard' }),
+  getOnboardingGuide({ framework: 'nextjs', useCase: 'ai-bgremove', uploader: 'uppy-dashboard' }),
   getOnboardingGuide({ framework: 'node', useCase: 'image' }),
   getOnboardingGuide({ framework: 'node', useCase: 'video' }),
 ]
