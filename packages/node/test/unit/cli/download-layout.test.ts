@@ -408,6 +408,80 @@ it.each([
   )
 })
 
+function hlsBundle(label: string, stored: boolean): AssemblyResultEntryLike[] {
+  const source = { original_id: 'upload', original_name: 'clip.mp4' }
+  const master = stored ? `/${label}/master.m3u8` : `/${label}-master`
+  const segment = stored ? `/${label}/video/segment.ts` : `/${label}-segment`
+  nock('https://downloads.test')
+    .get(master)
+    .twice()
+    .reply(200, `#EXTM3U\n#${label}\nvideo/segment.ts\n`)
+    .get(segment)
+    .twice()
+    .reply(200, `${label} stream`)
+  const playlist = {
+    ...source,
+    id: `${label}-1`,
+    name: 'master.m3u8',
+    url: `https://downloads.test${master}`,
+    meta: { relative_path: '' },
+  }
+  const stream = {
+    ...source,
+    id: `${label}-2`,
+    name: 'segment.ts',
+    url: `https://downloads.test${segment}`,
+    meta: { relative_path: 'video' },
+  }
+  return [playlist, stream]
+}
+
+it.each([
+  'stored paths',
+  'result IDs',
+])('separates merged HLS bundles sharing one upload by %s', async (origin) => {
+  const stored = origin === 'stored paths'
+  const a = hlsBundle('a', stored)
+  const b = hlsBundle('b', stored)
+  const { inputPath, outputDir, run } = await fixture({
+    ...(stored ? {} : { first: a, second: b }),
+    combined: [a[0], b[0], b[1], a[1]],
+  })
+
+  expect(await run(['-i', inputPath])).toBe(0)
+  const root = stored ? outputDir : path.join(outputDir, 'combined')
+  expect(await readdir(root)).toEqual(['clip', 'clip__1'])
+  for (const [dir, label] of [
+    ['clip', 'a'],
+    ['clip__1', 'b'],
+  ]) {
+    const folder = path.join(root, dir)
+    const playlist = await readFile(path.join(folder, 'master.m3u8'), 'utf8')
+    const [, marker, reference] = playlist.split('\n')
+    expect(marker).toBe(`#${label}`)
+    expect(await readFile(path.join(folder, reference), 'utf8')).toBe(`${label} stream`)
+  }
+})
+
+it.each([
+  'opaque URLs',
+  'partial paths',
+  'duplicate segment',
+])('rejects ambiguous merged HLS results with %s', async (reason) => {
+  const a = hlsBundle('a', reason !== 'opaque URLs')
+  const b = hlsBundle('b', reason === 'duplicate segment')
+  const combined = [...a, ...b]
+  if (reason === 'duplicate segment') combined.push(b[1])
+  const { inputPath, outputDir, run } = await fixture({ combined })
+
+  expect(await run(['-i', inputPath])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.stringContaining('duplicate relative paths'),
+  )
+  expect(await readdir(outputDir)).toEqual([])
+})
+
 it('fails promptly when a file blocks the parent of grouped HLS source folders', async () => {
   const first = {
     name: 'master.m3u8',
