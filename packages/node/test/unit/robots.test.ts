@@ -7,7 +7,7 @@ import {
   robotsWithHiddenFieldsSchema,
 } from '../../src/alphalib/types/robots/_index.ts'
 import { stepSchema, stepSchemaWithHiddenFields } from '../../src/alphalib/types/template.ts'
-import { getRobotHelp, listRobots } from '../../src/Transloadit.ts'
+import { getRobotHelp, isKnownRobot, listRobots } from '../../src/Transloadit.ts'
 
 describe('robot catalog helpers', () => {
   it.each([
@@ -185,5 +185,67 @@ describe('robot catalog helpers', () => {
     expect(modelParam?.description).toContain('Defaults to `openai/gpt-image-2.5-flare`.')
     expect(modelParam?.description).toContain('openai/gpt-image-2.5-sunburst')
     expect(modelParam?.description).toContain('`openai/gpt-image-2`,')
+  })
+
+  it('renders readable parameter types for /image/resize and across the entire catalog', () => {
+    const resize = getRobotHelp({ robotName: '/image/resize', detailLevel: 'full' })
+    const byName = new Map(
+      [...resize.requiredParams, ...resize.optionalParams].map((param) => [param.name, param.type]),
+    )
+
+    expect(byName.get('use')).toBe('string | array<string> | array<object> | object')
+    expect(byName.get('width')).toBe('number')
+    expect(byName.get('result')).toBe('boolean')
+    expect(byName.get('crop')).toBe('object | string')
+    expect(byName.get('blur_regions')).toBe('array<object> | null')
+    expect(byName.get('rotation')).toBe('number | boolean | "auto"')
+    expect(byName.get('output_meta')).toBe('record<string, boolean> | boolean | array<string>')
+
+    const { robots } = listRobots({ limit: 500 })
+    expect(robots.length).toBeGreaterThan(0)
+    for (const robot of robots) {
+      expect(isKnownRobot(robot.name)).toBe(true)
+      const help = getRobotHelp({ robotName: robot.name, detailLevel: 'full' })
+      expect(help.name).toBe(robot.name)
+      expect(help.summary).not.toBe(`Robot ${robot.name}`)
+      const allParams = [...help.requiredParams, ...help.optionalParams]
+      expect(allParams.length).toBeGreaterThan(0)
+      for (const param of allParams) {
+        expect(param.type.length).toBeGreaterThan(0)
+        expect(param.type).not.toContain('[object Object]')
+        expect(param.type).not.toMatch(/\bZod[A-Za-z]+\b/)
+        expect(param.type).not.toContain('union<')
+      }
+    }
+  })
+
+  it('lists and resolves published DigitalOcean Robot names with metadata and examples', () => {
+    const digitalOceanNames = listRobots({ search: 'digital', limit: 200 }).robots.map(
+      (robot) => robot.name,
+    )
+    expect(digitalOceanNames).toEqual(['/digitalocean/import', '/digitalocean/store'])
+
+    for (const robotName of ['/digitalocean/import', '/digitalocean/store']) {
+      expect(isKnownRobot(robotName)).toBe(true)
+      const help = getRobotHelp({ robotName, detailLevel: 'full' })
+      expect(help.name).toBe(robotName)
+      expect(help.summary).not.toBe(`Robot ${robotName}`)
+      expect(help.summary.toLowerCase()).toContain('digitalocean')
+      expect(help.requiredParams.length + help.optionalParams.length).toBeGreaterThan(0)
+      expect(help.examples?.length).toBeGreaterThan(0)
+    }
+
+    expect(isKnownRobot('DigitalOceanStoreRobot')).toBe(true)
+    const fromClassName = getRobotHelp({
+      robotName: 'DigitalOceanStoreRobot',
+      detailLevel: 'full',
+    })
+    expect(fromClassName.name).toBe('/digitalocean/store')
+    expect(fromClassName.summary).not.toBe('Robot /digitalocean/store')
+    expect(fromClassName.optionalParams.some((param) => param.name === 'path')).toBe(true)
+    expect(fromClassName.examples?.length).toBeGreaterThan(0)
+
+    expect(isKnownRobot('/digital/ocean/import')).toBe(false)
+    expect(isKnownRobot('/digital/ocean/store')).toBe(false)
   })
 })

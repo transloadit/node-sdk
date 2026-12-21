@@ -1,8 +1,11 @@
 import type { z } from 'zod'
 
-import { ZodEffects } from 'zod'
-
 import { getRobotSchemaOptions, robotsMeta } from './alphalib/types/robots/_index.ts'
+import {
+  getRobotDocumentationSchema,
+  interpolationSchemaFull,
+  interpolationSchemaPartial,
+} from './alphalib/types/robots/_instructions-primitives.ts'
 
 export type RobotListOptions = {
   category?: string
@@ -45,16 +48,38 @@ export type RobotHelpOptions = {
 type RobotsMetaMap = typeof robotsMeta
 type RobotMeta = RobotsMetaMap[keyof RobotsMetaMap]
 
+interface RobotSchemaIndex {
+  byPath: Map<string, z.ZodTypeAny>
+  pathByNormalizedKey: Map<string, string>
+}
+
+interface RobotsMetaIndex {
+  byName: Map<string, { path: string; meta: RobotMeta }>
+  byPath: Map<string, RobotMeta>
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const getDef = (schema: z.ZodTypeAny): Record<string, unknown> =>
-  (schema as unknown as { _def?: Record<string, unknown>; def?: Record<string, unknown> })._def ??
-  (schema as unknown as { def?: Record<string, unknown> }).def ??
-  {}
+const isZodSchema = (value: unknown): value is z.ZodTypeAny =>
+  isRecord(value) && (isRecord(value._def) || isRecord(value.def))
 
-const getDefType = (def: Record<string, unknown>): string | undefined =>
-  (def.type as string | undefined) ?? (def.typeName as string | undefined)
+const getDef = (schema: unknown): Record<string, unknown> => {
+  if (!isRecord(schema)) return {}
+  if (isRecord(schema._def)) return schema._def
+  if (isRecord(schema.def)) return schema.def
+  return {}
+}
+
+const getDefType = (def: Record<string, unknown>): string | undefined => {
+  // Check typeName first because Zod 3 stores the element schema object in ZodArray._def.type.
+  if (typeof def.typeName === 'string') return def.typeName
+  if (typeof def.type === 'string') return def.type
+  return undefined
+}
+
+const isInterpolationSchema = (schema: z.ZodTypeAny): boolean =>
+  schema === interpolationSchemaFull || schema === interpolationSchemaPartial
 
 const robotNameToPath = (name: string): string => {
   const base = name.replace(/Robot$/, '')
@@ -65,51 +90,156 @@ const robotNameToPath = (name: string): string => {
   return `/${parts.map((part) => part.toLowerCase()).join('/')}`
 }
 
+const normalizeRobotLookupKey = (value: string): string =>
+  value
+    .replaceAll('/', '')
+    .replace(/Robot$/i, '')
+    .toLowerCase()
+
 const selectSummary = (meta: RobotMeta): string =>
   meta.purpose_sentence ?? meta.purpose_words ?? meta.purpose_word ?? meta.title ?? meta.name
 
-const resolveRobotPath = (robotName: string): string =>
-  robotName.startsWith('/') ? robotName : robotNameToPath(robotName)
-
-const unwrapSchema = (schema: z.ZodTypeAny): { base: z.ZodTypeAny; optional: boolean } => {
+const unwrapSchema = (
+  schema: z.ZodTypeAny,
+): { base: z.ZodTypeAny; optional: boolean; nullable: boolean } => {
   let base = schema
   let optional = typeof base.isOptional === 'function' ? base.isOptional() : false
+  let nullable = false
+  const seen = new WeakSet<object>()
 
-  while (true) {
-    // Preprocessing changes accepted inputs, while help still needs the underlying choices.
-    if (base instanceof ZodEffects) {
-      base = base.innerType()
-      continue
+  while (!seen.has(base)) {
+    seen.add(base)
+    if (isInterpolationSchema(base)) {
+      break
     }
+
     const def = getDef(base)
     const defType = getDefType(def)
+
     if (
       defType === 'optional' ||
       defType === 'default' ||
+      defType === 'prefault' ||
       defType === 'nullable' ||
       defType === 'catch' ||
+      defType === 'readonly' ||
+      defType === 'branded' ||
       defType === 'ZodOptional' ||
       defType === 'ZodDefault' ||
       defType === 'ZodNullable' ||
-      defType === 'ZodCatch'
+      defType === 'ZodCatch' ||
+      defType === 'ZodReadonly' ||
+      defType === 'ZodBranded'
     ) {
-      const inner = def.innerType as z.ZodTypeAny | undefined
+      const inner = isZodSchema(def.innerType)
+        ? def.innerType
+        : isZodSchema(def.type)
+          ? def.type
+          : undefined
       if (inner) {
         base = inner
-        if (defType !== 'nullable' && defType !== 'ZodNullable') {
+        if (defType === 'nullable' || defType === 'ZodNullable') {
+          nullable = true
+        } else if (
+          defType !== 'readonly' &&
+          defType !== 'ZodReadonly' &&
+          defType !== 'branded' &&
+          defType !== 'ZodBranded'
+        ) {
           optional = true
         }
         continue
       }
     }
+
+    // Preprocessing/refinements/transforms wrap the underlying accepted schema in Zod 3.
+    if (defType === 'effects' || defType === 'ZodEffects') {
+      if (isZodSchema(def.schema)) {
+        base = def.schema
+        continue
+      }
+    }
+
+    // In Zod 4, preprocess is a pipe from transform -> target, while transform is source -> transform.
+    if (defType === 'pipe' || defType === 'ZodPipeline') {
+      const inSchema = isZodSchema(def.in) ? def.in : undefined
+      const outSchema = isZodSchema(def.out) ? def.out : undefined
+      if (inSchema && getDefType(getDef(inSchema)) === 'transform' && outSchema) {
+        base = outSchema
+        continue
+      }
+      if (inSchema) {
+        base = inSchema
+        continue
+      }
+    }
+
     break
   }
 
-  return { base, optional }
+  return { base, optional, nullable }
 }
 
-const describeSchemaType = (schema: z.ZodTypeAny): string => {
-  const { base } = unwrapSchema(schema)
+const getEnumValues = (def: Record<string, unknown>, isNativeEnum: boolean): string[] => {
+  if (Array.isArray(def.values)) {
+    return def.values.map((value) => String(value))
+  }
+  const source = isRecord(def.entries) ? def.entries : isRecord(def.values) ? def.values : null
+  if (!source) return []
+  const values: string[] = []
+  for (const [, value] of Object.entries(source)) {
+    if (isNativeEnum && typeof value === 'string' && typeof source[value] === 'number') {
+      // Skip TypeScript numeric enum reverse mappings (key is the numeric string).
+      continue
+    }
+    if (typeof value === 'string' || typeof value === 'number') {
+      values.push(String(value))
+    }
+  }
+  return values
+}
+
+const collectUnionParts = (schema: z.ZodTypeAny, seen: WeakSet<object>): string[] => {
+  if (isInterpolationSchema(schema)) {
+    return ['string (expression)']
+  }
+
+  const { base, nullable } = unwrapSchema(schema)
+  if (isInterpolationSchema(base)) {
+    return nullable ? ['string (expression)', 'null'] : ['string (expression)']
+  }
+
+  const def = getDef(base)
+  const defType = getDefType(def)
+
+  let parts: string[]
+  if (defType === 'union' || defType === 'ZodUnion') {
+    if (seen.has(base)) {
+      parts = ['unknown']
+    } else {
+      seen.add(base)
+      const options = Array.isArray(def.options) ? def.options : []
+      parts = options.flatMap((option) =>
+        isZodSchema(option) ? collectUnionParts(option, seen) : [],
+      )
+      seen.delete(base)
+    }
+  } else {
+    parts = [describeBaseType(base, seen)]
+  }
+
+  if (nullable) {
+    parts.push('null')
+  }
+
+  return parts
+}
+
+const describeBaseType = (base: z.ZodTypeAny, seen: WeakSet<object>): string => {
+  if (isInterpolationSchema(base)) {
+    return 'string (expression)'
+  }
+
   const def = getDef(base)
   const defType = getDefType(def)
 
@@ -126,41 +256,107 @@ const describeSchemaType = (schema: z.ZodTypeAny): string => {
     case 'bigint':
     case 'ZodBigInt':
       return 'bigint'
+    case 'null':
+    case 'ZodNull':
+      return 'null'
+    case 'undefined':
+    case 'ZodUndefined':
+      return 'undefined'
+    case 'void':
+    case 'ZodVoid':
+      return 'void'
+    case 'never':
+    case 'ZodNever':
+      return 'never'
+    case 'unknown':
+    case 'ZodUnknown':
+      return 'unknown'
+    case 'any':
+    case 'ZodAny':
+      return 'any'
+    case 'date':
+    case 'ZodDate':
+      return 'date'
     case 'literal':
     case 'ZodLiteral': {
-      const value = (def.values as unknown[] | undefined)?.[0] ?? def.value
+      const value = Array.isArray(def.values) ? def.values[0] : def.value
       return value === undefined ? 'literal' : JSON.stringify(value)
     }
     case 'enum':
-    case 'ZodEnum': {
-      const values = Array.isArray(def.values) ? def.values : []
-      return values.length ? `enum(${values.join(' | ')})` : 'enum'
+    case 'ZodEnum':
+    case 'nativeEnum':
+    case 'ZodNativeEnum': {
+      const values = getEnumValues(def, defType === 'nativeEnum' || defType === 'ZodNativeEnum')
+      return values.length > 0 ? `enum(${values.join(' | ')})` : 'enum'
     }
     case 'array':
     case 'ZodArray': {
-      const element = def.element as z.ZodTypeAny | undefined
-      const inner = element ? describeSchemaType(element) : 'unknown'
+      // Zod 4 stores the element schema in def.element; Zod 3 stores it in def.type.
+      const element = isZodSchema(def.element)
+        ? def.element
+        : isZodSchema(def.type)
+          ? def.type
+          : undefined
+      const inner = element ? describeSchemaType(element, seen) : 'unknown'
       return `array<${inner}>`
+    }
+    case 'set':
+    case 'ZodSet': {
+      const element = isZodSchema(def.valueType) ? def.valueType : undefined
+      const inner = element ? describeSchemaType(element, seen) : 'unknown'
+      return `set<${inner}>`
+    }
+    case 'tuple':
+    case 'ZodTuple': {
+      const items = Array.isArray(def.items) ? def.items : []
+      const rendered = items.map((item) =>
+        isZodSchema(item) ? describeSchemaType(item, seen) : 'unknown',
+      )
+      if (isZodSchema(def.rest)) {
+        rendered.push(`...${describeSchemaType(def.rest, seen)}[]`)
+      }
+      return `[${rendered.join(', ')}]`
     }
     case 'object':
     case 'ZodObject':
-      return 'object'
-    case 'record':
-    case 'ZodRecord':
-      return 'record'
-    case 'union':
-    case 'ZodUnion': {
-      const options = Array.isArray(def.options) ? def.options : []
-      const rendered = options
-        .map((option) => describeSchemaType(option as z.ZodTypeAny))
-        .join(' | ')
-      return rendered ? `union<${rendered}>` : 'union'
-    }
+    case 'discriminatedUnion':
     case 'ZodDiscriminatedUnion':
       return 'object'
+    case 'record':
+    case 'ZodRecord': {
+      const keySchema = isZodSchema(def.keyType) ? def.keyType : undefined
+      const valueSchema = isZodSchema(def.valueType) ? def.valueType : undefined
+      if (keySchema && valueSchema) {
+        return `record<${describeSchemaType(keySchema, seen)}, ${describeSchemaType(valueSchema, seen)}>`
+      }
+      return 'record'
+    }
+    case 'intersection':
+    case 'ZodIntersection': {
+      const left = isZodSchema(def.left) ? describeSchemaType(def.left, seen) : 'unknown'
+      const right = isZodSchema(def.right) ? describeSchemaType(def.right, seen) : 'unknown'
+      return `${left} & ${right}`
+    }
+    case 'lazy':
+    case 'ZodLazy': {
+      if (typeof def.getter !== 'function' || seen.has(base)) {
+        return 'unknown'
+      }
+      seen.add(base)
+      const target = def.getter()
+      const rendered = isZodSchema(target) ? describeSchemaType(target, seen) : 'unknown'
+      seen.delete(base)
+      return rendered
+    }
     default:
-      return defType ?? 'unknown'
+      return 'unknown'
   }
+}
+
+const describeSchemaType = (schema: z.ZodTypeAny, seen = new WeakSet<object>()): string => {
+  const parts = collectUnionParts(schema, seen)
+  const deduped = [...new Set(parts)]
+  return deduped.length > 0 ? deduped.join(' | ') : 'unknown'
 }
 
 const getParamDescription = (schema: z.ZodTypeAny): string | undefined => {
@@ -174,14 +370,16 @@ const getParamDescription = (schema: z.ZodTypeAny): string | undefined => {
 const getShape = (schema: z.ZodTypeAny): Record<string, z.ZodTypeAny> => {
   const { base } = unwrapSchema(schema)
   const def = getDef(base)
-  const shape = def.shape as
-    | Record<string, z.ZodTypeAny>
-    | (() => Record<string, z.ZodTypeAny>)
-    | undefined
-  if (typeof shape === 'function') {
-    return shape()
+  const rawShape = typeof def.shape === 'function' ? def.shape() : def.shape
+  if (!isRecord(rawShape)) return {}
+
+  const shape: Record<string, z.ZodTypeAny> = {}
+  for (const [key, value] of Object.entries(rawShape)) {
+    if (isZodSchema(value)) {
+      shape[key] = value
+    }
   }
-  return shape ?? {}
+  return shape
 }
 
 const getRobotParams = (
@@ -210,51 +408,77 @@ const getRobotParams = (
   return { required, optional }
 }
 
-const getRobotsMetaIndex = (): {
-  byName: Map<string, RobotMeta>
-  byPath: Map<string, RobotMeta>
-} => {
-  const byName = new Map<string, RobotMeta>()
+const getRobotSchemaIndex = (): RobotSchemaIndex => {
+  const byPath = new Map<string, z.ZodTypeAny>()
+  const pathByNormalizedKey = new Map<string, string>()
+
+  for (const option of getRobotSchemaOptions()) {
+    const docOption = getRobotDocumentationSchema(option)
+    const shape = getShape(docOption)
+    const robotSchema = shape.robot
+    if (!robotSchema) continue
+    const robotDef = getDef(robotSchema)
+    const robotLiteral = Array.isArray(robotDef.values) ? robotDef.values[0] : robotDef.value
+    if (typeof robotLiteral === 'string') {
+      byPath.set(robotLiteral, docOption)
+      pathByNormalizedKey.set(normalizeRobotLookupKey(robotLiteral), robotLiteral)
+    }
+  }
+
+  return { byPath, pathByNormalizedKey }
+}
+
+const resolveCanonicalPathForMeta = (
+  metaKey: string,
+  meta: RobotMeta,
+  schemaIndex: RobotSchemaIndex,
+): string => {
+  const fromName = robotNameToPath(meta.name)
+  if (schemaIndex.byPath.has(fromName)) return fromName
+
+  const fromKey = robotNameToPath(metaKey.replace(/Meta$/, ''))
+  if (schemaIndex.byPath.has(fromKey)) return fromKey
+
+  const fromNormalized = schemaIndex.pathByNormalizedKey.get(normalizeRobotLookupKey(meta.name))
+  if (fromNormalized) return fromNormalized
+
+  return fromName
+}
+
+const getRobotsMetaIndex = (schemaIndex: RobotSchemaIndex): RobotsMetaIndex => {
+  const byName = new Map<string, { path: string; meta: RobotMeta }>()
   const byPath = new Map<string, RobotMeta>()
 
-  for (const meta of Object.values(robotsMeta)) {
-    byName.set(meta.name, meta)
-    byPath.set(robotNameToPath(meta.name), meta)
+  for (const [metaKey, meta] of Object.entries(robotsMeta)) {
+    const path = resolveCanonicalPathForMeta(metaKey, meta, schemaIndex)
+    byName.set(meta.name, { path, meta })
+    byPath.set(path, meta)
   }
 
   return { byName, byPath }
 }
 
-const getRobotSchemaIndex = (): Map<string, z.ZodTypeAny> => {
-  const index = new Map<string, z.ZodTypeAny>()
-  for (const option of getRobotSchemaOptions()) {
-    const shape = getShape(option)
-    const robotSchema = shape.robot
-    if (!robotSchema) continue
-    const robotDef = getDef(robotSchema)
-    const robotLiteral = (robotDef.values as unknown[] | undefined)?.[0] ?? robotDef.value
-    if (typeof robotLiteral === 'string') {
-      index.set(robotLiteral, option)
-    }
-  }
-  return index
-}
+let cachedMetaIndex: RobotsMetaIndex | null = null
+let cachedSchemaIndex: RobotSchemaIndex | null = null
 
-let cachedMetaIndex: ReturnType<typeof getRobotsMetaIndex> | null = null
-let cachedSchemaIndex: ReturnType<typeof getRobotSchemaIndex> | null = null
-
-const getMetaIndex = (): ReturnType<typeof getRobotsMetaIndex> => {
-  if (!cachedMetaIndex) {
-    cachedMetaIndex = getRobotsMetaIndex()
-  }
-  return cachedMetaIndex
-}
-
-const getSchemaIndex = (): ReturnType<typeof getRobotSchemaIndex> => {
+const getSchemaIndex = (): RobotSchemaIndex => {
   if (!cachedSchemaIndex) {
     cachedSchemaIndex = getRobotSchemaIndex()
   }
   return cachedSchemaIndex
+}
+
+const getMetaIndex = (): RobotsMetaIndex => {
+  if (!cachedMetaIndex) {
+    cachedMetaIndex = getRobotsMetaIndex(getSchemaIndex())
+  }
+  return cachedMetaIndex
+}
+
+const resolveRobotPath = (robotName: string): string => {
+  const named = getMetaIndex().byName.get(robotName)
+  if (named) return named.path
+  return robotName.startsWith('/') ? robotName : robotNameToPath(robotName)
 }
 
 export const listRobots = (options: RobotListOptions = {}): RobotListResult => {
@@ -299,9 +523,9 @@ export const getRobotHelp = (options: RobotHelpOptions): RobotHelp => {
   const schemaIndex = getSchemaIndex()
 
   const path = resolveRobotPath(options.robotName)
-  const meta = byPath.get(path) ?? byName.get(options.robotName) ?? null
+  const meta = byPath.get(path) ?? byName.get(options.robotName)?.meta ?? null
   const summary = meta ? selectSummary(meta) : `Robot ${path}`
-  const schema = schemaIndex.get(path)
+  const schema = schemaIndex.byPath.get(path)
   const params = schema ? getRobotParams(schema) : { required: [], optional: [] }
 
   const help: RobotHelp = {
@@ -329,5 +553,5 @@ export const isKnownRobot = (robotName: string): boolean => {
   const schemaIndex = getSchemaIndex()
 
   const path = resolveRobotPath(robotName)
-  return byPath.has(path) || byName.has(robotName) || schemaIndex.has(path)
+  return byPath.has(path) || byName.has(robotName) || schemaIndex.byPath.has(path)
 }
