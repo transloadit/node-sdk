@@ -3,6 +3,7 @@ import type { AssemblyResultEntryLike } from '../../../src/cli/resultFiles.ts'
 import { EventEmitter, once } from 'node:events'
 import fs from 'node:fs'
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -698,30 +699,83 @@ it('stages HLS files on their destination filesystem', async () => {
   expect(await readFile(path.join(outputDir, 'video', 'segment.ts'), 'utf8')).toBe('stream bytes')
 })
 
+function simulateFilenameRules(
+  mount: string,
+  mountKey: (name: string) => string,
+  rootKey = (name: string) => name,
+): void {
+  async function resolveEquivalentPath(
+    value: fs.PathLike,
+    requireExisting = false,
+  ): Promise<fs.PathLike> {
+    if (typeof value !== 'string') return value
+    const [error, siblings] = await tryCatch(readdir(path.dirname(value)))
+    if (error) {
+      if ('code' in error && error.code === 'ENOENT') return value
+      throw error
+    }
+    const key = value.startsWith(mount + path.sep) ? mountKey : rootKey
+    const match = siblings.find((name) => key(name) === key(path.basename(value)))
+    if (match == null && requireExisting) {
+      throw Object.assign(new Error('No equivalent filename'), { code: 'ENOENT' })
+    }
+    return match == null ? value : path.join(path.dirname(value), match)
+  }
+  const { lstat, rename } = fs.promises
+  vi.spyOn(fs.promises, 'lstat').mockImplementation(
+    async (target, ...args) => await lstat(await resolveEquivalentPath(target, true), ...args),
+  )
+  vi.spyOn(fs.promises, 'rename').mockImplementation(
+    async (source, target) => await rename(source, await resolveEquivalentPath(target)),
+  )
+}
+
+function blockDirectoryCreation(directory: string, code: string): void {
+  const { mkdtemp } = fs.promises
+  vi.spyOn(fs.promises, 'mkdtemp').mockImplementation(async (prefix, ...args) => {
+    if (path.dirname(String(prefix)) === directory) {
+      throw Object.assign(new Error(code), { code, syscall: 'mkdtemp' })
+    }
+    return await mkdtemp(prefix, ...args)
+  })
+}
+
+function simulateQuotaLimit(media: string): void {
+  const write = fs.promises.writeFile
+  vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, ...args) => {
+    if (path.dirname(path.dirname(String(file))) === media) {
+      throw Object.assign(new Error('Quota exceeded'), { code: 'EDQUOT', syscall: 'open' })
+    }
+    return await write(file, ...args)
+  })
+}
+
+const foldCase = (name: string): string => name.toLowerCase()
+const normalize = (name: string): string => name.normalize('NFC')
+const ignoreJoiners = (name: string): string => name.replaceAll('\u200d', '')
+
 it.each([
-  {
-    firstName: 'Photo.jpg',
-    secondName: 'photo.jpg',
-    caseSensitive: false,
-    normalizationSensitive: true,
-  },
+  { firstName: 'Photo.jpg', secondName: 'photo.jpg', key: foldCase },
   {
     firstName: '\u0390.jpg',
     secondName: '\u03aa\u0301.jpg',
-    caseSensitive: false,
-    normalizationSensitive: false,
+    key: (name: string) => normalize(foldCase(name)),
   },
+  { firstName: '\u00e9.jpg', secondName: 'e\u0301.jpg', key: normalize },
+  { firstName: 'Cover.jpg', secondName: 'cover.jpg', key: foldCase, fileOnly: true },
   {
-    firstName: '\u00e9.jpg',
-    secondName: 'e\u0301.jpg',
-    caseSensitive: true,
-    normalizationSensitive: false,
+    firstName: 'second.png',
+    secondName: 'second.png',
+    key: foldCase,
+    fileOnly: true,
+    concurrency: '1',
   },
-])('keeps concurrent equivalent result names separate ($firstName, $secondName)', async ({
+])('keeps equivalent result names separate ($firstName, $secondName)', async ({
   firstName,
   secondName,
-  caseSensitive,
-  normalizationSensitive,
+  key,
+  fileOnly,
+  concurrency = '2',
 }) => {
   const { inputPath, outputDir, run } = await fixture({})
   const resultDir = path.dirname(mappedOutputPath(outputDir, inputPath))
@@ -736,33 +790,8 @@ it.each([
       ok: 'ASSEMBLY_COMPLETED',
       results: { resized: [{ name: secondName, url: 'https://downloads.test/second' }] },
     })
-  function filenameKey(name: string): string {
-    const folded = caseSensitive ? name : name.toLowerCase()
-    return normalizationSensitive ? folded : folded.normalize('NFC')
-  }
-  async function resolveEquivalentPath(
-    value: fs.PathLike,
-    requireExisting = false,
-  ): Promise<fs.PathLike> {
-    if (typeof value !== 'string') return value
-    const [error, siblings] = await tryCatch(readdir(path.dirname(value)))
-    if (error) {
-      if ('code' in error && error.code === 'ENOENT') return value
-      throw error
-    }
-    const match = siblings.find((name) => filenameKey(name) === filenameKey(path.basename(value)))
-    if (match == null && requireExisting) {
-      throw Object.assign(new Error('No equivalent filename'), { code: 'ENOENT' })
-    }
-    return match == null ? value : path.join(path.dirname(value), match)
-  }
-  const { lstat, rename } = fs.promises
-  vi.spyOn(fs.promises, 'lstat').mockImplementation(
-    async (target, ...args) => await lstat(await resolveEquivalentPath(target, true), ...args),
-  )
-  vi.spyOn(fs.promises, 'rename').mockImplementation(
-    async (source, target) => await rename(source, await resolveEquivalentPath(target)),
-  )
+  simulateFilenameRules(resultDir, key)
+  if (fileOnly) blockDirectoryCreation(resultDir, 'EACCES')
   nock('https://downloads.test')
     .get('/first')
     .delayBody(40)
@@ -771,7 +800,8 @@ it.each([
     .delayBody(40)
     .reply(200, 'second result')
 
-  expect(await run(['-i', inputPath, '-i', secondInput, '--concurrency', '2'])).toBe(0)
+  const inputs = ['-i', inputPath, '-i', secondInput]
+  expect(await run([...inputs, '--concurrency', concurrency, '--reprocess-stale'])).toBe(0)
   const { name, ext } = path.parse(secondName)
   const secondOutput = `${name}__1${ext}`
   expect((await readdir(resultDir)).map((value) => value.normalize('NFC')).sort()).toEqual(
@@ -779,6 +809,154 @@ it.each([
   )
   expect(await readFile(path.join(resultDir, firstName), 'utf8')).toBe('first result')
   expect(await readFile(path.join(resultDir, secondOutput), 'utf8')).toBe('second result')
+})
+
+it('reserves duplicate files after creating their Step folder', async () => {
+  const file = { name: 'Photo.jpg', url: 'https://downloads.test/result' }
+  const copies = 32
+  const { outputDir, run } = await fixture({ photos: Array(copies).fill(file) })
+  const lookups = vi.spyOn(fs.promises, 'lstat')
+  const photos = path.join(outputDir, 'photos')
+  blockDirectoryCreation(photos, 'EACCES')
+  nock('https://downloads.test').get('/result').times(copies).reply(200, 'photo')
+
+  expect(await run(['--single-assembly'])).toBe(0)
+  expect(await readdir(photos)).toHaveLength(copies)
+  expect(await readFile(path.join(photos, 'Photo__31.jpg'), 'utf8')).toBe('photo')
+  expect(lookups.mock.calls.length).toBeLessThan(copies * 10)
+})
+
+it('skips occupied symlinks when choosing a suffix', async () => {
+  const { inputPath, outputDir, run } = await fixture({
+    photos: [{ name: 'photo.jpg', url: 'https://downloads.test/result' }],
+  })
+  await mkdir(outputDir)
+  await writeFile(path.join(outputDir, 'photo.jpg'), 'previous')
+  await symlink(inputPath, path.join(outputDir, 'photo__1.jpg'))
+  nock('https://downloads.test').get('/result').reply(200, 'photo')
+
+  expect(await run(['--single-assembly', '-i', inputPath])).toBe(0)
+  expect(await readFile(path.join(outputDir, 'photo__2.jpg'), 'utf8')).toBe('photo')
+  expect(await readFile(inputPath, 'utf8')).toBe('input bytes')
+})
+
+function linkedFile(file: string, route: string) {
+  const { dir, base } = path.posix.parse(file)
+  return {
+    name: base,
+    url: `https://downloads.test/${route}`,
+    meta: { relative_path: dir },
+  } satisfies AssemblyResultEntryLike
+}
+
+it.for([
+  { first: 'Segment.ts', second: 'segment.ts', mountKey: foldCase },
+  { first: 'segment.ts', second: 'seg\u200dment.ts', mountKey: ignoreJoiners },
+  { first: 'video', second: 'vi\u200ddeo/segment.ts', mountKey: ignoreJoiners },
+  { first: 'straße.ts', second: 'strasse.ts', mountKey: foldCase, distinct: true },
+  { first: 'σ.ts', second: 'ς.ts', mountKey: (name: string) => name.toUpperCase() },
+  {
+    first: '\u1fb3\u0301.ts',
+    second: '\u1fb4.ts',
+    mountKey: (name: string) => foldCase(normalize(name)),
+  },
+  {
+    first: 'new/\u00e9.ts',
+    second: 'new/e\u0301.ts',
+    mountKey: normalize,
+  },
+  { first: 'High', second: 'high/segment.ts', mountKey: foldCase },
+  { first: 'A.ts', second: 'a.ts', mountKey: (name: string) => name, rootKey: foldCase },
+])('checks linked paths on the selected filesystem before publishing ($first, $second)', async ({
+  first,
+  second,
+  mountKey,
+  rootKey,
+  distinct,
+}, context) => {
+  const { inputPath, outputDir, run } = await fixture({
+    adaptive: [
+      linkedFile('master.m3u8', 'master'),
+      linkedFile(`video/${first}`, 'first'),
+      linkedFile(`video/${second}`, 'second'),
+    ],
+  })
+  const mount = path.join(outputDir, 'video')
+  await mkdir(mount, { recursive: true })
+  if (rootKey && fs.existsSync(path.join(path.dirname(inputPath), 'LOGO.PNG'))) {
+    context.skip('The backing filesystem must support distinct case variants')
+  }
+  simulateFilenameRules(mount, mountKey, rootKey)
+  const downloads = nock('https://downloads.test')
+    .get('/master')
+    .reply(200, '#EXTM3U\n')
+    .get('/first')
+    .reply(200, 'first segment')
+    .get('/second')
+    .reply(200, 'second segment')
+
+  if (rootKey || distinct) {
+    expect(await run(['-i', inputPath])).toBe(0)
+    expect(await readFile(path.join(mount, first), 'utf8')).toBe('first segment')
+    expect(await readFile(path.join(mount, second), 'utf8')).toBe('second segment')
+    if (distinct) return
+    // A repeat would move the bundle onto the insensitive root.
+    expect(await run(['-i', inputPath])).toBe(1)
+    expect(await readdir(outputDir)).toEqual(['master.m3u8', 'video'])
+    return
+  }
+  expect(await run(['-i', inputPath])).toBe(1)
+  expect(downloads.pendingMocks()).toHaveLength(3)
+  expect(await readdir(outputDir)).toEqual(['video'])
+  expect(await readdir(mount)).toEqual([])
+})
+
+it.each([
+  'read-only',
+  'full',
+  'quota-limited',
+])('can reach a writable destination through a %s directory', async (state) => {
+  const { inputPath, outputDir, run } = await fixture({
+    adaptive: [linkedFile('media/video/segment.ts', 'segment')],
+  })
+  const media = path.join(outputDir, 'media')
+  await mkdir(path.join(media, 'video'), { recursive: true })
+  if (state === 'read-only') await chmod(media, 0o555)
+  if (state === 'full') blockDirectoryCreation(media, 'ENOSPC')
+  if (state === 'quota-limited') simulateQuotaLimit(media)
+  nock('https://downloads.test').get('/segment').reply(200, 'stream bytes')
+  try {
+    expect(await run(['-i', inputPath])).toBe(0)
+    expect(await readFile(path.join(media, 'video', 'segment.ts'), 'utf8')).toBe('stream bytes')
+  } finally {
+    await chmod(media, 0o755)
+  }
+})
+
+it('moves a whole playlist when two bundles reserve equivalent names below a mount', async () => {
+  const { inputPath, outputDir, run } = await fixture({
+    first: [linkedFile('one.m3u8', 'one'), linkedFile('video/new/Segment.ts', 'upper')],
+    second: [linkedFile('two.m3u8', 'two'), linkedFile('video/new/segment.ts', 'lower')],
+  })
+  const mount = path.join(outputDir, 'video')
+  await mkdir(mount, { recursive: true })
+  simulateFilenameRules(mount, foldCase)
+  nock('https://downloads.test')
+    .get('/one')
+    .reply(200, 'video/new/Segment.ts')
+    .get('/upper')
+    .reply(200, 'first segment')
+    .get('/two')
+    .reply(200, 'video/new/segment.ts')
+    .get('/lower')
+    .reply(200, 'second segment')
+
+  expect(await run(['--single-assembly', '-i', inputPath])).toBe(0)
+  const secondDir = path.join(outputDir, 'second')
+  const first = await readFile(path.join(outputDir, 'one.m3u8'), 'utf8')
+  expect(await readFile(path.join(outputDir, first), 'utf8')).toBe('first segment')
+  const second = await readFile(path.join(secondDir, 'two.m3u8'), 'utf8')
+  expect(await readFile(path.join(secondDir, second), 'utf8')).toBe('second segment')
 })
 
 it.each([
@@ -1363,19 +1541,24 @@ it.each([
     expect(await readFile(path.join(resultDir, 'result.png'), 'utf8')).toBe('unrelated file')
 })
 
-it('keeps a watched HLS Step in its selected folder after the original conflict disappears', async () => {
+it.each([
+  'remove conflict',
+  'replace mount',
+  'reuse inode',
+  'empty replacement',
+  'failed probe',
+  'remove folder',
+  'chmod',
+])('checks the watched HLS destination again after %s', async (change) => {
+  const playlist = linkedFile('master.m3u8', 'master')
   const { inputPath, outputDir } = await fixture({
-    adaptive: [
-      { name: 'master.m3u8', url: 'https://downloads.test/master', meta: { relative_path: '' } },
-      {
-        name: 'segment.ts',
-        url: 'https://downloads.test/segment',
-        meta: { relative_path: 'video' },
-      },
-    ],
+    adaptive: [playlist, linkedFile('video/segment.ts', 'segment')],
   })
   await mkdir(outputDir)
-  await writeFile(path.join(outputDir, 'master.m3u8'), 'unrelated file')
+  const conflict = change === 'remove conflict'
+  const mount = path.join(outputDir, ...(conflict ? ['adaptive'] : []), 'video')
+  if (conflict) await writeFile(path.join(outputDir, 'master.m3u8'), 'unrelated file')
+  if (change === 'remove folder' || change === 'chmod') await mkdir(mount)
   class FakeWatcher extends EventEmitter {
     close(): void {
       this.emit('close')
@@ -1391,6 +1574,7 @@ it('keeps a watched HLS Step in its selected folder after the original conflict 
   })
   let completions = 0
   const output = new OutputCtl()
+  vi.spyOn(output, 'error').mockImplementation(() => watcher.close())
   vi.spyOn(output, 'debug').mockImplementation((message) => {
     if (!String(message).startsWith('COMPLETED')) return
     if (++completions === 1) resolveFirstCompletion?.()
@@ -1412,15 +1596,41 @@ it('keeps a watched HLS Step in its selected folder after the original conflict 
     stepsData: { adaptive: { robot: '/video/adaptive', use: ':original' } },
   })
   await firstCompletion
-  await unlink(path.join(outputDir, 'master.m3u8'))
+  if (conflict) await unlink(path.join(outputDir, 'master.m3u8'))
+  if (change === 'remove folder') await rm(mount, { recursive: true })
+  if (change === 'chmod') await chmod(mount, 0o700)
+  const reused = change === 'reuse inode'
+  if (reused) {
+    const { lstat } = fs.promises
+    const { ino } = await lstat(mount, { bigint: true })
+    vi.spyOn(fs.promises, 'lstat').mockImplementation(async (file, ...args) => {
+      const current = await lstat(file, ...args)
+      if (file === mount && typeof current.ino === 'bigint') current.ino = ino
+      return current
+    })
+  }
+  const replaced = change === 'replace mount' || reused
+  const quota = change === 'failed probe'
+  if (replaced || change === 'empty replacement') {
+    await fs.promises.rename(mount, `${mount}-old`)
+    await mkdir(mount)
+  }
+  if (quota) {
+    simulateQuotaLimit(mount)
+    vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
+      ok: 'ASSEMBLY_COMPLETED',
+      results: { adaptive: [playlist, linkedFile('video/Segment.ts', 'segment')] },
+    })
+  }
+  const segment = path.join(mount, quota ? 'Segment.ts' : 'segment.ts')
+  if (replaced || quota) await writeFile(segment, 'unrelated segment')
   watcher.emit('change', 'update', inputPath)
 
-  expect((await processing).hasFailures).toBe(false)
-  expect(completions).toBe(2)
-  expect(await readdir(outputDir)).toEqual(['adaptive'])
-  expect(await readFile(path.join(outputDir, 'adaptive', 'video', 'segment.ts'), 'utf8')).toBe(
-    'new segment',
-  )
+  const blocked = replaced || quota
+  expect((await processing).hasFailures).toBe(blocked)
+  expect(completions).toBe(blocked ? 1 : 2)
+  if (conflict) expect(await readdir(outputDir)).toEqual(['adaptive'])
+  expect(await readFile(segment, 'utf8')).toBe(blocked ? 'unrelated segment' : 'new segment')
 })
 
 it.each([
@@ -1680,8 +1890,16 @@ it('moves a linked Step together when an existing file occupies a rendition dire
   expect(await readFile(path.join(outputDir, 'video'), 'utf8')).toBe('existing file')
 })
 
-it('reuses watched filenames when the Assembly returns its results in a different order', async () => {
+it.for([
+  'unchanged',
+  'recreated',
+  'casefold enabled',
+])('rechecks watched filenames after reordering (%s)', async (change, context) => {
+  const recreate = change !== 'unchanged'
   const { inputPath, outputDir } = await fixture({})
+  if (recreate && fs.existsSync(path.join(path.dirname(inputPath), 'LOGO.PNG'))) {
+    context.skip('The backing filesystem must support distinct case variants')
+  }
   const resultDir = path.join(
     path.dirname(mappedOutputPath(outputDir, inputPath)),
     'logo',
@@ -1693,20 +1911,39 @@ it('reuses watched filenames when the Assembly returns its results in a differen
     }
   }
   const watcher = new FakeWatcher()
+  const remove = fs.promises.rm
+  vi.spyOn(fs.promises, 'rm').mockImplementation(async (file, ...args) => {
+    await remove(file, ...args)
+    if (path.dirname(String(file)) === resultDir) watcher.emit('change', 'remove', file)
+  })
   vi.doMock('node-watch', () => ({ default: () => watcher }))
   vi.resetModules()
   const { create } = await import('../../../src/cli/commands/assemblies.ts')
-  const a = { name: 'a.png', url: 'https://downloads.test/a' }
-  const b = { name: 'b.png', url: 'https://downloads.test/b' }
+  let mounted = true
+  if (recreate) {
+    await mkdir(resultDir, { recursive: true })
+    simulateFilenameRules(resultDir, (name) => (mounted ? name : foldCase(name)), foldCase)
+  }
+  const a = { name: recreate ? 'Photo.png' : 'a.png', url: 'https://downloads.test/a' }
+  const b = { name: recreate ? 'photo.png' : 'b.png', url: 'https://downloads.test/b' }
   vi.mocked(Transloadit.prototype.awaitAssemblyCompletion)
     .mockResolvedValueOnce({ ok: 'ASSEMBLY_COMPLETED', results: { resized: [a, b] } })
     .mockResolvedValueOnce({ ok: 'ASSEMBLY_COMPLETED', results: { resized: [b, a] } })
   const output = new OutputCtl()
   let completions = 0
+  vi.spyOn(output, 'error').mockImplementation(() => watcher.close())
   vi.spyOn(output, 'debug').mockImplementation((message) => {
     if (!String(message).startsWith('COMPLETED')) return
-    if (++completions === 1) watcher.emit('change', 'update', inputPath)
-    else watcher.close()
+    if (++completions !== 1) return watcher.close()
+    if (recreate) {
+      if (change === 'recreated') fs.renameSync(resultDir, `${resultDir}-old`)
+      else {
+        fs.unlinkSync(path.join(resultDir, a.name))
+        fs.unlinkSync(path.join(resultDir, b.name))
+      }
+      mounted = false
+    }
+    watcher.emit('change', 'update', inputPath)
   })
   nock('https://downloads.test')
     .get('/a')
@@ -1726,7 +1963,9 @@ it('reuses watched filenames when the Assembly returns its results in a differen
   })
 
   expect(result.hasFailures).toBe(false)
-  expect(await readdir(resultDir)).toEqual(['a.png', 'b.png'])
-  expect(await readFile(path.join(resultDir, 'a.png'), 'utf8')).toBe('new a')
-  expect(await readFile(path.join(resultDir, 'b.png'), 'utf8')).toBe('new b')
+  const first = change === 'recreated' ? 'Photo__1.png' : a.name
+  const second = change === 'casefold enabled' ? 'photo__1.png' : b.name
+  expect(await readdir(resultDir)).toEqual([first, second])
+  expect(await readFile(path.join(resultDir, first), 'utf8')).toBe('new a')
+  expect(await readFile(path.join(resultDir, second), 'utf8')).toBe('new b')
 })
