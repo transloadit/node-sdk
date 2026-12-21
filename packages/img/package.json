@@ -25,6 +25,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./embed": {
+      "types": "./dist/embed.d.ts",
+      "default": "./dist/embed.js"
+    },
     "./next": {
       "types": "./dist/next/index.d.ts",
       "react-server": "./dist/next/react-server.js",
@@ -87,7 +91,8 @@
     "./pdf.worker.mjs": "./dist/pdf-assets/pdf.worker.min.mjs"
   },
   "scripts": {
-    "build": "../../node_modules/.bin/tsc --build tsconfig.build.json && node ./scripts/prepare-pdf-assets.ts",
+    "build": "../../node_modules/.bin/tsc --build tsconfig.build.json && yarn build:embed && node ./scripts/prepare-pdf-assets.ts",
+    "build:embed": "esbuild scripts/embed.global.ts --bundle --format=iife --minify --target=es2020 --outfile=dist/embed.global.js",
     "check": "yarn lint:ts && yarn test:unit",
     "lint:ts": "../../node_modules/.bin/tsc --build tsconfig.build.json && ../../node_modules/.bin/tsc --noEmit --project tsconfig.json",
     "prepack": "yarn build",

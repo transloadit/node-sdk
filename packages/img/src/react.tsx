@@ -12,6 +12,13 @@ import {
   storageRouteHref,
 } from './storage.ts'
 
+export type { DocumentEmbedProps } from './documentEmbed.tsx'
+export type {
+  EmbedErrorReason,
+  PreviewEnvelope,
+  PreviewErrorReason,
+  PreviewMessage,
+} from './embed.ts'
 export type { TransloaditPictureProps } from './picture.tsx'
 export type {
   StorageAssetReceipt,
@@ -20,6 +27,7 @@ export type {
   StorageRenditionPolicy,
 } from './storage.ts'
 
+export { DocumentEmbed } from './documentEmbed.tsx'
 export { TransloaditPicture } from './picture.tsx'
 export { defaultStorageRoute, getStorageAssetHref } from './storage.ts'
 

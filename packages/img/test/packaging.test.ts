@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 
 import { build } from 'esbuild'
@@ -25,15 +26,51 @@ test('Viewer installs browser renderers without runtime schema or Node SDK depen
   ])
 })
 
+// Keep esbuild input paths relative to the repository even when running from packages/img.
+const absWorkingDir = resolve(import.meta.dirname, '../../..')
+
+function isExcludedDependency(file: string): boolean {
+  return /node_modules\/(?:next|zod)\/|packages\/(?:node|zod)\//.test(file)
+}
+
+test('the browser dependency check detects sibling workspaces in esbuild output', async () => {
+  const { metafile } = await build({
+    absWorkingDir,
+    stdin: {
+      contents: `export { name as sdk } from '../../node/package.json'
+        export { name as schema } from '../../zod/package.json'`,
+      resolveDir: import.meta.dirname,
+    },
+    bundle: true,
+    write: false,
+    metafile: true,
+  })
+  expect(Object.keys(metafile.inputs).filter(isExcludedDependency)).toHaveLength(2)
+})
+
 test.each([
   ['@transloadit/viewer', 'neutral', 20_000, 7_000],
-  ['@transloadit/viewer/react', 'browser', 24_000, 8_000],
+  ['@transloadit/viewer/embed', 'browser', 3_200, 1_500],
+  ['@transloadit/viewer/react', 'browser', 25_000, 8_600],
+  // Keep the existing budget for apps importing only the image and storage APIs.
+  [
+    '@transloadit/viewer/react',
+    'browser',
+    24_000,
+    8_000,
+    '{ Image, TransloaditPicture, defaultStorageRoute, getStorageAssetHref }',
+  ],
+  ['@transloadit/viewer/react', 'browser', 7_000, 2_500, '{ DocumentEmbed }'],
   ['@transloadit/viewer/react/video', 'browser', 12_000, 4_000],
   ['@transloadit/viewer/server', 'neutral', 20_000, 7_000],
   ['@transloadit/viewer/documents', 'browser', 8_000, 3_000],
-] as const)('%s stays small and imports no Next, Node SDK or generated schemas', async (entry, platform, rawBudget, compressedBudget) => {
+] as const)('%s stays small and imports no Next, Node SDK or generated schemas (#%#)', async (entry, platform, rawBudget, compressedBudget, exports?: string) => {
   const bundled = await build({
-    stdin: { contents: `export * from '${entry}'`, resolveDir: import.meta.dirname },
+    absWorkingDir,
+    stdin: {
+      contents: `export ${exports ?? '*'} from '${entry}'`,
+      resolveDir: import.meta.dirname,
+    },
     bundle: true,
     write: false,
     format: 'esm',
@@ -50,11 +87,14 @@ test.each([
   if (output === undefined) throw new Error('No bundle emitted')
   expect(output.byteLength).toBeLessThan(rawBudget)
   expect(brotliCompressSync(output).byteLength).toBeLessThan(compressedBudget)
-  expect(
-    Object.keys(bundled.metafile.inputs).some((file) =>
-      /node_modules\/(?:next|zod)\/|packages\/(?:node|zod)\//.test(file),
-    ),
-  ).toBe(false)
+  if (entry === '@transloadit/viewer/embed') {
+    expect(
+      Object.keys(bundled.metafile.inputs).every(
+        (file) => file === '<stdin>' || file.startsWith('packages/img/dist/'),
+      ),
+    ).toBe(true)
+  }
+  expect(Object.keys(bundled.metafile.inputs).filter(isExcludedDependency)).toEqual([])
   expect(new TextDecoder().decode(output)).not.toMatch(/node:|\bBuffer\b/)
 })
 
