@@ -63,7 +63,7 @@
     "postpublish": "node ../../scripts/record-mcp-publish.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "@transloadit/node": "^6.16.0",
     "@transloadit/sev-logger": "^0.1.9",
     "@transloadit/zod": "^7.8.0",
@@ -77,7 +77,7 @@
     "@playwright/test": "1.64.0",
     "@types/express": "^5.0.6",
     "@types/node": "^25.8.0",
-    "happy-dom": "^20.9.0",
+    "happy-dom": "^21.0.4",
     "nock": "^14.0.15"
   },
   "mcpName": "io.github.transloadit/mcp-server"
