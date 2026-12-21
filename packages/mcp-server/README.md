@@ -364,6 +364,32 @@ The JSON config accepts the same keys as `createTransloaditMcpHttpHandler()`, in
 | `transloadit_list_templates`             | yes     | `templates:read`                     | read-only                                       |
 | `transloadit_get_profile`                | yes     | `assemblies:read`, `templates:read`  | read-only, `_meta["openai/profile"]`            |
 
+### File Library Portal tools (alpha)
+
+Self-hosted servers also offer tools to create and share File Library Portals: branded pages that
+share Workspace folders or files with guests. The Portal API is in alpha and these tools may
+change. The hosted server does not offer them, because hosted tokens cannot carry the Portal
+scopes; run the server with an Auth Key that has `dam_portals:read` and `dam_portals:write`.
+
+| Tool                             | Auth Key scope      | Notes                                                    |
+| -------------------------------- | ------------------- | -------------------------------------------------------- |
+| `transloadit_create_portal`      | `dam_portals:write` | creates a draft Portal                                   |
+| `transloadit_list_portals`       | `dam_portals:read`  | read-only, paginated                                     |
+| `transloadit_get_portal`         | `dam_portals:read`  | read-only                                                |
+| `transloadit_update_portal`      | `dam_portals:write` | destructive; publishing without a password needs consent |
+| `transloadit_delete_portal`      | `dam_portals:write` | destructive                                              |
+| `transloadit_add_portal_files`   | `dam_portals:write` | curated Portals only                                     |
+| `transloadit_create_portal_link` | `dam_portals:write` | returns a secret guest URL, shown once                   |
+| `transloadit_list_portal_links`  | `dam_portals:read`  | read-only, without secret URLs                           |
+| `transloadit_revoke_portal_link` | `dam_portals:write` | destructive                                              |
+
+Publishing a Portal without a password, or removing the password of a published one, lets anyone
+with its URL open it, so `transloadit_update_portal` is refused unless `allow_passwordless: true`
+is passed. The tool description tells agents to set it only when the user explicitly asked for a
+public Portal. A guest link URL opens the Portal without its password for anyone who has it, so
+`transloadit_create_portal_link` results carry a warning to share it only with the intended
+recipients.
+
 Every tool carries `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint` and
 `openWorldHint` annotations. `transloadit_create_assembly` is the only destructive one: export
 Robots such as `/s3/store` can overwrite files at their destination, so hosts should confirm it.

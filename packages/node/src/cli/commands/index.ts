@@ -26,6 +26,17 @@ import { AuthLoginCommand, AuthLogoutCommand, AuthStatusCommand } from './login.
 import { NotificationsReplayCommand } from './notifications.ts'
 import { OnboardInitCommand } from './onboard.ts'
 import {
+  PortalsAddFilesCommand,
+  PortalsCreateCommand,
+  PortalsDeleteCommand,
+  PortalsGetCommand,
+  PortalsLinksCreateCommand,
+  PortalsLinksListCommand,
+  PortalsLinksRevokeCommand,
+  PortalsListCommand,
+  PortalsUpdateCommand,
+} from './portals.ts'
+import {
   StorageListCommand,
   StoragePublicationsCommand,
   StoragePublishCommand,
@@ -96,6 +107,17 @@ export function createCli(): Cli {
   cli.register(StorageUnpublishCommand)
   cli.register(StorageReceiptsSyncCommand)
   cli.register(ImageInitCommand)
+
+  // File Library Portal commands (alpha)
+  cli.register(PortalsCreateCommand)
+  cli.register(PortalsListCommand)
+  cli.register(PortalsGetCommand)
+  cli.register(PortalsUpdateCommand)
+  cli.register(PortalsDeleteCommand)
+  cli.register(PortalsAddFilesCommand)
+  cli.register(PortalsLinksCreateCommand)
+  cli.register(PortalsLinksListCommand)
+  cli.register(PortalsLinksRevokeCommand)
 
   // Prompt-to-Assembly-Instructions commands
   cli.register(AssemblyInstructionsCompileCommand)
