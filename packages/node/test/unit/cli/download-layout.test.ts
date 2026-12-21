@@ -419,11 +419,10 @@ function hlsBundle(
   const master = stored ? `/${label}/${playlistName}` : `/${label}-master`
   const segment = stored ? `/${label}/video/${segmentName}` : `/${label}-segment`
   nock('https://downloads.test')
+    .persist()
     .get(master)
-    .twice()
     .reply(200, `#EXTM3U\n#${label}\nvideo/${segmentName}\n`)
     .get(segment)
-    .twice()
     .reply(200, `${label} stream`)
   const playlist = {
     ...source,
@@ -445,17 +444,24 @@ function hlsBundle(
 it.each([
   'stored paths',
   'result IDs',
+  'result IDs across uploads',
+  'repeated merged Steps',
 ])('separates merged HLS bundles sharing one upload by %s', async (origin) => {
-  const stored = origin === 'stored paths'
+  const stored = !origin.startsWith('result IDs')
   const a = hlsBundle('a', stored)
   const b = hlsBundle('b', stored)
+  const other =
+    origin === 'result IDs across uploads'
+      ? hlsBundle('other', false).map((file) => ({ ...file, original_id: 'other' }))
+      : []
   const { inputPath, outputDir, run } = await fixture({
-    ...(stored ? {} : { first: a, second: b }),
+    ...(stored ? {} : { first: [...a, ...other], second: b }),
+    ...(origin === 'repeated merged Steps' ? { copy: [...a, ...b] } : {}),
     combined: [a[0], b[0], b[1], a[1]],
   })
 
   expect(await run(['-i', inputPath])).toBe(0)
-  const root = stored ? outputDir : path.join(outputDir, 'combined')
+  const root = origin === 'stored paths' ? outputDir : path.join(outputDir, 'combined')
   expect(await readdir(root)).toEqual(['clip', 'clip__1'])
   for (const [dir, label] of [
     ['clip', 'a'],
@@ -493,15 +499,19 @@ it.each([
 })
 
 it.each([
-  false,
-  true,
-])('rejects conflicting HLS bundle membership (opaque third bundle: %s)', async (opaque) => {
+  'stored',
+  'opaque',
+  'repeated',
+])('rejects conflicting HLS bundle membership (%s)', async (mode) => {
   const a = hlsBundle('a', true)
   const b = hlsBundle('b', true)
-  const c = hlsBundle('c', !opaque)
+  const c = hlsBundle('c', mode !== 'opaque')
+  const first = [a[0], b[1]]
+  const second = [b[0], a[1]]
   const { inputPath, run } = await fixture({
-    first: [a[0], b[1]],
-    second: [b[0], a[1]],
+    first,
+    second,
+    ...(mode === 'repeated' ? { copyA: first, copyB: second } : {}),
     third: c,
     combined: [...a, ...b, ...c],
   })
@@ -514,14 +524,19 @@ it.each([
 })
 
 it.each([
-  'extra.m3u8',
-  'extra+mix.m3u8',
-])('reserves a separate folder for a merged HLS bundle with distinct filenames (%s)', async (name) => {
+  { name: 'extra.m3u8', upload: 'upload' },
+  { name: 'extra+mix.m3u8', upload: 'upload' },
+  { name: 'extra.m3u8', upload: 'other' },
+])('reserves a separate folder for a merged HLS bundle with distinct filenames ($name, $upload)', async ({
+  name,
+  upload,
+}) => {
+  const third = hlsBundle('c', true, name, 'other.ts')
   const { inputPath, outputDir, run } = await fixture({
     combined: [
       ...hlsBundle('a', true),
       ...hlsBundle('b', true),
-      ...hlsBundle('c', true, name, 'other.ts'),
+      ...third.map((file) => ({ ...file, original_id: upload })),
     ],
   })
 
@@ -1058,15 +1073,23 @@ async function watchedPlaylist() {
   return { close, errors, master, outputDir, run, update, video, watcher }
 }
 
-it('keeps merged HLS folders across reordered watch updates with new storage prefixes', async () => {
+it.each([
+  'Steps',
+  'storage',
+  'nested storage',
+  'survivor',
+])('keeps merged HLS folders across watch updates with new storage prefixes (%s)', async (mode) => {
   const { close, outputDir, run, update } = await watchedPlaylist()
+  const stored = mode.endsWith('storage')
+  const suffix = mode === 'nested storage' ? '/hls' : ''
   for (const prefix of ['old', 'new']) {
-    const first = hlsBundle(`${prefix}/a`, true)
-    const second = hlsBundle(`${prefix}/b`, true)
+    const first =
+      prefix === 'new' && mode === 'survivor' ? [] : hlsBundle(`${prefix}/a${suffix}`, true)
+    const second = hlsBundle(`${prefix}/b${suffix}`, true)
     const combined = prefix === 'old' ? [...first, ...second] : [...second, ...first]
     vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
       ok: 'ASSEMBLY_COMPLETED',
-      results: { first, second, combined },
+      results: stored ? { combined } : { first, second, combined },
     })
   }
   let completions = 0
@@ -1075,10 +1098,14 @@ it('keeps merged HLS folders across reordered watch updates with new storage pre
     else close()
   })
   expect(result.hasFailures).toBe(false)
-  const root = path.join(outputDir, 'combined')
+  const root = stored ? outputDir : path.join(outputDir, 'combined')
   expect(await readdir(root)).toEqual(['clip', 'clip__1'])
-  expect(await readFile(path.join(root, 'clip/video/segment.ts'), 'utf8')).toBe('new/a stream')
-  expect(await readFile(path.join(root, 'clip__1/video/segment.ts'), 'utf8')).toBe('new/b stream')
+  expect(await readFile(path.join(root, 'clip/video/segment.ts'), 'utf8')).toBe(
+    mode === 'survivor' ? 'old/a stream' : `new/a${suffix} stream`,
+  )
+  expect(await readFile(path.join(root, 'clip__1/video/segment.ts'), 'utf8')).toBe(
+    `new/b${suffix} stream`,
+  )
 })
 
 it.each([

@@ -650,6 +650,7 @@ interface DownloadPathReservations extends OutputNameSensitivity {
   directories: Set<string>
   ownersByPath: Map<string, string>
   pathsByOwner: Map<string, string>
+  storageDepthBySource: Map<string, number>
 }
 
 async function outputNameSensitivity(root: string): Promise<OutputNameSensitivity> {
@@ -939,6 +940,7 @@ interface DirectoryResultGroup {
   files: DirectoryResultFile[]
   ownerKey: string | null
   separateDirectory?: boolean
+  sourceName?: string | null
   stepName: string
 }
 
@@ -971,43 +973,35 @@ function storedBundleRoot({ file, relativePath }: DirectoryResultFile): string |
 }
 
 function splitMergedBundles(
-  files: DirectoryResultFile[],
-  stepName: string,
-  steps: Map<string, DirectoryResultFile[]>,
+  group: DirectoryResultGroup,
+  stepsById: Map<string, string[]>,
   reservedPaths: DownloadPathReservations,
-): Map<string | null, DirectoryResultFile[]> {
-  function hasDuplicatePaths(group: DirectoryResultFile[]): boolean {
+  owner: string,
+): DirectoryResultGroup[] {
+  const { files, ownerKey, sourceName, stepName } = group
+  if (files[0].relativePath == null) return [group]
+  function hasDuplicatePaths(results: DirectoryResultFile[]): boolean {
     const names = new Set<string>()
-    for (const { relativePath } of group) {
+    for (const { relativePath } of results) {
       if (relativePath != null) names.add(downloadPathKey(relativePath, reservedPaths))
     }
-    return names.size !== group.length
+    return names.size !== results.length
   }
-  if (!hasDuplicatePaths(files)) return new Map([[null, files]])
+  // A watch update can return just one of the bundles that needed separate folders.
+  const sourceKey = JSON.stringify([owner, stepName, ownerKey])
+  const previousDepth = reservedPaths.storageDepthBySource.get(sourceKey)
+  if (!hasDuplicatePaths(files) && previousDepth == null) return [group]
 
   const duplicate = new Error('Assembly results have duplicate relative paths')
-  if (files.filter(isRootPlaylist).length < 2) throw duplicate
-
-  // /file/filter preserves result IDs. If the producing Steps are also returned, their
-  // memberships distinguish bundles even when temporary download URLs are opaque.
-  const stepsById = new Map<string, string | null>()
-  for (const [name, results] of steps) {
-    if (name === stepName || !results.some(isRootPlaylist)) continue
-    for (const { file, relativePath } of results) {
-      const { id } = file.file
-      if (relativePath == null || typeof id !== 'string' || !id) continue
-      stepsById.set(id, stepsById.has(id) ? null : name)
-    }
-  }
-
   const seenIds = new Set<string>()
   const origins = files.map((result) => {
     const { id } = result.file.file
-    let step: string | null | undefined
+    let step: string | undefined
     if (typeof id === 'string' && id) {
       if (seenIds.has(id)) throw duplicate
       seenIds.add(id)
-      step = stepsById.get(id)
+      const names = stepsById.get(id)?.filter((name) => name !== stepName)
+      if (names?.length) step = JSON.stringify(names.sort())
     }
     return { result, step, root: storedBundleRoot(result) }
   })
@@ -1041,12 +1035,30 @@ function splitMergedBundles(
       throw duplicate
     }
   }
-  return bundles
+  // Storage prefixes can change per Assembly. For watch ownership, retain enough trailing
+  // directories to distinguish the roots, even if a later update contains fewer bundles.
+  let depth = previousDepth ?? 1
+  const storageKey = (root: string): string => root.split('/').slice(-depth).join('/')
+  if (!useSteps) {
+    const roots = [...bundles.keys()]
+    while (new Set(roots.map(storageKey)).size < roots.length) depth++
+  }
+  reservedPaths.storageDepthBySource.set(sourceKey, depth)
+  const directoryName =
+    group.directoryName ?? sanitizeResultName(path.parse(sourceName ?? stepName).name, stepName)
+  return Array.from(bundles, ([origin, bundle]) => ({
+    directoryName,
+    files: bundle,
+    ownerKey: JSON.stringify([ownerKey, useSteps ? origin : storageKey(origin)]),
+    separateDirectory: true,
+    stepName,
+  }))
 }
 
 function groupDirectoryResults(
   allFiles: NormalizedAssemblyResultFile[],
   reservedPaths: DownloadPathReservations,
+  owner: string,
 ): DirectoryResultGroup[] {
   const steps = new Map<string, DirectoryResultFile[]>()
   for (const file of allFiles) {
@@ -1056,6 +1068,7 @@ function groupDirectoryResults(
   }
 
   const groups: DirectoryResultGroup[] = []
+  const stepsById = new Map<string, string[]>()
   for (const [stepName, stepFiles] of steps) {
     if (!stepFiles.some((file) => file.relativePath != null)) {
       groups.push({ directoryName: null, files: stepFiles, ownerKey: null, stepName })
@@ -1089,26 +1102,33 @@ function groupDirectoryResults(
       for (const linked of [true, false]) {
         const groupFiles = files.filter(({ relativePath }) => (relativePath != null) === linked)
         if (groupFiles.length === 0) continue
-        const bundles = linked
-          ? splitMergedBundles(groupFiles, stepName, steps, reservedPaths)
-          : new Map([[null, groupFiles]])
-        for (const [origin, bundle] of bundles) {
-          groups.push({
-            directoryName:
-              sources.size > 1 || bundles.size > 1
-                ? sanitizeResultName(path.parse(name ?? stepName).name, stepName)
-                : null,
-            files: bundle,
-            // Upload IDs change between watch runs. Keep each origin's folder across reordering.
-            ownerKey: JSON.stringify([identity, occurrence, linked, origin]),
-            separateDirectory: bundles.size > 1,
-            stepName,
-          })
+        groups.push({
+          directoryName:
+            sources.size > 1
+              ? sanitizeResultName(path.parse(name ?? stepName).name, stepName)
+              : null,
+          files: groupFiles,
+          // Upload IDs change between watch runs. Paths and names keep source ownership stable
+          // even when results arrive in a different order.
+          ownerKey: JSON.stringify([identity, occurrence, linked]),
+          sourceName: name,
+          stepName,
+        })
+        // /file/filter preserves IDs. Only Steps with one root playlist for this upload
+        // establish membership, and several passthrough Steps may repeat a bundle.
+        if (!linked || groupFiles.length < 2 || groupFiles.filter(isRootPlaylist).length !== 1)
+          continue
+        for (const { file } of groupFiles) {
+          const { id } = file.file
+          if (typeof id !== 'string' || !id) continue
+          const names = stepsById.get(id) ?? []
+          names.push(stepName)
+          stepsById.set(id, names)
         }
       }
     }
   }
-  return groups
+  return groups.flatMap((group) => splitMergedBundles(group, stepsById, reservedPaths, owner))
 }
 
 async function buildDirectoryDownloadTargets({
@@ -1131,7 +1151,7 @@ async function buildDirectoryDownloadTargets({
   await prepareDownloadDirectory(outputRoot, baseDir, reservedPaths)
 
   const targets: AssemblyDownloadTarget[] = []
-  const groups = groupDirectoryResults(allFiles, reservedPaths)
+  const groups = groupDirectoryResults(allFiles, reservedPaths, owner)
   for (const { directoryName, files, ownerKey, separateDirectory, stepName } of groups) {
     const safeStepName = sanitizeResultName(stepName)
     let targetDir = groupByStep ? path.join(baseDir, safeStepName) : baseDir
@@ -1158,6 +1178,8 @@ async function buildDirectoryDownloadTargets({
       targetDir = await ensureUniqueCounterValue({
         initialValue: initialDir,
         isTaken: async (candidate) => {
+          const heldBy = reservedPaths.ownersByPath.get(downloadPathKey(candidate, reservedPaths))
+          if (directoryName != null && heldBy != null && heldBy !== groupOwner) return true
           if (
             (separateDirectory || candidate !== initialDir) &&
             (await isDownloadPathTaken(candidate, reservedPaths, groupOwner))
@@ -2134,6 +2156,7 @@ async function createWithLocalInputs(
       directories: new Set(),
       ownersByPath: new Map(),
       pathsByOwner: new Map(),
+      storageDepthBySource: new Map(),
     }
     const latestWatchJobTokenByOutputPath = new Map<string, number>()
     let hasFailures = false
