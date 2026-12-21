@@ -647,10 +647,10 @@ interface OutputNameSensitivity {
 interface DownloadPathReservations extends OutputNameSensitivity {
   allocations: PQueue
   bundleCommits: PQueue
+  bundleOwners: Map<string, { prefixLength: number; byOrigin: Map<string, string> }>
   directories: Set<string>
   ownersByPath: Map<string, string>
   pathsByOwner: Map<string, string>
-  storageDepthBySource: Map<string, number>
 }
 
 async function outputNameSensitivity(root: string): Promise<OutputNameSensitivity> {
@@ -987,72 +987,83 @@ function splitMergedBundles(
     }
     return names.size !== results.length
   }
-  // A watch update can return just one of the bundles that needed separate folders.
   const sourceKey = JSON.stringify([owner, stepName, ownerKey])
-  const previousDepth = reservedPaths.storageDepthBySource.get(sourceKey)
-  if (!hasDuplicatePaths(files) && previousDepth == null) return [group]
+  const previous = reservedPaths.bundleOwners.get(sourceKey)
+  const collides = hasDuplicatePaths(files)
+  if (!collides && !previous) return [group]
 
   const duplicate = new Error('Assembly results have duplicate relative paths')
   const seenIds = new Set<string>()
   const origins = files.map((result) => {
     const { id } = result.file.file
-    let step: string | undefined
+    const keys: string[] = []
     if (typeof id === 'string' && id) {
-      if (seenIds.has(id)) throw duplicate
+      if (seenIds.has(id) && collides) throw duplicate
       seenIds.add(id)
-      const names = stepsById.get(id)?.filter((name) => name !== stepName)
-      if (names?.length) step = JSON.stringify(names.sort())
+      for (const name of stepsById.get(id) ?? []) {
+        if (name !== stepName) keys.push(`step:${name}`)
+      }
     }
-    return { result, step, root: storedBundleRoot(result) }
+    const root = storedBundleRoot(result)
+    if (root != null) keys.push(`url:${root}`)
+    return { result, keys, root }
   })
-  // Step names survive watch updates even when the storage prefix contains the Assembly ID.
-  const useSteps = origins.every(({ step }) => step != null)
-  const rootsByStep = new Map<string, string>()
-  const stepsByRoot = new Map<string, string>()
-  const bundles = new Map<string, DirectoryResultFile[]>()
-  for (const { result, step, root } of origins) {
-    // An opaque URL elsewhere must not hide a conflict between known memberships.
-    if (step != null && root != null) {
-      if ((rootsByStep.get(step) ?? root) !== root || (stepsByRoot.get(root) ?? step) !== step) {
+
+  // Each root playlist anchors a bundle. A filter may repeat only some of its files,
+  // so compare each known Step and storage directory against the same playlist.
+  const playlists = origins
+    .filter(({ result }) => isRootPlaylist(result))
+    .map(({ keys, root }) => {
+      const files: DirectoryResultFile[] = []
+      return { keys, root, files }
+    })
+  const byOrigin = new Map<string, (typeof playlists)[number]>()
+  for (const playlist of playlists) {
+    for (const key of playlist.keys) {
+      if (byOrigin.has(key)) {
+        if (!collides) return [group]
         throw duplicate
       }
-      rootsByStep.set(step, root)
-      stepsByRoot.set(root, step)
+      byOrigin.set(key, playlist)
     }
-    const origin = useSteps ? step : root
-    if (origin == null) throw duplicate
-    const bundle = bundles.get(origin) ?? []
-    bundle.push(result)
-    bundles.set(origin, bundle)
   }
-  // Never isolate an orphaned segment or playlist to make a duplicate path disappear.
-  for (const bundle of bundles.values()) {
-    if (
-      bundle.length < 2 ||
-      bundle.filter(isRootPlaylist).length !== 1 ||
-      hasDuplicatePaths(bundle)
-    ) {
+  for (const { result, keys } of origins) {
+    const playlist = byOrigin.get(keys[0])
+    if (!playlist || keys.some((key) => byOrigin.get(key) !== playlist)) {
+      if (!collides) return [group]
       throw duplicate
     }
+    playlist.files.push(result)
   }
-  // Storage prefixes can change per Assembly. For watch ownership, retain enough trailing
-  // directories to distinguish the roots, even if a later update contains fewer bundles.
-  let depth = previousDepth ?? 1
-  const storageKey = (root: string): string => root.split('/').slice(-depth).join('/')
-  if (!useSteps) {
-    const roots = [...bundles.keys()]
-    while (new Set(roots.map(storageKey)).size < roots.length) depth++
+
+  // Remember how much of a storage path was shared on the first split. Assembly prefixes
+  // can change on watch updates, and adding or removing siblings must not change ownership.
+  const roots = playlists.flatMap(({ root }) => (root == null ? [] : [root.split('/')]))
+  const prefix = roots[0]?.slice(0, -1) ?? []
+  for (const parts of roots) {
+    const mismatch = prefix.findIndex((part, index) => parts[index] !== part)
+    if (mismatch >= 0) prefix.length = mismatch
   }
-  reservedPaths.storageDepthBySource.set(sourceKey, depth)
+  const prefixLength = previous?.prefixLength ?? prefix.length
+  const aliases = new Map(previous?.byOrigin)
   const directoryName =
     group.directoryName ?? sanitizeResultName(path.parse(sourceName ?? stepName).name, stepName)
-  return Array.from(bundles, ([origin, bundle]) => ({
-    directoryName,
-    files: bundle,
-    ownerKey: JSON.stringify([ownerKey, useSteps ? origin : storageKey(origin)]),
-    separateDirectory: true,
-    stepName,
-  }))
+  const owners = new Set<string>()
+  const groups = playlists.map(({ keys, root, files: bundle }) => {
+    if (collides && (bundle.length < 2 || hasDuplicatePaths(bundle))) throw duplicate
+    // Either a Step or a storage path may be the only remaining identifier on an update.
+    const identities = keys.filter((key) => key.startsWith('step:'))
+    if (root != null) identities.push(`path:${root.split('/').slice(prefixLength).join('/')}`)
+    const knownOwners = new Set(identities.flatMap((id) => aliases.get(id) ?? []))
+    const [existing] = knownOwners
+    const key = existing ?? JSON.stringify([ownerKey, identities[0]])
+    if (knownOwners.size > 1 || owners.has(key)) throw duplicate
+    owners.add(key)
+    for (const id of identities) aliases.set(id, key)
+    return { directoryName, files: bundle, ownerKey: key, separateDirectory: true, stepName }
+  })
+  reservedPaths.bundleOwners.set(sourceKey, { prefixLength, byOrigin: aliases })
+  return groups
 }
 
 function groupDirectoryResults(
@@ -2156,7 +2167,7 @@ async function createWithLocalInputs(
       directories: new Set(),
       ownersByPath: new Map(),
       pathsByOwner: new Map(),
-      storageDepthBySource: new Map(),
+      bundleOwners: new Map(),
     }
     const latestWatchJobTokenByOutputPath = new Map<string, number>()
     let hasFailures = false

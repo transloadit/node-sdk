@@ -423,6 +423,7 @@ function hlsBundle(
     .get(master)
     .reply(200, `#EXTM3U\n#${label}\nvideo/${segmentName}\n`)
     .get(segment)
+    .optionally()
     .reply(200, `${label} stream`)
   const playlist = {
     ...source,
@@ -446,10 +447,20 @@ it.each([
   'result IDs',
   'result IDs across uploads',
   'repeated merged Steps',
+  'mixed origins',
+  'partial filter',
 ])('separates merged HLS bundles sharing one upload by %s', async (origin) => {
   const stored = !origin.startsWith('result IDs')
-  const a = hlsBundle('a', stored)
+  const a = hlsBundle('a', stored && origin !== 'mixed origins')
   const b = hlsBundle('b', stored)
+  if (origin === 'partial filter') {
+    const url = 'https://downloads.test/a/video/variant.m3u8'
+    nock('https://downloads.test')
+      .persist()
+      .get('/a/video/variant.m3u8')
+      .reply(200, '#EXTM3U\nsegment.ts\n')
+    a.push({ ...a[1], name: 'variant.m3u8', id: 'a-3', url })
+  }
   const other =
     origin === 'result IDs across uploads'
       ? hlsBundle('other', false).map((file) => ({ ...file, original_id: 'other' }))
@@ -457,7 +468,9 @@ it.each([
   const { inputPath, outputDir, run } = await fixture({
     ...(stored ? {} : { first: [...a, ...other], second: b }),
     ...(origin === 'repeated merged Steps' ? { copy: [...a, ...b] } : {}),
-    combined: [a[0], b[0], b[1], a[1]],
+    ...(origin === 'mixed origins' ? { first: a } : {}),
+    ...(origin === 'partial filter' ? { first: a, playlists: [a[0], a[2]] } : {}),
+    combined: [a[0], b[0], b[1], ...a.slice(1)],
   })
 
   expect(await run(['-i', inputPath])).toBe(0)
@@ -1077,19 +1090,34 @@ it.each([
   'Steps',
   'storage',
   'nested storage',
+  'growing storage',
+  'partial Steps',
+  'fewer Steps',
+  'playlist only',
   'survivor',
 ])('keeps merged HLS folders across watch updates with new storage prefixes (%s)', async (mode) => {
   const { close, outputDir, run, update } = await watchedPlaylist()
-  const stored = mode.endsWith('storage')
+  const stored = mode.endsWith('storage') || mode === 'playlist only'
   const suffix = mode === 'nested storage' ? '/hls' : ''
   for (const prefix of ['old', 'new']) {
     const first =
-      prefix === 'new' && mode === 'survivor' ? [] : hlsBundle(`${prefix}/a${suffix}`, true)
+      prefix === 'new' && ['survivor', 'partial Steps', 'playlist only'].includes(mode)
+        ? []
+        : hlsBundle(`${prefix}/a${suffix}`, true)
     const second = hlsBundle(`${prefix}/b${suffix}`, true)
-    const combined = prefix === 'old' ? [...first, ...second] : [...second, ...first]
+    const third = prefix === 'new' && mode === 'growing storage' ? hlsBundle('new/c/a', true) : []
+    const combined = prefix === 'old' ? [...first, ...second] : [...second, ...first, ...third]
+    if (prefix === 'new' && mode === 'playlist only') combined.pop()
     vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
       ok: 'ASSEMBLY_COMPLETED',
-      results: stored ? { combined } : { first, second, combined },
+      results: stored
+        ? { combined }
+        : {
+            first:
+              mode === 'partial Steps' || (mode === 'fewer Steps' && prefix === 'new') ? [] : first,
+            second,
+            combined,
+          },
     })
   }
   let completions = 0
@@ -1099,12 +1127,19 @@ it.each([
   })
   expect(result.hasFailures).toBe(false)
   const root = stored ? outputDir : path.join(outputDir, 'combined')
-  expect(await readdir(root)).toEqual(['clip', 'clip__1'])
+  expect(await readdir(root)).toEqual(
+    mode === 'growing storage' ? ['clip', 'clip__1', 'clip__2'] : ['clip', 'clip__1'],
+  )
   expect(await readFile(path.join(root, 'clip/video/segment.ts'), 'utf8')).toBe(
-    mode === 'survivor' ? 'old/a stream' : `new/a${suffix} stream`,
+    ['survivor', 'partial Steps', 'playlist only'].includes(mode)
+      ? 'old/a stream'
+      : `new/a${suffix} stream`,
   )
   expect(await readFile(path.join(root, 'clip__1/video/segment.ts'), 'utf8')).toBe(
-    `new/b${suffix} stream`,
+    mode === 'playlist only' ? 'old/b stream' : `new/b${suffix} stream`,
+  )
+  expect(await readFile(path.join(root, 'clip__1/master.m3u8'), 'utf8')).toContain(
+    `#new/b${suffix}\n`,
   )
 })
 
