@@ -235,17 +235,31 @@ describe('robot catalog helpers', () => {
       expect(help.examples?.length).toBeGreaterThan(0)
     }
 
-    expect(isKnownRobot('DigitalOceanStoreRobot')).toBe(true)
-    const fromClassName = getRobotHelp({
-      robotName: 'DigitalOceanStoreRobot',
-      detailLevel: 'full',
-    })
-    expect(fromClassName.name).toBe('/digitalocean/store')
-    expect(fromClassName.summary).not.toBe('Robot /digitalocean/store')
-    expect(fromClassName.optionalParams.some((param) => param.name === 'path')).toBe(true)
-    expect(fromClassName.examples?.length).toBeGreaterThan(0)
+    for (const [alias, expectedPath] of [
+      ['DigitalOceanImportRobot', '/digitalocean/import'],
+      ['DigitalOceanImport', '/digitalocean/import'],
+      ['digitalOceanImportRobot', '/digitalocean/import'],
+      ['DigitalOceanStoreRobot', '/digitalocean/store'],
+      ['DigitalOceanStore', '/digitalocean/store'],
+      ['digitalOceanStoreRobot', '/digitalocean/store'],
+    ] as const) {
+      expect(isKnownRobot(alias)).toBe(true)
+      const fromAlias = getRobotHelp({
+        robotName: alias,
+        detailLevel: 'full',
+      })
+      expect(fromAlias.name).toBe(expectedPath)
+      expect(fromAlias.summary).not.toBe(`Robot ${expectedPath}`)
+      expect(
+        [...fromAlias.requiredParams, ...fromAlias.optionalParams].some(
+          (param) => param.name === 'path',
+        ),
+      ).toBe(true)
+      expect(fromAlias.examples?.length).toBeGreaterThan(0)
+    }
 
     expect(isKnownRobot('/digital/ocean/import')).toBe(false)
     expect(isKnownRobot('/digital/ocean/store')).toBe(false)
+    expect(isKnownRobot('digital/ocean/store')).toBe(false)
   })
 })

@@ -478,7 +478,14 @@ const getMetaIndex = (): RobotsMetaIndex => {
 const resolveRobotPath = (robotName: string): string => {
   const named = getMetaIndex().byName.get(robotName)
   if (named) return named.path
-  return robotName.startsWith('/') ? robotName : robotNameToPath(robotName)
+  if (robotName.startsWith('/')) return robotName
+
+  if (!robotName.includes('/')) {
+    const normalized = getSchemaIndex().pathByNormalizedKey.get(normalizeRobotLookupKey(robotName))
+    if (normalized) return normalized
+  }
+
+  return robotNameToPath(robotName)
 }
 
 export const listRobots = (options: RobotListOptions = {}): RobotListResult => {
