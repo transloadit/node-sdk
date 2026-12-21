@@ -1,6 +1,6 @@
 {
   "name": "@transloadit/mcp-server",
-  "version": "0.10.5",
+  "version": "0.10.6",
   "description": "Transloadit MCP server",
   "keywords": [
     "mcp",
@@ -64,7 +64,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "@transloadit/node": "^6.15.2",
+    "@transloadit/node": "^6.16.0",
     "@transloadit/sev-logger": "^0.1.9",
     "@transloadit/zod": "^7.8.0",
     "ajv": "^8.17.1",
