@@ -1,17 +1,19 @@
 'use client'
 
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 
 import type { DocumentPreviewReason } from './document.ts'
 import type { PdfViewerProps } from './pdfReader.tsx'
+import type { PdfPosition } from './pdfScroll.ts'
 import type { PdfDimensions, PdfZoom } from './pdfZoom.ts'
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { getDocument, PDFWorker, TextLayer } from '#pdfjs'
 
 import { openPdfNetwork } from './pdfNetwork.ts'
+import { pdfOffset, pdfResolution, pdfStrip, pdfWindow } from './pdfScroll.ts'
 import { pdfUrl } from './pdfUrl.ts'
 import { fittedPdfScale } from './pdfZoom.ts'
 import { DocumentPreviewError } from './readPreviewContent.ts'
@@ -23,10 +25,16 @@ interface PageProps {
   width: number
   height: number
   zoom: PdfZoom
-  drawing: () => void
+  drawing: () => () => void
   loaded: (page: number, scale: number, original: PdfDimensions) => void
   failed: (reason: DocumentPreviewReason) => void
-  label: string
+  pageLabel?: (number: number) => string
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+  // Detaching a canvas alone can leave its backing store allocated in WebKit.
+  canvas.width = 0
+  canvas.height = 0
 }
 
 function PdfPage({
@@ -39,9 +47,38 @@ function PdfPage({
   loaded,
   drawing,
   failed,
-  label,
-}: PageProps): ReactNode {
+  pageLabel,
+  current = true,
+  measured,
+  scrollRoot,
+}: PageProps & {
+  current?: boolean
+  measured?: (number: number, original: PdfDimensions) => void
+  scrollRoot?: ScrollProps['viewport']
+}): ReactNode {
   const host = useRef<HTMLDivElement>(null)
+  const label = pageLabel?.(number) ?? `PDF page ${number}`
+  const [paint, setPaint] = useState<{ number: number; scale: number; original: PdfDimensions }>()
+  useLayoutEffect(() => {
+    // A buffered page can become current without drawing again.
+    if (current && paint?.number === number && host.current?.firstChild)
+      loaded(number, paint.scale, paint.original)
+  }, [current, paint, number, loaded])
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const root = scrollRoot?.current
+    const element = host.current
+    if (!root || !element) return
+    // At high zoom even the next sheet can be several viewports away.
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+      root,
+      rootMargin: `${Math.ceil(height)}px 0px`,
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [scrollRoot, height])
+  const scrolling = scrollRoot !== undefined
+  const shouldDraw = drawable && (current || near)
   const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1)
   useEffect(() => {
     const density = window.matchMedia(`(resolution: ${pixelRatio}dppx)`)
@@ -59,31 +96,41 @@ function PdfPage({
   const fitHeight = zoom === 'page' ? height : 0
   useEffect(() => {
     const target = host.current
-    if (!target || !drawable || (zoom === 'page' && fitHeight <= 0)) return
+    if (!target || !shouldDraw || (zoom === 'page' && fitHeight <= 0)) return
     let active = true
     let raster: RenderTask | undefined
     let text: TextLayer | undefined
     let page: PDFPageProxy | undefined
+    let canvas: HTMLCanvasElement | undefined
+    const finished = drawing()
+    let complete = false
     async function draw(target: HTMLDivElement): Promise<void> {
       page = await pdf.getPage(number)
-      if (!active) return
+      if (!active) {
+        page.cleanup()
+        return
+      }
       const original = page.getViewport({ scale: 1 })
+      const dimensions = { width: original.width, height: original.height }
+      measured?.(number, dimensions)
       const scale =
         typeof zoom === 'number'
           ? zoom
           : fittedPdfScale(zoom, { width: fitWidth, height: fitHeight }, original)
       const viewport = page.getViewport({ scale })
-      const resolution = Math.min(
+      const resolution = pdfResolution(
+        viewport,
         pixelRatio,
-        Math.sqrt(4_000_000 / (viewport.width * viewport.height)),
-        8192 / Math.max(viewport.width, viewport.height),
+        // Mobile WebKit can expose a touch pointer while reporting zero touch points.
+        navigator.maxTouchPoints > 0 || window.matchMedia('(any-pointer: coarse)').matches,
+        scrolling,
       )
       const sheet = document.createElement('div')
       sheet.className = 'tl-pdf-sheet'
       sheet.style.position = 'relative'
       sheet.style.width = `${viewport.width}px`
       sheet.style.height = `${viewport.height}px`
-      const canvas = document.createElement('canvas')
+      canvas = document.createElement('canvas')
       canvas.width = Math.max(1, Math.floor(viewport.width * resolution))
       canvas.height = Math.max(1, Math.floor(viewport.height * resolution))
       canvas.style.width = '100%'
@@ -102,10 +149,13 @@ function PdfPage({
       await Promise.all([text.render(), raster.promise])
       if (!active) return
       sheet.append(canvas, layer)
+      const previous = target.querySelector('canvas')
+      if (previous) releaseCanvas(previous)
       target.replaceChildren(sheet)
-      loaded(number, viewport.scale, { width: original.width, height: original.height })
+      complete = true
+      finished()
+      setPaint({ number, scale: viewport.scale, original: dimensions })
     }
-    drawing()
     void draw(target).catch(() => {
       if (active) failed('parse')
     })
@@ -114,9 +164,191 @@ function PdfPage({
       raster?.cancel()
       text?.cancel()
       page?.cleanup()
+      if (!complete) finished()
+      // Single-page mode keeps its previous sheet until the replacement is ready.
+      // The scroll window must release its share before a replacement starts.
+      if (canvas && (scrolling || !complete || !host.current)) releaseCanvas(canvas)
+      if (scrolling) target.replaceChildren()
     }
-  }, [pdf, number, drawable, fitWidth, fitHeight, zoom, label, loaded, failed, drawing, pixelRatio])
+  }, [
+    pdf,
+    number,
+    shouldDraw,
+    scrolling,
+    fitWidth,
+    fitHeight,
+    zoom,
+    label,
+    measured,
+    failed,
+    drawing,
+    pixelRatio,
+  ])
   return <div className="tl-pdf-page" ref={host} />
+}
+
+interface ScrollProps {
+  viewport: RefObject<HTMLDivElement | null>
+  onScrollPage: (page: number) => void
+}
+
+function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps): ReactNode {
+  const { pdf, number, width, height, zoom, drawing, failed } = page
+  const [sizes, setSizes] = useState(() => new Map<number, PdfDimensions>())
+  const measured = useCallback((number: number, original: PdfDimensions) => {
+    setSizes((known) => {
+      const estimate = known.get(number) ?? known.get(1)
+      if (estimate?.width === original.width && estimate.height === original.height) return known
+      return new Map(known).set(number, original)
+    })
+  }, [])
+  useEffect(() => {
+    let active = true
+    const finished = drawing()
+    void pdf
+      .getPage(1)
+      .then((first) => {
+        if (!active) return
+        const { width, height } = first.getViewport({ scale: 1 })
+        first.cleanup()
+        measured(1, { width, height })
+        finished()
+        active = false
+      })
+      .catch(() => {
+        if (active) failed('parse')
+      })
+    return () => {
+      if (active) finished()
+      active = false
+    }
+  }, [pdf, drawing, measured, failed])
+
+  const strip = useMemo(() => {
+    const first = sizes.get(1)
+    if (!first || !width || (zoom === 'page' && !height)) return
+    return pdfStrip(pdf.numPages, { width, height }, zoom, first, sizes)
+  }, [pdf, sizes, width, height, zoom])
+  const [range, setRange] = useState({ start: 0, end: 0, shift: 0, page: number })
+  const previous = useRef<PdfPosition>(undefined)
+  const supplied = useRef(number)
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!element || !strip) return
+    const last = previous.current
+    const awaitingHost = last?.native && last.number !== number && supplied.current === number
+    supplied.current = number
+
+    const position = (): void => {
+      const offset = pdfOffset(strip, number, last)
+      const scrollTop = offset.top / strip.scrollScale
+      // A redundant scrollTo interrupts native keyboard scrolling in WebKit.
+      if (
+        Math.abs(element.scrollTop - scrollTop) >= 1 ||
+        Math.abs(element.scrollLeft - offset.left) >= 1
+      ) {
+        element.scrollTo({ left: offset.left, top: scrollTop, behavior: 'instant' })
+      }
+      previous.current = {
+        strip,
+        number,
+        top: element.scrollTop * strip.scrollScale,
+        left: element.scrollLeft,
+        native: last?.native && last.number === number && last.strip.zoom === strip.zoom,
+      }
+    }
+    const update = (): void => {
+      const top = element.scrollTop * strip.scrollScale
+      const left = element.scrollLeft
+      const shift = top - element.scrollTop
+      const { current, start, end } = pdfWindow(strip, { top, left })
+      const before = previous.current
+      // Measurements can change the most visible page without moving the scrollbar.
+      // Keep explicit jumps pinned until the reader actually scrolls.
+      const native = before?.native || before?.top !== top || before.left !== left
+      const page = native ? current : number
+      if (
+        range.start !== start ||
+        range.end !== end ||
+        range.shift !== shift ||
+        range.page !== page
+      )
+        setRange({ start, end, shift, page })
+      previous.current = { strip, number: page, top, left, native }
+      // A second scroll can return to the original page before React commits the first.
+      if (before?.number !== page) onScrollPage(page)
+    }
+    // A controlled host can echo a native change on a later frame. Reconcile a
+    // declined request after a brief grace period, without interrupting an accepted scroll.
+    let restore: ReturnType<typeof setTimeout> | undefined
+    if (awaitingHost) {
+      restore = setTimeout(() => {
+        position()
+        update()
+      }, 200)
+    } else if (strip !== last?.strip || number !== last.number) {
+      position()
+    }
+    update()
+    element.addEventListener('scroll', update, { passive: true })
+    return () => {
+      clearTimeout(restore)
+      element.removeEventListener('scroll', update)
+    }
+  }, [viewport, strip, number, onScrollPage, range])
+
+  useEffect(() => {
+    const element = viewport.current
+    if (!element || !strip || strip.scrollScale === 1) return
+    // The compressed scrollbar covers more than one document pixel per CSS pixel.
+    const keydown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return
+      const down = event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey)
+      const up = event.key === 'PageUp' || (event.key === ' ' && event.shiftKey)
+      if (!down && !up) return
+      event.preventDefault()
+      element.scrollBy({
+        top: ((down ? 1 : -1) * element.clientHeight * 0.9) / strip.scrollScale,
+        behavior: 'instant',
+      })
+    }
+    element.addEventListener('keydown', keydown)
+    return () => element.removeEventListener('keydown', keydown)
+  }, [viewport, strip])
+
+  if (!strip) return null
+  return (
+    <div
+      className="tl-pdf-strip"
+      style={{
+        position: 'relative',
+        width: strip.width,
+        height: strip.trackHeight,
+        overflow: 'clip',
+      }}
+    >
+      {strip.sheets.slice(range.start, range.end).map((sheet) => (
+        <div
+          key={sheet.number}
+          style={{
+            position: 'absolute',
+            top: sheet.top - range.shift,
+            left: sheet.left,
+            width: sheet.width,
+            height: sheet.height,
+          }}
+        >
+          <PdfPage
+            {...page}
+            number={sheet.number}
+            current={sheet.number === number}
+            measured={measured}
+            scrollRoot={viewport}
+          />
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export interface PdfSessionProps
@@ -124,7 +356,9 @@ export interface PdfSessionProps
       PdfViewerProps,
       'src' | 'filename' | 'workerSrc' | 'assetBaseUrl' | 'renew' | 'expiresAt' | 'timeoutMs'
     >,
-    Omit<PageProps, 'pdf' | 'failed'> {
+    Omit<PageProps, 'pdf' | 'failed'>,
+    ScrollProps {
+  scrolling: boolean
   allowSameOrigin: boolean
   renewFirst?: 'expired' | 'forbidden'
   fail: (reason: DocumentPreviewReason) => void
@@ -146,6 +380,9 @@ export function PdfSession({
   fail,
   opened,
   progress,
+  viewport,
+  scrolling,
+  onScrollPage,
   ...page
 }: PdfSessionProps): ReactNode {
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
@@ -211,7 +448,7 @@ export function PdfSession({
       })
       controller.signal.throwIfAborted()
       callbacks.current.progress()
-      task = getDocument({
+      const options = {
         ...network,
         worker,
         rangeChunkSize: 64 * 1024,
@@ -222,10 +459,13 @@ export function PdfSession({
         standardFontDataUrl: new URL('standard_fonts/', assets).href,
         wasmUrl: new URL('wasm/', assets).href,
         useWorkerFetch: true,
+        // Keep eval disabled for builds that expose this option. PDF.js 6 omits it.
+        isEvalSupported: false,
         useWasm: false,
         disableWorkerRendering: true,
         canvasMaxAreaInBytes: 16_000_000,
-      })
+      }
+      task = getDocument(options)
       const document = await task.promise
       if (!controller.signal.aborted) {
         initialized = true
@@ -254,5 +494,10 @@ export function PdfSession({
       if (!initialized) release()
     }
   }, [settings, allowSameOrigin, opened, fail])
-  return pdf ? <PdfPage {...page} pdf={pdf} failed={fail} /> : null
+  if (!pdf) return null
+  return scrolling ? (
+    <PdfScroll {...page} pdf={pdf} failed={fail} viewport={viewport} onScrollPage={onScrollPage} />
+  ) : (
+    <PdfPage {...page} pdf={pdf} failed={fail} />
+  )
 }
