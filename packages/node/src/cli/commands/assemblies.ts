@@ -948,7 +948,87 @@ const resultSourceSchema = assemblyStatusResultSchema.pick({
   original_path: true,
 })
 
-function groupDirectoryResults(allFiles: NormalizedAssemblyResultFile[]): DirectoryResultGroup[] {
+function isRootPlaylist({ relativePath }: DirectoryResultFile): boolean {
+  return relativePath != null && path.dirname(relativePath) === '.' && /\.m3u8$/i.test(relativePath)
+}
+
+function storedBundleRoot({ file, relativePath }: DirectoryResultFile): string | null {
+  if (relativePath == null || !URL.canParse(file.url)) return null
+  const { origin, pathname } = new URL(file.url)
+  // Only a URL preserving the entire advertised path identifies a storage directory.
+  const suffix = `/${relativePath.split(path.sep).map(encodeURIComponent).join('/')}`
+  return pathname.endsWith(suffix) ? origin + pathname.slice(0, -suffix.length) : null
+}
+
+function splitMergedBundles(
+  files: DirectoryResultFile[],
+  stepName: string,
+  steps: Map<string, DirectoryResultFile[]>,
+  reservedPaths: DownloadPathReservations,
+): Map<string | null, DirectoryResultFile[]> {
+  function hasDuplicatePaths(group: DirectoryResultFile[]): boolean {
+    const names = new Set<string>()
+    for (const { relativePath } of group) {
+      if (relativePath != null) names.add(downloadPathKey(relativePath, reservedPaths))
+    }
+    return names.size !== group.length
+  }
+  if (!hasDuplicatePaths(files)) return new Map([[null, files]])
+
+  const duplicate = new Error('Assembly results have duplicate relative paths')
+  if (files.filter(isRootPlaylist).length < 2) throw duplicate
+
+  // /file/filter preserves result IDs. If the producing Steps are also returned, their
+  // memberships distinguish bundles even when temporary download URLs are opaque.
+  const stepsById = new Map<string, string | null>()
+  for (const [name, results] of steps) {
+    if (name === stepName || !results.some(isRootPlaylist)) continue
+    for (const { file, relativePath } of results) {
+      const { id } = file.file
+      if (relativePath == null || typeof id !== 'string' || !id) continue
+      stepsById.set(id, stepsById.has(id) ? null : name)
+    }
+  }
+
+  const seenIds = new Set<string>()
+  const origins = files.map((result) => {
+    const { id } = result.file.file
+    let step: string | null | undefined
+    if (typeof id === 'string' && id) {
+      if (seenIds.has(id)) throw duplicate
+      seenIds.add(id)
+      step = stepsById.get(id)
+    }
+    return { result, step, root: storedBundleRoot(result) }
+  })
+  // Use only complete evidence. If both are available, the memberships must agree.
+  const useSteps = origins.every(({ step }) => step != null)
+  const useRoots = origins.every(({ root }) => root != null)
+  if (!useSteps && !useRoots) throw duplicate
+  const bundles = new Map<string, DirectoryResultFile[]>()
+  for (const { result, step, root } of origins) {
+    const origin = JSON.stringify([useSteps && step, useRoots && root])
+    const bundle = bundles.get(origin) ?? []
+    bundle.push(result)
+    bundles.set(origin, bundle)
+  }
+  // Never isolate an orphaned segment or playlist to make a duplicate path disappear.
+  for (const bundle of bundles.values()) {
+    if (
+      bundle.length < 2 ||
+      bundle.filter(isRootPlaylist).length !== 1 ||
+      hasDuplicatePaths(bundle)
+    ) {
+      throw duplicate
+    }
+  }
+  return bundles
+}
+
+function groupDirectoryResults(
+  allFiles: NormalizedAssemblyResultFile[],
+  reservedPaths: DownloadPathReservations,
+): DirectoryResultGroup[] {
   const steps = new Map<string, DirectoryResultFile[]>()
   for (const file of allFiles) {
     const files = steps.get(file.stepName) ?? []
@@ -990,17 +1070,21 @@ function groupDirectoryResults(allFiles: NormalizedAssemblyResultFile[]): Direct
       for (const linked of [true, false]) {
         const groupFiles = files.filter(({ relativePath }) => (relativePath != null) === linked)
         if (groupFiles.length === 0) continue
-        groups.push({
-          directoryName:
-            sources.size > 1
-              ? sanitizeResultName(path.parse(name ?? stepName).name, stepName)
-              : null,
-          files: groupFiles,
-          // Upload IDs change between watch runs. Paths and names keep source ownership stable
-          // even when results arrive in a different order.
-          ownerKey: JSON.stringify([identity, occurrence, linked]),
-          stepName,
-        })
+        const bundles = linked
+          ? splitMergedBundles(groupFiles, stepName, steps, reservedPaths)
+          : new Map([[null, groupFiles]])
+        for (const [origin, bundle] of bundles) {
+          groups.push({
+            directoryName:
+              sources.size > 1 || bundles.size > 1
+                ? sanitizeResultName(path.parse(name ?? stepName).name, stepName)
+                : null,
+            files: bundle,
+            // Upload IDs change between watch runs. Keep each origin's folder across reordering.
+            ownerKey: JSON.stringify([identity, occurrence, linked, origin]),
+            stepName,
+          })
+        }
       }
     }
   }
@@ -1027,7 +1111,8 @@ async function buildDirectoryDownloadTargets({
   await prepareDownloadDirectory(outputRoot, baseDir, reservedPaths)
 
   const targets: AssemblyDownloadTarget[] = []
-  for (const { directoryName, files, ownerKey, stepName } of groupDirectoryResults(allFiles)) {
+  const groups = groupDirectoryResults(allFiles, reservedPaths)
+  for (const { directoryName, files, ownerKey, stepName } of groups) {
     const safeStepName = sanitizeResultName(stepName)
     let targetDir = groupByStep ? path.join(baseDir, safeStepName) : baseDir
     if (directoryName != null) targetDir = path.join(targetDir, directoryName)
@@ -1038,16 +1123,6 @@ async function buildDirectoryDownloadTargets({
     const names = files.map(
       ({ file, relativePath }) => relativePath ?? sanitizeResultName(file.name),
     )
-    if (
-      linked &&
-      new Set(names.map((name) => downloadPathKey(path.join(targetDir, name), reservedPaths)))
-        .size !== names.length
-    ) {
-      // Merged Steps can hide distinct bundles sharing one upload (#619). Reject ambiguous
-      // linked paths rather than guessing bundle boundaries and overwriting their contents.
-      throw new Error('Assembly results have duplicate relative paths')
-    }
-
     for (const name of names) {
       await assertNoOutputSymlinks(outputRoot, path.join(targetDir, name))
     }

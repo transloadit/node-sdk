@@ -467,9 +467,13 @@ it.each([
   'opaque URLs',
   'partial paths',
   'duplicate segment',
+  'orphan playlist',
+  'repeated result ID',
 ])('rejects ambiguous merged HLS results with %s', async (reason) => {
   const a = hlsBundle('a', reason !== 'opaque URLs')
-  const b = hlsBundle('b', reason === 'duplicate segment')
+  const b = hlsBundle('b', reason !== 'opaque URLs' && reason !== 'partial paths')
+  if (reason === 'orphan playlist') b.pop()
+  if (reason === 'repeated result ID') b[1].id = a[1].id
   const combined = [...a, ...b]
   if (reason === 'duplicate segment') combined.push(b[1])
   const { inputPath, outputDir, run } = await fixture({ combined })
@@ -480,6 +484,22 @@ it.each([
     expect.stringContaining('duplicate relative paths'),
   )
   expect(await readdir(outputDir)).toEqual([])
+})
+
+it('rejects conflicting HLS bundle membership across returned Steps and storage paths', async () => {
+  const a = hlsBundle('a', true)
+  const b = hlsBundle('b', true)
+  const { inputPath, run } = await fixture({
+    first: [a[0], b[1]],
+    second: [b[0], a[1]],
+    combined: [...a, ...b],
+  })
+
+  expect(await run(['-i', inputPath])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.stringContaining('duplicate relative paths'),
+  )
 })
 
 it('fails promptly when a file blocks the parent of grouped HLS source folders', async () => {
