@@ -938,6 +938,7 @@ interface DirectoryResultGroup {
   directoryName: string | null
   files: DirectoryResultFile[]
   ownerKey: string | null
+  separateDirectory?: boolean
   stepName: string
 }
 
@@ -955,9 +956,18 @@ function isRootPlaylist({ relativePath }: DirectoryResultFile): boolean {
 function storedBundleRoot({ file, relativePath }: DirectoryResultFile): string | null {
   if (relativePath == null || !URL.canParse(file.url)) return null
   const { origin, pathname } = new URL(file.url)
-  // Only a URL preserving the entire advertised path identifies a storage directory.
-  const suffix = `/${relativePath.split(path.sep).map(encodeURIComponent).join('/')}`
-  return pathname.endsWith(suffix) ? origin + pathname.slice(0, -suffix.length) : null
+  // Match the entire advertised suffix without interpreting an encoded slash as a separator.
+  const parts = pathname.split('/')
+  try {
+    for (const name of relativePath.split(path.sep).reverse()) {
+      const part = parts.pop()
+      if (part == null || decodeURIComponent(part) !== name) return null
+    }
+  } catch (error) {
+    if (error instanceof URIError) return null
+    throw error
+  }
+  return origin + parts.join('/')
 }
 
 function splitMergedBundles(
@@ -1001,13 +1011,22 @@ function splitMergedBundles(
     }
     return { result, step, root: storedBundleRoot(result) }
   })
-  // Use only complete evidence. If both are available, the memberships must agree.
+  // Step names survive watch updates even when the storage prefix contains the Assembly ID.
   const useSteps = origins.every(({ step }) => step != null)
-  const useRoots = origins.every(({ root }) => root != null)
-  if (!useSteps && !useRoots) throw duplicate
+  const rootsByStep = new Map<string, string>()
+  const stepsByRoot = new Map<string, string>()
   const bundles = new Map<string, DirectoryResultFile[]>()
   for (const { result, step, root } of origins) {
-    const origin = JSON.stringify([useSteps && step, useRoots && root])
+    // An opaque URL elsewhere must not hide a conflict between known memberships.
+    if (step != null && root != null) {
+      if ((rootsByStep.get(step) ?? root) !== root || (stepsByRoot.get(root) ?? step) !== step) {
+        throw duplicate
+      }
+      rootsByStep.set(step, root)
+      stepsByRoot.set(root, step)
+    }
+    const origin = useSteps ? step : root
+    if (origin == null) throw duplicate
     const bundle = bundles.get(origin) ?? []
     bundle.push(result)
     bundles.set(origin, bundle)
@@ -1082,6 +1101,7 @@ function groupDirectoryResults(
             files: bundle,
             // Upload IDs change between watch runs. Keep each origin's folder across reordering.
             ownerKey: JSON.stringify([identity, occurrence, linked, origin]),
+            separateDirectory: bundles.size > 1,
             stepName,
           })
         }
@@ -1112,7 +1132,7 @@ async function buildDirectoryDownloadTargets({
 
   const targets: AssemblyDownloadTarget[] = []
   const groups = groupDirectoryResults(allFiles, reservedPaths)
-  for (const { directoryName, files, ownerKey, stepName } of groups) {
+  for (const { directoryName, files, ownerKey, separateDirectory, stepName } of groups) {
     const safeStepName = sanitizeResultName(stepName)
     let targetDir = groupByStep ? path.join(baseDir, safeStepName) : baseDir
     if (directoryName != null) targetDir = path.join(targetDir, directoryName)
@@ -1139,7 +1159,7 @@ async function buildDirectoryDownloadTargets({
         initialValue: initialDir,
         isTaken: async (candidate) => {
           if (
-            candidate !== initialDir &&
+            (separateDirectory || candidate !== initialDir) &&
             (await isDownloadPathTaken(candidate, reservedPaths, groupOwner))
           )
             return true
@@ -1156,7 +1176,7 @@ async function buildDirectoryDownloadTargets({
           return collides
         },
         reserve: (candidate) => {
-          if (candidate !== initialDir)
+          if (separateDirectory || candidate !== initialDir)
             reserveDownloadPath(candidate, groupOwner, reservedPaths, true)
           for (const name of names) {
             reserveDownloadPath(path.join(candidate, name), groupOwner, reservedPaths)
