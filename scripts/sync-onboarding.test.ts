@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -39,6 +39,10 @@ vi.mock('@/lib/receiptStore', async () => {
 vi.mock('@/app/components/Uploader', async () => {
   return await import('../examples/onboarding/nextjs/app/components/Uploader.tsx')
 })
+
+vi.mock('@/app/components/Uploader.module.css', () => ({
+  default: {},
+}))
 
 const execFileAsync = promisify(execFile)
 const scriptDir = dirname(fileURLToPath(import.meta.url))
@@ -430,7 +434,258 @@ describe('examples/onboarding/nextjs/', () => {
     expect(uploaderHtml).toContain('<input type="file" accept="image/*"')
 
     const pageHtml = renderToStaticMarkup(createElement(Page))
-    expect(pageHtml).toContain('<h1>Upload an image</h1>')
+    expect(pageHtml).toContain('Upload an image')
     expect(pageHtml).toContain('<input type="file" accept="image/*"')
+
+    const { Uploader: UppyUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyUploader.tsx'
+    )
+    const uppyHtml = renderToStaticMarkup(createElement(UppyUploader))
+    expect(uppyHtml).toContain('<div')
+
+    const { Uploader: VideoUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/VideoUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(VideoUploader))).toContain(
+      '<input type="file" accept="video/*"',
+    )
+
+    const { Uploader: UppyVideoUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyVideoUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(UppyVideoUploader))).toContain('<div')
+
+    const { Uploader: UppyDocumentUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyDocumentUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(UppyDocumentUploader))).toContain('<div')
+
+    const { Uploader: UppyAudioUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyAudioUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(UppyAudioUploader))).toContain('<div')
+
+    const { Uploader: UppyBgRemoveUploader } = await import(
+      '../examples/onboarding/nextjs/app/components/UppyBgRemoveUploader.tsx'
+    )
+    expect(renderToStaticMarkup(createElement(UppyBgRemoveUploader))).toContain('<div')
   })
+
+  it('executes video, document, audio, and bgremove routes directly and type-checks all nine guides', async () => {
+    const { Transloadit } = await import('@transloadit/node')
+    const { ONBOARDING_GUIDES } = await import('@transloadit/node/onboarding')
+    const { uploadAndStoreVideo } = await import('../examples/onboarding/server-video.ts')
+    const { POST: postVideoOptions } = await import(
+      '../examples/onboarding/nextjs/app/api/transloadit/video-assembly-options/route.ts'
+    )
+    const { POST: postDocumentOptions } = await import(
+      '../examples/onboarding/nextjs/app/api/transloadit/document-assembly-options/route.ts'
+    )
+    const { POST: postAudioOptions } = await import(
+      '../examples/onboarding/nextjs/app/api/transloadit/audio-assembly-options/route.ts'
+    )
+    const { POST: postBgRemoveOptions } = await import(
+      '../examples/onboarding/nextjs/app/api/transloadit/bgremove-assembly-options/route.ts'
+    )
+
+    vi.stubEnv('TRANSLOADIT_KEY', 'test-key')
+    vi.stubEnv('TRANSLOADIT_SECRET', 'test-secret')
+    vi.stubEnv('TRANSLOADIT_WORKSPACE', 'demo-workspace')
+
+    const sampleVideoAsset = {
+      ...sampleUserAAsset,
+      path: 'uploads/clip-123.mp4',
+      mime: 'video/mp4',
+    }
+    const createAssemblySpy = vi
+      .spyOn(Transloadit.prototype, 'createAssembly')
+      .mockResolvedValue({ assembly_id: 'assembly_video_1' })
+    const getStoredResultsSpy = vi
+      .spyOn(Transloadit.prototype, 'getStoredAssemblyResults')
+      .mockResolvedValue([
+        {
+          assembly_id: 'assembly_video_1',
+          step: 'stored',
+          result_id: 'result_video_1',
+          asset: sampleVideoAsset,
+        },
+      ])
+    const getUrlSpy = vi
+      .spyOn(Transloadit.prototype, 'getStoredAssetUrl')
+      .mockReturnValue('https://demo-workspace.tlcdn.com/clip-123.mp4?sig=test')
+
+    const videoResult = await uploadAndStoreVideo('./clip.mp4')
+    expect(videoResult.asset).toEqual(sampleVideoAsset)
+    expect(videoResult.url).toBe('https://demo-workspace.tlcdn.com/clip-123.mp4?sig=test')
+    expect(createAssemblySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        waitForCompletion: true,
+        params: {
+          steps: {
+            encoded: {
+              robot: '/video/encode',
+              use: ':original',
+              preset: 'web/mp4/720p',
+              result: true,
+            },
+            stored: {
+              robot: '/transloadit/store',
+              use: 'encoded',
+              path: 'uploads/${file.id}.mp4',
+              conflict_strategy: 'rename',
+              result: true,
+            },
+          },
+        },
+      }),
+    )
+    expect(getStoredResultsSpy).toHaveBeenCalledWith({
+      assemblyId: 'assembly_video_1',
+      workspace: 'demo-workspace',
+    })
+    expect(getUrlSpy).toHaveBeenCalledWith(sampleVideoAsset)
+
+    mockState.getSessionUserIdOverride = () => null
+    const unauthResp = postVideoOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', {
+        method: 'POST',
+      }),
+    )
+    expect(unauthResp.status).toBe(401)
+
+    mockState.getSessionUserIdOverride = () => 'user-video'
+    const authResp = postVideoOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', {
+        method: 'POST',
+      }),
+    )
+    expect(authResp.status).toBe(200)
+    const payload = (await authResp.json()) as { params: string; signature: string }
+    expect(payload.signature).toMatch(/^sha384:/)
+    const parsed = JSON.parse(payload.params) as {
+      steps: {
+        encoded: { robot: string; preset: string; use: string; result: boolean }
+        stored: { robot: string; use: string; path: string; conflict_strategy: string }
+      }
+    }
+    expect(parsed.steps.encoded).toEqual({
+      robot: '/video/encode',
+      use: ':original',
+      preset: 'web/mp4/720p',
+      result: true,
+    })
+    expect(parsed.steps.stored).toMatchObject({
+      robot: '/transloadit/store',
+      use: 'encoded',
+      path: 'uploads/user-video/${file.id}.mp4',
+      conflict_strategy: 'rename',
+    })
+
+    const docResp = postDocumentOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', { method: 'POST' }),
+    )
+    expect(docResp.status).toBe(200)
+    const docPayload = JSON.parse(((await docResp.json()) as { params: string }).params) as {
+      steps: Record<string, Record<string, unknown>>
+    }
+    expect(docPayload.steps.thumbs).toMatchObject({
+      robot: '/document/thumbs',
+      format: 'png',
+      page_range: '1-6',
+    })
+    expect(docPayload.steps.stored).toMatchObject({
+      robot: '/transloadit/store',
+      use: 'thumbs',
+      path: 'uploads/user-video/${file.id}.png',
+    })
+
+    const audioResp = postAudioOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', { method: 'POST' }),
+    )
+    expect(audioResp.status).toBe(200)
+    const audioPayload = JSON.parse(((await audioResp.json()) as { params: string }).params) as {
+      steps: Record<string, Record<string, unknown>>
+    }
+    expect(audioPayload.steps.encoded).toMatchObject({ robot: '/audio/encode', preset: 'mp3' })
+    expect(audioPayload.steps.waveform).toMatchObject({
+      robot: '/audio/waveform',
+      use: 'encoded',
+      format: 'image',
+    })
+    expect(audioPayload.steps.stored).toMatchObject({
+      robot: '/transloadit/store',
+      use: ['encoded', 'waveform'],
+      path: 'uploads/user-video/${file.id}.${file.ext}',
+    })
+
+    const bgResp = postBgRemoveOptions(
+      new Request('https://app.example.test/api/transloadit/assembly-options', { method: 'POST' }),
+    )
+    expect(bgResp.status).toBe(200)
+    const bgPayload = JSON.parse(((await bgResp.json()) as { params: string }).params) as {
+      steps: Record<string, Record<string, unknown>>
+    }
+    expect(bgPayload.steps.cutout).toMatchObject({ robot: '/image/bgremove', format: 'png' })
+    expect(bgPayload.steps.stored).toMatchObject({
+      robot: '/transloadit/store',
+      use: 'cutout',
+      path: 'uploads/user-video/${file.id}.png',
+    })
+
+    const tscBin = resolve(repoRoot, 'node_modules/typescript/bin/tsc')
+    const tempBase = resolve(repoRoot, 'examples/onboarding')
+    const tempDir = await mkdtemp(resolve(tempBase, '.tmp-guide-check-'))
+
+    try {
+      for (const guide of ONBOARDING_GUIDES) {
+        const guideDir = resolve(tempDir, guide.id)
+        await mkdir(guideDir, { recursive: true })
+        await writeFile(
+          resolve(guideDir, 'css.d.ts'),
+          "declare module '*.module.css' {\n  const classes: Readonly<Record<string, string>>\n  export default classes\n}\ndeclare module '*.css' {}\n",
+          'utf8',
+        )
+        await writeFile(
+          resolve(guideDir, 'tsconfig.json'),
+          JSON.stringify(
+            {
+              compilerOptions: {
+                target: 'ES2022',
+                module: 'ESNext',
+                moduleResolution: 'Bundler',
+                lib: ['DOM', 'DOM.Iterable', 'ES2022'],
+                jsx: 'react-jsx',
+                strict: true,
+                noEmit: true,
+                skipLibCheck: true,
+                erasableSyntaxOnly: true,
+                types: ['node'],
+                paths: {
+                  '@/*': ['./*'],
+                },
+              },
+              include: ['./**/*.ts', './**/*.tsx'],
+            },
+            null,
+            2,
+          ),
+          'utf8',
+        )
+
+        for (const file of guide.files) {
+          const target = resolve(guideDir, file.path)
+          await mkdir(dirname(target), { recursive: true })
+          await writeFile(target, `${file.content}\n`, 'utf8')
+        }
+
+        await execFileAsync(
+          process.execPath,
+          [tscBin, '--noEmit', '-p', resolve(guideDir, 'tsconfig.json')],
+          { cwd: repoRoot },
+        )
+      }
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  }, 120_000)
 })

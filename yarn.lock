@@ -2185,6 +2185,32 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@uppy/dashboard@npm:^6.0.1":
+  version: 6.0.4
+  resolution: "@uppy/dashboard@npm:6.0.4"
+  dependencies:
+    "@transloadit/prettier-bytes": "npm:^2.0.0"
+    "@uppy/thumbnail-generator": "npm:^6.0.3"
+    classnames: "npm:^2.5.1"
+    lodash: "npm:^4.18.1"
+    nanoid: "npm:^6.0.2"
+    preact: "npm:^10.29.2"
+    shallow-equal: "npm:^3.1.0"
+  peerDependencies:
+    "@uppy/core": ^6.4.0
+  checksum: 10c0/e0d60e9f4df29e91720c3e8ad4b35a8a00ff8fed47b7976768a648d0d82542949eae32db0aee9f6f288ed167a79171d5f77db01e17cc315822a95ee16a93c92f
+  languageName: node
+  linkType: hard
+
+"@uppy/thumbnail-generator@npm:^6.0.3":
+  version: 6.0.3
+  resolution: "@uppy/thumbnail-generator@npm:6.0.3"
+  peerDependencies:
+    "@uppy/core": ^6.4.0
+  checksum: 10c0/d308d9796b440b39ecc07b1c53f515a8d9e24848f827ff46157c8a740acbb3538abf9764b1e395d87a4b6d354ee5594ffb41859717fcea122cc561976a882ab0
+  languageName: node
+  linkType: hard
+
 "@uppy/transloadit@npm:^6.1.1":
   version: 6.1.1
   resolution: "@uppy/transloadit@npm:6.1.1"
@@ -7139,6 +7165,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"shallow-equal@npm:^3.1.0":
+  version: 3.1.0
+  resolution: "shallow-equal@npm:3.1.0"
+  checksum: 10c0/57079f8741a86b25229b58b86df5d503414aca324e486ec7ddb2423db65914c80c8282149ef66a6803092847dc0d840da8fc338ea5027bbf4fc877f944df9bf6
+  languageName: node
+  linkType: hard
+
 "sharp@npm:0.35.4, sharp@npm:^0.35.4":
   version: 0.35.4
   resolution: "sharp@npm:0.35.4"
@@ -7693,6 +7726,7 @@ __metadata:
     "@changesets/parse": "npm:^0.4.3"
     "@types/node": "npm:^25.8.0"
     "@uppy/core": "npm:^6.4.0"
+    "@uppy/dashboard": "npm:^6.0.1"
     "@uppy/transloadit": "npm:^6.1.1"
     "@vitest/coverage-v8": "npm:^4.1.6"
     execa: "npm:^9.6.1"
