@@ -257,6 +257,7 @@ describe('Mocked API tests', () => {
       expect.objectContaining<ApiError>({
         name: 'ApiError',
         code: 'INVALID_FILE_META_DATA',
+        statusCode: 400,
         rawMessage: 'Invalid file metadata',
         reason: 'Some reason',
         message: 'API error (HTTP 400) INVALID_FILE_META_DATA: Invalid file metadata',

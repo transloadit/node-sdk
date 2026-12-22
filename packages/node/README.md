@@ -1773,6 +1773,33 @@ Mutations need `dam:write`. `moveStoredAsset()` returns the canonical record fro
 (checksums may be omitted), with the same identity and version. It never implements a move as
 S3 copy/delete. A native folder move also keeps its descendants' identities.
 
+### Hosted document links
+
+**Alpha, not yet available.** Both methods require a server-side Auth Key with
+`dam_document_shares:write`. Embedding is off by default. A Workspace owner or admin must first
+allow your page’s HTTPS origin in the Workspace embed settings.
+
+```ts
+const { asset_id, version_id } = storedAsset
+const { share_id, url } = await client.createDocumentShare({ asset_id, version_id })
+const share = { asset_id, version_id, share_id }
+
+// Embed the reader in an authorized page. Save only the three IDs for revocation.
+const embed = `<iframe title="Course handout" src="${url}" referrerpolicy="no-referrer"></iframe>`
+
+// Later, on the server
+await client.revokeDocumentShare(share)
+```
+
+The URL is a **bearer secret** returned only once. Keep it out of logs, traces and caches.
+Readers receive the document bytes even when the download button is hidden (the default).
+Set `expires_at` to a future Unix timestamp in milliseconds to limit access.
+
+If the creation response is lost, the link may exist and its URL cannot be recovered. Check
+active shares in the Console and revoke the unwanted link before creating a replacement. If you
+cannot identify it, leave the links in place until you can. Both methods retry only after HTTP 429
+and ignore `gotRetry` so retry callbacks never receive a private response.
+
 ### Original media, playback and downloads
 
 `getStoredAssetUrl()` signs **exact original bytes**, not an image preview or a video transcode.
@@ -2315,8 +2342,11 @@ const url = client.getSignedSmartCDNUrl({
 
 ### Errors
 
-Any errors originating from Node.js will be passed on and we use [GOT](https://github.com/sindresorhus/got) v11 for HTTP requests. [Errors from `got`](https://github.com/sindresorhus/got/tree/v11.8.6?tab=readme-ov-file#errors) will also be passed on, _except_ the `got.HTTPError` which will be replaced with a `transloadit.ApiError`, which will have its `cause` property set to the instance of the original `got.HTTPError`. `transloadit.ApiError` has these properties:
+The SDK passes through Node.js and [got](https://github.com/sindresorhus/got) errors and wraps
+`got.HTTPError` in `ApiError`. Its `cause` normally holds the original HTTP error. Document share
+requests omit the underlying error and the API’s free-form text to protect the private link.
 
+- `statusCode` (`number | undefined`) - The HTTP status when the server returned an HTTP error.
 - `code` (`string`) - [The Transloadit API error code](https://transloadit.com/docs/api/response-codes/#error-codes).
 - `rawMessage` (`string`) - A textual representation of the Transloadit API error.
 - `reason` (`string | undefined`) - Additional information when the API supplies a string reason.

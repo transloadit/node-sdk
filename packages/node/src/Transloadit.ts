@@ -22,6 +22,12 @@ import type {
   AssemblyStatus,
 } from './alphalib/types/assemblyStatus.ts'
 import type {
+  CreateDocumentShareOptions,
+  DocumentShareCreated,
+  DocumentShareRevoked,
+  RevokeDocumentShareOptions,
+} from './alphalib/types/damDocumentShare.ts'
+import type {
   GetStoredAssetOptions,
   ListStoredAssetsOptions,
   MoveStoredAssetOptions,
@@ -89,7 +95,7 @@ import { compileAssemblyInstructionsFromPrompt } from '@transloadit/utils'
 import { getSignedSmartCdnUrl, signParamsSync } from '@transloadit/utils/node'
 import debug from 'debug'
 import FormData from 'form-data'
-import got, { HTTPError, RequestError } from 'got'
+import got, { Options as GotOptions, HTTPError, ParseError, RequestError } from 'got'
 import intoStream from 'into-stream'
 import { isReadableStream, isStream } from 'is-stream'
 import pMap from 'p-map'
@@ -98,7 +104,15 @@ import { z } from 'zod'
 import packageJson from '../package.json' with { type: 'json' }
 import { ApiError } from './ApiError.ts'
 import { isRecord } from './alphalib/object.ts'
+import { tryCatch } from './alphalib/tryCatch.ts'
 import { assemblyIndexSchema, assemblyStatusSchema } from './alphalib/types/assemblyStatus.ts'
+import {
+  damDocumentShareCreatedResponseSchema,
+  damDocumentShareCreateRequestSchema,
+  damDocumentShareRevokedResponseSchema,
+  damDocumentShareRevokeRequestSchema,
+  documentSharesPath,
+} from './alphalib/types/damDocumentShare.ts'
 import {
   damAssetFoundResponseSchema,
   damAssetGetOptionsSchema,
@@ -134,6 +148,12 @@ export type {
 } from '@transloadit/utils'
 
 export type { AssemblyStatus } from './alphalib/types/assemblyStatus.ts'
+export type {
+  CreateDocumentShareOptions,
+  DocumentShareCreated,
+  DocumentShareRevoked,
+  RevokeDocumentShareOptions,
+} from './alphalib/types/damDocumentShare.ts'
 export type {
   GetStoredAssetOptions,
   ListStoredAssetsOptions,
@@ -208,6 +228,11 @@ export { ApiError, InconsistentResponseError }
 
 const log = debug('transloadit')
 const logWarn = debug('transloadit:warn')
+
+// Parse the original object before splitting off the signal so getters such as expires_at survive.
+const requestSignal = { signal: z.instanceof(AbortSignal).optional() }
+const createDocumentShareOptionsSchema = damDocumentShareCreateRequestSchema.extend(requestSignal)
+const revokeDocumentShareOptionsSchema = damDocumentShareRevokeRequestSchema.extend(requestSignal)
 
 export interface UploadProgress {
   uploadedBytes?: number | undefined
@@ -423,7 +448,35 @@ function getAssemblyIdFromUrl(assemblyUrl: string): string {
   return match[1] ?? ''
 }
 
-function checkResult<T>(result: T | { error: string }): asserts result is T {
+// The original got error retains the headers and body. Only keep the HTTP status and
+// machine codes shorter than the 43-character bearer token.
+function redactedApiError(body: unknown, statusCode?: number): ApiError {
+  const code = isRecord(body) ? body.error : undefined
+  const safe =
+    typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,41}$/u.test(code) ? { error: code } : {}
+  return new ApiError({ body: safe, statusCode })
+}
+
+function redactedRequestError(error: RequestError): Error {
+  if (error instanceof ParseError) {
+    // JSON parse errors can quote a snippet of the one-time URL.
+    return new InconsistentResponseError('Could not read the private API response.')
+  }
+  // Keep got's error class and code. Its request, options and even a parser error's raw
+  // packet can contain secrets. Replace the original stack, which includes the old message.
+  Object.assign(error, {
+    message: 'The private API request failed.',
+    cause: undefined,
+    input: undefined,
+    options: new GotOptions(),
+    request: undefined,
+    response: undefined,
+  })
+  Error.captureStackTrace(error, redactedRequestError)
+  return error
+}
+
+function checkResult<T>(result: T | { error: string }, redact = false): asserts result is T {
   // In case server returned a successful HTTP status code, but an `error` in the JSON object
   // This happens sometimes, for example when createAssembly with an invalid file (IMPORT_FILE_ERROR)
   if (
@@ -432,6 +485,7 @@ function checkResult<T>(result: T | { error: string }): asserts result is T {
     'error' in result &&
     typeof result.error === 'string'
   ) {
+    if (redact) throw redactedApiError(result)
     throw new ApiError({ body: result }) // in this case there is no `cause` because we don't have an HTTPError
   }
 }
@@ -733,6 +787,66 @@ export class Transloadit {
         'The response did not match the requested Storage reference',
       )
     return { asset_id: receipt.asset_id, deleted_at: receipt.deleted_at }
+  }
+
+  /**
+   * Creates a private link to an exact stored version. The URL is returned only once.
+   * @experimental Document sharing is in alpha and requires `dam_document_shares:write`.
+   */
+  async createDocumentShare(
+    options: CreateDocumentShareOptions & { signal?: AbortSignal },
+  ): Promise<DocumentShareCreated> {
+    const { signal, ...params } = createDocumentShareOptionsSchema.parse(options)
+    const result = await this.#documentShare('post', params, signal)
+    // Zod issues can quote the offending value. Never attach them to a share error.
+    const parsed = damDocumentShareCreatedResponseSchema.safeParse(result)
+    if (
+      !parsed.success ||
+      parsed.data.asset_id !== params.asset_id ||
+      parsed.data.version_id !== params.version_id ||
+      parsed.data.expires_at !== params.expires_at ||
+      parsed.data.allow_download !== params.allow_download
+    ) {
+      throw new InconsistentResponseError(
+        'Could not confirm document share creation. Check active shares before trying again.',
+      )
+    }
+    return parsed.data
+  }
+
+  /**
+   * Revokes a link by its asset, version and share IDs. Repeating the request is safe.
+   * @experimental Document sharing is in alpha and requires `dam_document_shares:write`.
+   */
+  async revokeDocumentShare(
+    options: RevokeDocumentShareOptions & { signal?: AbortSignal },
+  ): Promise<DocumentShareRevoked> {
+    const { signal, ...params } = revokeDocumentShareOptionsSchema.parse(options)
+    const result = await this.#documentShare('delete', params, signal)
+    const parsed = damDocumentShareRevokedResponseSchema.safeParse(result)
+    if (!parsed.success)
+      throw new InconsistentResponseError('Could not confirm document share revocation.')
+    return parsed.data
+  }
+
+  async #documentShare(
+    method: 'post' | 'delete',
+    params: CreateDocumentShareOptions | RevokeDocumentShareOptions,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    if (!this._authKey || !this._authSecret || this._authToken) {
+      throw new Error('Document shares require authKey and authSecret without a bearer token.')
+    }
+    const result = await this._remoteJson<unknown, OptionalAuthParams & typeof params>({
+      urlSuffix: documentSharesPath,
+      method,
+      params,
+      signEndpoint: true,
+      privateResponse: true,
+      signal,
+    })
+    checkResult(result, true)
+    return result
   }
 
   /**
@@ -1768,6 +1882,8 @@ export class Transloadit {
     params?: TParams
     /** Sign the request's method and path into `params.auth`, as Storage requests require. */
     signEndpoint?: boolean
+    /** Require a direct response, keep its contents private and only retry on HTTP 429. */
+    privateResponse?: boolean
     fields?: Fields
     headers?: Headers
     signal?: AbortSignal
@@ -1780,6 +1896,7 @@ export class Transloadit {
       method = 'get',
       params: paramsInput = {},
       signEndpoint = false,
+      privateResponse = false,
       fields,
       headers,
       signal,
@@ -1821,8 +1938,10 @@ export class Transloadit {
       }
 
       const requestOpts: OptionsOfJSONResponseBody = {
-        followRedirect: this.#followRedirects,
-        retry: this._gotRetry,
+        followRedirect: !privateResponse && this.#followRedirects,
+        // A lost creation response can mean a successful write. Even on DELETE, got retry
+        // hooks would see the private response and cannot replay a consumed form stream.
+        retry: privateResponse ? { limit: 0 } : this._gotRetry,
         body: form,
         timeout,
         headers: {
@@ -1840,6 +1959,9 @@ export class Transloadit {
       try {
         const request = got[method]<TRet>(url, requestOpts)
         const { body, statusCode } = await request
+        if (privateResponse && statusCode >= 300) {
+          throw new InconsistentResponseError('Unexpected redirect for a private API request.')
+        }
         // redirect_url responses can contain a valid Assembly, but an empty redirect cannot
         // fulfill an API request. Keep its Location unfollowed without reporting empty success.
         if (
@@ -1858,7 +1980,7 @@ export class Transloadit {
 
         if (err instanceof HTTPError) {
           const { statusCode, body } = err.response
-          logWarn('HTTP error', statusCode, body)
+          logWarn('HTTP error', statusCode, privateResponse ? '[redacted]' : body)
 
           // check whether we should retry
           // https://transloadit.com/blog/2012/04/introducing-rate-limiting/
@@ -1884,7 +2006,8 @@ export class Transloadit {
           const shouldRetry =
             retryCount < this._maxRetries && // 413 taken from https://transloadit.com/blog/2012/04/introducing-rate-limiting/
             // todo can 413 be removed?
-            ((statusCode === 413 &&
+            ((!privateResponse &&
+              statusCode === 413 &&
               body &&
               typeof body === 'object' &&
               body.error === 'RATE_LIMIT_REACHED') ||
@@ -1896,16 +2019,18 @@ export class Transloadit {
               `Rate limit reached, retrying request in approximately ${retryDelaySec} seconds.`,
             )
             const retryInMs = 1000 * (retryDelaySec * (1 + 0.1 * Math.random()))
-            await delay(retryInMs)
-            // Retry
+            const [delayError] = await tryCatch(delay(retryInMs, undefined, { signal }))
+            // Let got report its usual abort or timeout error before dispatching the next attempt.
+            if (delayError && !signal?.aborted) throw delayError
           } else {
+            if (privateResponse) throw redactedApiError(body, statusCode)
             throw new ApiError({
               cause: err,
               body: err.response?.body as TransloaditErrorResponseBody | undefined,
             }) // todo don't assert type
           }
         } else {
-          throw err
+          throw privateResponse ? redactedRequestError(err) : err
         }
       }
     }
