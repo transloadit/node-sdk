@@ -206,7 +206,6 @@ test.each([
   { expires_at: Date.now() + 60_000 },
   { allow_download: true },
   { allow_download: 'false' },
-  { token },
 ])('refuses malformed or mismatched creation responses (%#)', async (override) => {
   nock(endpoint)
     .post(path)
@@ -219,12 +218,21 @@ test.each([
 test.each([
   { ok: 'WRONG' },
   { message: '' },
-  { url },
 ])('validates revocation responses (%#)', async (override) => {
   nock(endpoint)
     .delete(path)
     .reply(200, { ...revoked, ...override })
   await expect(client.revokeDocumentShare(target)).rejects.toBeInstanceOf(InconsistentResponseError)
+})
+
+test('drops response fields this version does not know instead of losing the one-time URL', async () => {
+  nock(endpoint)
+    .post(path)
+    .reply(200, { ...created, added_later: true })
+    .delete(path)
+    .reply(200, { ...revoked, added_later: true })
+  await expect(client.createDocumentShare(version)).resolves.toStrictEqual(created)
+  await expect(client.revokeDocumentShare(target)).resolves.toStrictEqual(revoked)
 })
 
 test.each([

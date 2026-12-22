@@ -43,6 +43,8 @@ export const damDocumentShareCreateRequestSchema = z
 export const damDocumentShareRevokeRequestSchema = z.object(target).strict()
 
 const message = z.string().min(1)
+// Responses drop unknown fields. Rejecting a field that API2 adds later would leave a live link
+// whose one-time URL the caller never receives.
 // The signed handler builds this exact reader URL. Only expose links safe to embed.
 const readerUrl = /^https:\/\/[a-z0-9-]{1,63}\.tlcdn\.com\/d\/[A-Za-z0-9_-]{43}\/$/u
 export const damDocumentShareCreatedResponseSchema = z
@@ -59,14 +61,12 @@ export const damDocumentShareCreatedResponseSchema = z
     expires_at: expiry,
     allow_download: z.boolean(),
   })
-  .strict()
 
 export const damDocumentShareRevokedResponseSchema = z
   .object({
     ok: z.literal('DOCUMENT_SHARE_REVOKED'),
     message,
   })
-  .strict()
 
 export type CreateDocumentShareOptions = z.input<typeof damDocumentShareCreateRequestSchema>
 export type RevokeDocumentShareOptions = z.input<typeof damDocumentShareRevokeRequestSchema>
