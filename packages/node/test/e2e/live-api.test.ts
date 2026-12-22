@@ -161,7 +161,10 @@ if (canRunLive) {
     const warning = `Skipping live tests that need a public URL: cloudflared tunnel unavailable (${message})`
     console.warn(warning)
     if (process.env.GITHUB_STEP_SUMMARY) {
-      await appendFile(process.env.GITHUB_STEP_SUMMARY, `⚠️ ${warning}\n`)
+      // The summary is a courtesy, so failing to write it must not stop the remaining tests.
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, `⚠️ ${warning}\n`).catch((err) => {
+        console.warn('Could not write the job summary', err)
+      })
     }
   }
 }
