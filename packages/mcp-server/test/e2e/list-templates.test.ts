@@ -9,7 +9,7 @@ const authKey = process.env.TRANSLOADIT_KEY
 const authSecret = process.env.TRANSLOADIT_SECRET
 const endpoint = process.env.TRANSLOADIT_ENDPOINT
 
-const shouldRun = authKey != null && authSecret != null
+const shouldRun = !!authKey?.trim() && !!authSecret?.trim()
 const maybeDescribe = shouldRun ? describe : describe.skip
 
 maybeDescribe('mcp-server list templates', { timeout: 60000 }, () => {

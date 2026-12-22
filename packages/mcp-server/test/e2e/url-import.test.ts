@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createMcpClient, isRecord, parseToolPayload } from './mcp-client.ts'
 
-const shouldRun = process.env.TRANSLOADIT_KEY != null && process.env.TRANSLOADIT_SECRET != null
+const shouldRun = !!process.env.TRANSLOADIT_KEY?.trim() && !!process.env.TRANSLOADIT_SECRET?.trim()
 const maybeDescribe = shouldRun ? describe : describe.skip
 
 const prepareImage = 'builtin/prepare-image@0.0.1'
