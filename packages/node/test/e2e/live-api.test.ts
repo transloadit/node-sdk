@@ -11,7 +11,7 @@ import type { TestServer } from '../testserver.ts'
 
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { appendFile, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'node:querystring'
@@ -131,7 +131,7 @@ const genericOptions = {
 const handlers = new Map()
 
 let testServer: TestServer | undefined
-let canRunLive = hasLiveCredentials() && hasCloudflared
+const canRunLive = hasLiveCredentials() && hasCloudflared
 
 if (canRunLive) {
   try {
@@ -156,13 +156,18 @@ if (canRunLive) {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    // Avoid failing CI when Cloudflare's "quick tunnel" endpoint is flaky.
-    console.warn(`Skipping live API e2e: cloudflared tunnel unavailable (${message})`)
-    canRunLive = false
+    // Avoid failing CI when Cloudflare's "quick tunnel" endpoint is flaky. Only the tests that need
+    // API2 to reach this process depend on it, so the rest of the suite still runs.
+    const warning = `Skipping live tests that need a public URL: cloudflared tunnel unavailable (${message})`
+    console.warn(warning)
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, `⚠️ ${warning}\n`)
+    }
   }
 }
 
 const describeLive = canRunLive ? describe : describe.skip
+const itWithTunnel = testServer ? it : it.skip
 
 afterAll(async () => {
   await testServer?.close()
@@ -444,7 +449,7 @@ describeLive('API integration', { timeout: 60000, retry: 1 }, () => {
   })
 
   describe('assembly cancelation', () => {
-    it('should stop the assembly from reaching completion', async () => {
+    itWithTunnel('should stop the assembly from reaching completion', async () => {
       const client = createClient()
 
       // We need to ensure that the assembly doesn't complete before it can be
@@ -661,7 +666,7 @@ describeLive('API integration', { timeout: 60000, retry: 1 }, () => {
       }
     }
 
-    it('should send a notification upon assembly completion', async () => {
+    itWithTunnel('should send a notification upon assembly completion', async () => {
       await new Promise<void>((resolve, reject) => {
         const onNotification: OnNotification = ({ path }) => {
           try {
@@ -675,7 +680,7 @@ describeLive('API integration', { timeout: 60000, retry: 1 }, () => {
       })
     })
 
-    it('should replay the notification when requested', async () => {
+    itWithTunnel('should replay the notification when requested', async () => {
       let secondNotification = false
 
       await new Promise<void>((resolve, reject) => {
