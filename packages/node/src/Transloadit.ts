@@ -341,6 +341,7 @@ export interface AwaitAssemblyCompletionOptions {
   /**
    * Optional assembly URL to poll instead of the configured client endpoint.
    * Useful when resuming an Assembly created on a different host/region.
+   * Must be an Assembly at the Transloadit API or at the configured `endpoint`.
    */
   assemblyUrl?: string
   /**
@@ -415,12 +416,99 @@ function getHrTimeMs(): number {
   return Number(process.hrtime.bigint() / 1000000n)
 }
 
-function getAssemblyIdFromUrl(assemblyUrl: string): string {
-  const match = assemblyUrl.match(/\/assemblies\/([^/?#]+)/)
-  if (!match) {
-    throw new Error(`Invalid assembly URL: ${assemblyUrl}`)
+// `%2e` counts as a dot, also after decoding further along.
+const dotSegmentPattern = /^(?:\.|%2e){1,2}$/i
+
+/** Encodes a caller value as exactly one path segment. */
+function encodePathSegment(value: string | undefined, name: string): string {
+  assert.ok(value, `${name} is required`)
+  // Dot segments get normalized away.
+  assert.ok(!dotSegmentPattern.test(value), `${name} must not be a "." or ".." path segment`)
+  // RFC 3986 allows these in a segment, and the API matches some paths before decoding them.
+  return encodeURIComponent(value).replace(/%(?:24|26|2B|2C|3A|3B|3D|40)/g, decodeURIComponent)
+}
+
+/** Encodes a Template ID; the API matches Builtin Templates on a literal `builtin/` prefix. */
+function encodeTemplatePath(templateId: string): string {
+  if (!/^builtin\//.test(templateId)) return encodePathSegment(templateId, 'templateId')
+  return `builtin/${encodePathSegment(templateId.slice('builtin/'.length), 'Builtin Template name')}`
+}
+
+interface AssemblyLocation {
+  /** The Assembly ID as it appears in the path. */
+  segment: string
+  url: string
+}
+
+const transloaditAssemblyUrlPattern =
+  /^https?:\/\/api2(?:[-.]([a-z0-9-]+))?\.transloadit\.com\/assemblies\/([a-z0-9]{32})$/
+const pathSegmentPattern = /^(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+$/
+
+/**
+ * Locates an Assembly at the Transloadit API or the configured endpoint. The URL to request is
+ * built from the checked parts, because requests to it carry the client's credentials.
+ */
+function parseAssemblyUrl(value: unknown, endpoint: string): AssemblyLocation | undefined {
+  if (typeof value !== 'string') return undefined
+
+  const [, instance, id] = transloaditAssemblyUrlPattern.exec(value) ?? []
+  if (id) {
+    // The API's certificate covers `api2-<name>`, not `api2.<name>`.
+    const host = `api2${instance ? `-${instance}` : ''}.transloadit.com`
+    return { segment: id, url: `https://${host}/assemblies/${id}` }
   }
-  return match[1] ?? ''
+
+  if (/^https?:\/\/[^/]*@/i.test(value)) return undefined
+  const { origin, pathname } = new URL(endpoint)
+  const base = `${origin}${pathname.replace(/\/$/, '')}`
+  // API responses can name a normalized form of the endpoint, for example without a default port.
+  const prefix = [endpoint, base]
+    .map((start) => `${start}/assemblies/`)
+    .find((start) => value.startsWith(start))
+  if (!prefix) return undefined
+  const segment = value.slice(prefix.length)
+  if (!pathSegmentPattern.test(segment) || dotSegmentPattern.test(segment)) return undefined
+  return { segment, url: `${base}/assemblies/${segment}` }
+}
+
+function requireAssemblyUrl(value: unknown, endpoint: string): AssemblyLocation {
+  const location = parseAssemblyUrl(value, endpoint)
+  // Leave the URL out of the message: it can contain credentials.
+  if (!location) {
+    throw new Error(
+      'Invalid Assembly URL: expected /assemblies/{id} at the Transloadit API or at the configured endpoint',
+    )
+  }
+  return location
+}
+
+/** The URL a response names for the requested Assembly, or the one that worked if not allowed. */
+function getResponseAssemblyUrl(
+  assembly: AssemblyStatus,
+  requested: AssemblyLocation,
+  endpoint: string,
+): string {
+  const named = assembly.assembly_ssl_url ?? assembly.assembly_url
+  const segment = named?.match(/\/assemblies\/([^/?#]+)/)?.[1]
+  if (segment !== undefined && segment !== requested.segment) {
+    throw new InconsistentResponseError(
+      'The response named another Assembly than the requested one',
+    )
+  }
+  return parseAssemblyUrl(named, endpoint)?.url ?? requested.url
+}
+
+/** Keeps signed Assembly requests at the checked host, instead of wherever a redirect points. */
+function refuseRedirectOffHost(requestUrl: string): BeforeRedirectHook {
+  let from: URL | undefined
+  return ({ url }) => {
+    from ??= new URL(requestUrl)
+    const to = new URL(url ?? '', from)
+    if (to.host !== from.host || (from.protocol === 'https:' && to.protocol !== 'https:')) {
+      throw new Error('The Assembly URL redirected to another host, port or protocol')
+    }
+    from = to
+  }
 }
 
 function checkResult<T>(result: T | { error: string }): asserts result is T {
@@ -637,7 +725,7 @@ export class Transloadit {
     const id = damIdSchema.parse(assetId)
     const params = damAssetGetOptionsSchema.parse(options)
     const result = await this._remoteJson<unknown, OptionalAuthParams & GetStoredAssetOptions>({
-      urlSuffix: `/dam/assets/${id}`,
+      urlSuffix: `/dam/assets/${encodePathSegment(id, 'assetId')}`,
       method: 'get',
       signEndpoint: true,
       params,
@@ -691,7 +779,7 @@ export class Transloadit {
       throw new TypeError('Provide filename or destination_folder_id for a Storage move')
     }
     const result = await this._remoteJson<unknown, OptionalAuthParams & MoveStoredAssetOptions>({
-      urlSuffix: `/dam/assets/${id}`,
+      urlSuffix: `/dam/assets/${encodePathSegment(id, 'assetId')}`,
       method: 'patch',
       signEndpoint: true,
       params,
@@ -715,7 +803,7 @@ export class Transloadit {
   ): Promise<{ asset_id: string; deleted_at: string }> {
     const id = damIdSchema.parse(assetId)
     const result = await this._remoteJson<unknown, OptionalAuthParams>({
-      urlSuffix: `/dam/assets/${id}`,
+      urlSuffix: `/dam/assets/${encodePathSegment(id, 'assetId')}`,
       method: 'delete',
       signEndpoint: true,
       signal: options.signal,
@@ -770,7 +858,6 @@ export class Transloadit {
     } else {
       effectiveAssemblyId = randomUUID().replace(/-/g, '')
     }
-    const urlSuffix = `/assemblies/${effectiveAssemblyId}`
     const uploadAbort = new AbortController()
     const signal = uploadAbort.signal
     // This private signal coordinates every concurrent upload and its queue.
@@ -808,6 +895,7 @@ export class Transloadit {
 
     // We want to be able to return the promise immediately with custom data
     const promise = (async () => {
+      const urlSuffix = `/assemblies/${encodePathSegment(effectiveAssemblyId, 'assemblyId')}`
       this._lastUsedAssemblyUrl = `${this._endpoint}${urlSuffix}`
 
       await pMap(
@@ -1058,12 +1146,12 @@ export class Transloadit {
 
     const startTimeMs = getHrTimeMs()
 
-    getAssemblyIdFromUrl(assemblyUrl)
+    const requested = requireAssemblyUrl(assemblyUrl, this._endpoint)
     const assembly: AssemblyStatusWithUploadUrls = await this._fetchAssemblyStatus({
-      url: assemblyUrl,
+      url: requested.url,
       signal,
     })
-    const statusUrl = assembly.assembly_ssl_url ?? assembly.assembly_url ?? assemblyUrl
+    const statusUrl = getResponseAssemblyUrl(assembly, requested, this._endpoint)
 
     const finishedKeys = new Set<string>()
     for (const upload of assembly.uploads ?? []) {
@@ -1188,12 +1276,14 @@ export class Transloadit {
     }: AwaitAssemblyCompletionOptions = {},
   ): Promise<AssemblyStatus> {
     assert.ok(assemblyId)
+    const url =
+      assemblyUrl == null ? undefined : requireAssemblyUrl(assemblyUrl, this._endpoint).url
 
     let lastResult: AssemblyStatus | undefined
 
     const fetchAssemblyStatus = (): Promise<AssemblyStatus> => {
-      return assemblyUrl
-        ? this._fetchAssemblyStatus({ url: assemblyUrl, signal })
+      return url
+        ? this._fetchAssemblyStatus({ url, signal })
         : this.getAssembly(assemblyId, { signal })
     }
 
@@ -1279,8 +1369,10 @@ export class Transloadit {
   async cancelAssembly(assemblyId: string): Promise<AssemblyStatus> {
     const assembly = await this.getAssembly(assemblyId)
     checkAssemblyUrls(assembly)
+    const segment = encodePathSegment(assemblyId, 'assemblyId')
+    const requested = { segment, url: `${this._endpoint}/assemblies/${segment}` }
     const rawResult = await this._remoteJson<Record<string, unknown>, OptionalAuthParams>({
-      url: assembly.assembly_ssl_url,
+      url: getResponseAssemblyUrl(assembly, requested, this._endpoint),
       isTrustedUrl: true,
       method: 'delete',
     })
@@ -1309,7 +1401,7 @@ export class Transloadit {
     params: ReplayAssemblyParams = {},
   ): Promise<ReplayAssemblyResponse> {
     const result: ReplayAssemblyResponse = await this._remoteJson({
-      urlSuffix: `/assemblies/${assemblyId}/replay`,
+      urlSuffix: `/assemblies/${encodePathSegment(assemblyId, 'assemblyId')}/replay`,
       method: 'post',
       ...(Object.keys(params).length > 0 && { params }),
     })
@@ -1329,7 +1421,7 @@ export class Transloadit {
     params: ReplayAssemblyNotificationParams = {},
   ): Promise<ReplayAssemblyNotificationResponse> {
     return await this._remoteJson({
-      urlSuffix: `/assembly_notifications/${assemblyId}/replay`,
+      urlSuffix: `/assembly_notifications/${encodePathSegment(assemblyId, 'assemblyId')}/replay`,
       method: 'post',
       ...(Object.keys(params).length > 0 && { params }),
     })
@@ -1409,7 +1501,7 @@ export class Transloadit {
   }): Promise<AssemblyStatus> {
     const rawResult = await this._remoteJson<Record<string, unknown>, OptionalAuthParams>({
       url,
-      urlSuffix: url ? undefined : `/assemblies/${assemblyId}`,
+      urlSuffix: url ? undefined : `/assemblies/${encodePathSegment(assemblyId, 'assemblyId')}`,
       isTrustedUrl: Boolean(url),
       signal,
     })
@@ -1455,7 +1547,7 @@ export class Transloadit {
     params: CreateTemplateCredentialParams,
   ): Promise<TemplateCredentialResponse> {
     return await this._remoteJson({
-      urlSuffix: `/template_credentials/${credentialId}`,
+      urlSuffix: `/template_credentials/${encodePathSegment(credentialId, 'credentialId')}`,
       method: 'put',
       params: params || {},
     })
@@ -1469,7 +1561,7 @@ export class Transloadit {
    */
   async deleteTemplateCredential(credentialId: string): Promise<BaseResponse> {
     return await this._remoteJson({
-      urlSuffix: `/template_credentials/${credentialId}`,
+      urlSuffix: `/template_credentials/${encodePathSegment(credentialId, 'credentialId')}`,
       method: 'delete',
     })
   }
@@ -1482,7 +1574,7 @@ export class Transloadit {
    */
   async getTemplateCredential(credentialId: string): Promise<TemplateCredentialResponse> {
     return await this._remoteJson({
-      urlSuffix: `/template_credentials/${credentialId}`,
+      urlSuffix: `/template_credentials/${encodePathSegment(credentialId, 'credentialId')}`,
       method: 'get',
     })
   }
@@ -1532,7 +1624,7 @@ export class Transloadit {
    */
   async editTemplate(templateId: string, params: EditTemplateParams): Promise<TemplateResponse> {
     return await this._remoteJson({
-      urlSuffix: `/templates/${templateId}`,
+      urlSuffix: `/templates/${encodeTemplatePath(templateId)}`,
       method: 'put',
       params: params || {},
     })
@@ -1546,7 +1638,7 @@ export class Transloadit {
    */
   async deleteTemplate(templateId: string): Promise<BaseResponse> {
     return await this._remoteJson({
-      urlSuffix: `/templates/${templateId}`,
+      urlSuffix: `/templates/${encodeTemplatePath(templateId)}`,
       method: 'delete',
     })
   }
@@ -1573,7 +1665,7 @@ export class Transloadit {
    */
   async getTemplate(templateId: string): Promise<TemplateResponse> {
     return await this._remoteJson({
-      urlSuffix: `/templates/${templateId}`,
+      urlSuffix: `/templates/${encodeTemplatePath(templateId)}`,
       method: 'get',
     })
   }
@@ -1649,9 +1741,8 @@ export class Transloadit {
    * @see https://transloadit.com/docs/api/bill-date-get/
    */
   async getBill(month: string): Promise<BillResponse> {
-    assert.ok(month, 'month is required')
     return await this._remoteJson({
-      urlSuffix: `/bill/${month}`,
+      urlSuffix: `/bill/${encodePathSegment(month, 'month')}`,
       method: 'get',
     })
   }
@@ -1832,7 +1923,12 @@ export class Transloadit {
           ...this.#extraHeaders,
           ...headers,
         },
-        hooks: { beforeRedirect: this.#dropExtraHeadersOffOrigin(url) },
+        hooks: {
+          beforeRedirect: [
+            ...(urlInput ? [refuseRedirectOffHost(url)] : []),
+            ...this.#dropExtraHeadersOffOrigin(url),
+          ],
+        },
         responseType: 'json',
         signal,
       }

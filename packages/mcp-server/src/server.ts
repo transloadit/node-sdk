@@ -940,6 +940,19 @@ const builtinTemplatePrefix = 'builtin/'
 
 const isBuiltinTemplateId = (value: string): boolean => value.startsWith(builtinTemplatePrefix)
 
+/** Template IDs a tool call may name: a Workspace Template or a Builtin with optional version. */
+const callerTemplateIdSchema = z
+  .string()
+  .regex(/^(?:[a-z0-9-]+|builtin\/[a-z0-9-]+(?:@(?!\.{1,2}$)[a-z0-9.-]+)?)$/)
+
+const buildTemplateNotFound = (templateId: string, path: string): CallToolResult =>
+  buildToolError('mcp_template_not_found', `Template not found: ${templateId}`, {
+    path,
+    hint: isBuiltinTemplateId(templateId)
+      ? 'Builtin template not found. Call transloadit_list_templates with include_builtin: "exclusively-latest" to discover builtins.'
+      : 'Template not found. Call transloadit_list_templates to discover available templates.',
+  })
+
 const getHttpStatusCode = (error: unknown): number | undefined => {
   if (error instanceof ApiError) {
     const status = (error.cause as unknown as { response?: { statusCode?: unknown } } | undefined)
@@ -1750,8 +1763,17 @@ export const createTransloaditMcpServer = (
 
         let analysis = analyzeSteps(isRecord(params.steps) ? params.steps : {})
 
-        if (params.template_id) {
+        if (params.template_id != null) {
           templatePathHint = templatePathHint ?? 'instructions.template_id'
+          const callerTemplateId: unknown = params.template_id
+          if (!callerTemplateIdSchema.safeParse(callerTemplateId).success) {
+            return buildTemplateNotFound(
+              typeof callerTemplateId === 'string'
+                ? callerTemplateId
+                : JSON.stringify(callerTemplateId),
+              templatePathHint,
+            )
+          }
           let template: Awaited<ReturnType<typeof client.getTemplate>>
           try {
             const lookup = await settleWithin(
@@ -1766,14 +1788,7 @@ export const createTransloaditMcpServer = (
               getHttpStatusCode(error) === 404
 
             if (isTemplateNotFound) {
-              const templateId = params.template_id
-              const hint = isBuiltinTemplateId(templateId)
-                ? 'Builtin template not found. Call transloadit_list_templates with include_builtin: "exclusively-latest" to discover builtins.'
-                : 'Template not found. Call transloadit_list_templates to discover available templates.'
-              return buildToolError('mcp_template_not_found', `Template not found: ${templateId}`, {
-                path: templatePathHint,
-                hint,
-              })
+              return buildTemplateNotFound(params.template_id, templatePathHint)
             }
             throw error
           }
