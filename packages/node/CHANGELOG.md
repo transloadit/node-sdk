@@ -1,5 +1,12 @@
 # @transloadit/node
 
+## 6.16.1
+
+### Patch Changes
+
+- 7634c47: Robot help now shows readable parameter types, such as `number | string (expression)`, instead of `[object Object]` and Zod class names. `listRobots()` returns the published names `/digitalocean/import` and `/digitalocean/store`, and their help includes the summary and examples. The earlier `/digital/ocean/*` spellings still resolve.
+- 392b45a: The Node SDK now requires at least `form-data` 4.0.6 for multipart uploads. The MCP server now requires at least `@modelcontextprotocol/sdk` 1.32.0.
+
 ## 6.16.0
 
 ### Minor Changes
