@@ -1875,6 +1875,10 @@ same input mapping. Resume relies on matching `fieldname`, `filename`, and `size
 names stable and pass the same files. Only path-based inputs resume; Buffer/string/stream uploads
 start a new tus upload automatically.
 
+The `assemblyUrl` must point to an Assembly at the Transloadit API (`api2.transloadit.com` or one of
+its `api2-<name>` instances) or at the `endpoint` you configured. Other URLs are refused before any
+request is sent.
+
 You can pass the same upload and progress options as `createAssembly` (such as `chunkSize`,
 `uploadConcurrency`, `uploadBehavior`, `waitForCompletion`, `timeout`, `onUploadProgress`, and
 `onAssemblyProgress`).
@@ -2170,6 +2174,7 @@ This function will continously poll the specified Assembly `assemblyId` and reso
 - `onAssemblyProgress` - A progress function called on each poll. See `createAssembly`
 - `timeout` - How many milliseconds until polling times out (default: no timeout)
 - `interval` - Poll interval in milliseconds (default `1000`)
+- `assemblyUrl` - Poll this Assembly URL instead of the one at the configured `endpoint`. Only URLs at the Transloadit API or at that `endpoint` are accepted.
 - `signal` - An `AbortSignal` to cancel polling. When aborted, the promise rejects with an `AbortError`.
 - `onPoll` - A callback invoked at the start of each poll iteration. Return `false` to stop polling early and resolve with the last known status. Useful for implementing custom cancellation logic (e.g., superseding assemblies in watch mode).
 
