@@ -1,3 +1,4 @@
+import type { AssemblyStatusResult } from '../../../src/alphalib/types/assemblyStatus.ts'
 import type { AssemblyResultEntryLike } from '../../../src/cli/resultFiles.ts'
 
 import { EventEmitter, once } from 'node:events'
@@ -406,6 +407,155 @@ it.each([
   expect(await readFile(path.join(outputDir, secondDir, 'video', 'segment.ts'), 'utf8')).toBe(
     'second stream',
   )
+})
+
+function hlsBundle(
+  label: string,
+  stored: boolean,
+  playlistName = 'master.m3u8',
+  segmentName = 'segment.ts',
+): AssemblyStatusResult[] {
+  const source = { original_id: 'upload', original_name: 'clip.mp4' }
+  const master = stored ? `/${label}/${playlistName}` : `/${label}-master`
+  const segment = stored ? `/${label}/video/${segmentName}` : `/${label}-segment`
+  nock('https://downloads.test')
+    .persist()
+    .get(master)
+    .reply(200, `#EXTM3U\n#${label}\nvideo/${segmentName}\n`)
+    .get(segment)
+    .optionally()
+    .reply(200, `${label} stream`)
+  const playlist = {
+    ...source,
+    id: `${label}-1`,
+    name: playlistName,
+    url: `https://downloads.test${master}`,
+    meta: { relative_path: '' },
+  }
+  const stream = {
+    ...source,
+    id: `${label}-2`,
+    name: segmentName,
+    url: `https://downloads.test${segment}`,
+    meta: { relative_path: 'video' },
+  }
+  return [playlist, stream]
+}
+
+it.each([
+  'stored paths',
+  'result IDs',
+  'result IDs across uploads',
+  'repeated merged Steps',
+  'mixed origins',
+  'partial filter',
+])('separates merged HLS bundles sharing one upload by %s', async (origin) => {
+  const stored = !origin.startsWith('result IDs')
+  const a = hlsBundle('a', stored && origin !== 'mixed origins')
+  const b = hlsBundle('b', stored)
+  if (origin === 'partial filter') {
+    const url = 'https://downloads.test/a/video/variant.m3u8'
+    nock('https://downloads.test')
+      .persist()
+      .get('/a/video/variant.m3u8')
+      .reply(200, '#EXTM3U\nsegment.ts\n')
+    a.push({ ...a[1], name: 'variant.m3u8', id: 'a-3', url })
+  }
+  const other =
+    origin === 'result IDs across uploads'
+      ? hlsBundle('other', false).map((file) => ({ ...file, original_id: 'other' }))
+      : []
+  const { inputPath, outputDir, run } = await fixture({
+    ...(stored ? {} : { first: [...a, ...other], second: b }),
+    ...(origin === 'repeated merged Steps' ? { copy: [...a, ...b] } : {}),
+    ...(origin === 'mixed origins' ? { first: a } : {}),
+    ...(origin === 'partial filter' ? { first: a, playlists: [a[0], a[2]] } : {}),
+    combined: [a[0], b[0], b[1], ...a.slice(1)],
+  })
+
+  expect(await run(['-i', inputPath])).toBe(0)
+  const root = origin === 'stored paths' ? outputDir : path.join(outputDir, 'combined')
+  expect(await readdir(root)).toEqual(['clip', 'clip__1'])
+  for (const [dir, label] of [
+    ['clip', 'a'],
+    ['clip__1', 'b'],
+  ]) {
+    const folder = path.join(root, dir)
+    const playlist = await readFile(path.join(folder, 'master.m3u8'), 'utf8')
+    const [, marker, reference] = playlist.split('\n')
+    expect(marker).toBe(`#${label}`)
+    expect(await readFile(path.join(folder, reference), 'utf8')).toBe(`${label} stream`)
+  }
+})
+
+it.each([
+  'opaque URLs',
+  'partial paths',
+  'duplicate segment',
+  'orphan playlist',
+  'repeated result ID',
+])('rejects ambiguous merged HLS results with %s', async (reason) => {
+  const a = hlsBundle('a', reason !== 'opaque URLs')
+  const b = hlsBundle('b', reason !== 'opaque URLs' && reason !== 'partial paths')
+  if (reason === 'orphan playlist') b.pop()
+  if (reason === 'repeated result ID') b[1].id = a[1].id
+  const combined = [...a, ...b]
+  if (reason === 'duplicate segment') combined.push({ ...b[1], id: 'b-3' })
+  const { inputPath, outputDir, run } = await fixture({ combined })
+
+  expect(await run(['-i', inputPath])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.stringContaining('duplicate relative paths'),
+  )
+  expect(await readdir(outputDir)).toEqual([])
+})
+
+it.each([
+  'stored',
+  'opaque',
+  'repeated',
+])('rejects conflicting HLS bundle membership (%s)', async (mode) => {
+  const a = hlsBundle('a', true)
+  const b = hlsBundle('b', true)
+  const c = hlsBundle('c', mode !== 'opaque')
+  const first = [a[0], b[1]]
+  const second = [b[0], a[1]]
+  const { inputPath, run } = await fixture({
+    first,
+    second,
+    ...(mode === 'repeated' ? { copyA: first, copyB: second } : {}),
+    third: c,
+    combined: [...a, ...b, ...c],
+  })
+
+  expect(await run(['-i', inputPath])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.stringContaining('duplicate relative paths'),
+  )
+})
+
+it.each([
+  { name: 'extra.m3u8', upload: 'upload' },
+  { name: 'extra+mix.m3u8', upload: 'upload' },
+  { name: 'extra.m3u8', upload: 'other' },
+])('reserves a separate folder for a merged HLS bundle with distinct filenames ($name, $upload)', async ({
+  name,
+  upload,
+}) => {
+  const third = hlsBundle('c', true, name, 'other.ts')
+  const { inputPath, outputDir, run } = await fixture({
+    combined: [
+      ...hlsBundle('a', true),
+      ...hlsBundle('b', true),
+      ...third.map((file) => ({ ...file, original_id: upload })),
+    ],
+  })
+
+  expect(await run(['-i', inputPath])).toBe(0)
+  expect(await readdir(outputDir)).toEqual(['clip', 'clip__1', 'clip__2'])
+  expect(await readFile(path.join(outputDir, 'clip__2', name), 'utf8')).toContain('video/other.ts')
 })
 
 it('fails promptly when a file blocks the parent of grouped HLS source folders', async () => {
@@ -935,6 +1085,63 @@ async function watchedPlaylist() {
   const video = path.join(outputDir, 'video')
   return { close, errors, master, outputDir, run, update, video, watcher }
 }
+
+it.each([
+  'Steps',
+  'storage',
+  'nested storage',
+  'growing storage',
+  'partial Steps',
+  'fewer Steps',
+  'playlist only',
+  'survivor',
+])('keeps merged HLS folders across watch updates with new storage prefixes (%s)', async (mode) => {
+  const { close, outputDir, run, update } = await watchedPlaylist()
+  const stored = mode.endsWith('storage') || mode === 'playlist only'
+  const suffix = mode === 'nested storage' ? '/hls' : ''
+  for (const prefix of ['old', 'new']) {
+    const first =
+      prefix === 'new' && ['survivor', 'partial Steps', 'playlist only'].includes(mode)
+        ? []
+        : hlsBundle(`${prefix}/a${suffix}`, true)
+    const second = hlsBundle(`${prefix}/b${suffix}`, true)
+    const third = prefix === 'new' && mode === 'growing storage' ? hlsBundle('new/c/a', true) : []
+    const combined = prefix === 'old' ? [...first, ...second] : [...second, ...first, ...third]
+    if (prefix === 'new' && mode === 'playlist only') combined.pop()
+    vi.mocked(Transloadit.prototype.awaitAssemblyCompletion).mockResolvedValueOnce({
+      ok: 'ASSEMBLY_COMPLETED',
+      results: stored
+        ? { combined }
+        : {
+            first:
+              mode === 'partial Steps' || (mode === 'fewer Steps' && prefix === 'new') ? [] : first,
+            second,
+            combined,
+          },
+    })
+  }
+  let completions = 0
+  const result = await run(() => {
+    if (++completions === 1) void update()
+    else close()
+  })
+  expect(result.hasFailures).toBe(false)
+  const root = stored ? outputDir : path.join(outputDir, 'combined')
+  expect(await readdir(root)).toEqual(
+    mode === 'growing storage' ? ['clip', 'clip__1', 'clip__2'] : ['clip', 'clip__1'],
+  )
+  expect(await readFile(path.join(root, 'clip/video/segment.ts'), 'utf8')).toBe(
+    ['survivor', 'partial Steps', 'playlist only'].includes(mode)
+      ? 'old/a stream'
+      : `new/a${suffix} stream`,
+  )
+  expect(await readFile(path.join(root, 'clip__1/video/segment.ts'), 'utf8')).toBe(
+    mode === 'playlist only' ? 'old/b stream' : `new/b${suffix} stream`,
+  )
+  expect(await readFile(path.join(root, 'clip__1/master.m3u8'), 'utf8')).toContain(
+    `#new/b${suffix}\n`,
+  )
+})
 
 it.each([
   false,
