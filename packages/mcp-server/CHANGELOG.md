@@ -1,5 +1,16 @@
 # @transloadit/mcp-server
 
+## 0.10.7
+
+### Patch Changes
+
+- 21c9de2: `transloadit_get_robot_help` now returns an `mcp_robot_not_found` error with a hint for a single unknown Robot, instead of failing its own output schema. Its output schema now also describes errors, so clients that validate results accept them.
+- 7634c47: Robot help now shows readable parameter types, such as `number | string (expression)`, instead of `[object Object]` and Zod class names. `listRobots()` returns the published names `/digitalocean/import` and `/digitalocean/store`, and their help includes the summary and examples. The earlier `/digital/ocean/*` spellings still resolve.
+- 392b45a: The Node SDK now requires at least `form-data` 4.0.6 for multipart uploads. The MCP server now requires at least `@modelcontextprotocol/sdk` 1.32.0.
+- Updated dependencies [7634c47]
+- Updated dependencies [392b45a]
+  - @transloadit/node@6.16.1
+
 ## 0.10.6
 
 ### Patch Changes
