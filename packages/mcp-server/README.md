@@ -434,8 +434,9 @@ credentials, derived from the Workspace's own Assemblies or Templates.
 Use `transloadit_list_robots` to find a Robot by category or search text. Once you know the
 Robot’s name, `transloadit_get_robot_help` accepts `robot_name` (for example, `/image/resize`)
 and returns a `robot` object. For a batch, pass an array in `robot_names` and omit `robot_name`.
-The response lists matches in `robots` and any unknown names in `not_found`. The legacy
-`detail_level` option has no effect.
+The response lists matches in `robots` and any unknown names in `not_found`. A single unknown
+`robot_name` returns an `mcp_robot_not_found` error instead. The legacy `detail_level` option has no
+effect.
 
 `transloadit_search_docs` searches the website’s full-text documentation index through
 `https://transloadit.com/api/docs/search/`. It accepts `query` (trimmed, 2–200 characters),

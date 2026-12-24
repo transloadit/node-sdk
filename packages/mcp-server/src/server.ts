@@ -316,6 +316,7 @@ const getRobotHelpOutputSchema = z
     robots: z.array(robotHelpOutputSchema).optional(),
     not_found: z.array(z.string()).optional(),
     next_steps: z.array(z.string()).optional(),
+    errors: z.array(toolMessageSchema).optional(),
   })
   .refine((value) => value.status !== 'ok' || value.robot || value.robots, {
     message: 'Expected robot or robots for ok status.',
@@ -2461,7 +2462,7 @@ export const createTransloaditMcpServer = (
             : []
 
       if (requested.length === 0) {
-        return buildToolError('mcp_missing_args', 'Provide robot_name or robot_names.')
+        return buildShortcutError('mcp_missing_args', 'Provide robot_name or robot_names.')
       }
 
       const robots: Array<{
@@ -2490,6 +2491,14 @@ export const createTransloaditMcpServer = (
           optional_params: help.optionalParams,
           examples: help.examples,
         })
+      }
+
+      if (prefersSingle && robots.length === 0) {
+        return buildShortcutError(
+          'mcp_robot_not_found',
+          `Robot not found: ${notFound.join(', ')}`,
+          { hint: 'Call transloadit_list_robots to discover available Robots.' },
+        )
       }
 
       // Steps written from this help are linted before they run.
