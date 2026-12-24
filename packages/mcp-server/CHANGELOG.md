@@ -1,5 +1,14 @@
 # @transloadit/mcp-server
 
+## 0.10.7
+
+### Patch Changes
+
+- f97af97: Template IDs are checked before a request is sent.
+- Updated dependencies [26ef25f]
+- Updated dependencies [38cbd91]
+  - @transloadit/node@6.16.1
+
 ## 0.10.6
 
 ### Patch Changes
