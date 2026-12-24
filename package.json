@@ -27,6 +27,7 @@
     "knip": "yarn run --binaries-only knip --exclude binaries --no-config-hints --no-progress",
     "pack": "node scripts/pack-transloadit.ts",
     "parity:transloadit": "node scripts/prepare-transloadit.ts && node scripts/fingerprint-pack.ts packages/transloadit --ignore-scripts --quiet --out /tmp/transloadit-after.json && node scripts/verify-fingerprint.ts --current /tmp/transloadit-after.json --diff",
+    "test:api-coverage": "yarn tsc:utils && node packages/node/test/api-coverage.ts",
     "test:img:fixture": "node scripts/test-img-next-fixture.ts",
     "test:init:fixture": "node scripts/test-init-example.ts",
     "test:onboard:harness": "node scripts/onboard-harness/cli.ts --docker --split core",

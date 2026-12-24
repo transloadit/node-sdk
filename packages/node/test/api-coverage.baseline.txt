@@ -1,0 +1,60 @@
+missing api2.add-dam-portal-files
+missing api2.assembly-stats
+missing api2.bulk-delete-dam-assets
+missing api2.bulk-move-dam-assets
+missing api2.create-assembly
+missing api2.create-auth-key
+missing api2.create-dam-portal
+missing api2.create-dam-portal-link
+missing api2.delete-auth-key
+missing api2.delete-dam-portal
+missing api2.get-dam-portal
+missing api2.list-assembly-notifications
+missing api2.list-audit-log
+missing api2.list-auth-key-scopes
+missing api2.list-auth-keys
+missing api2.list-dam-folders
+missing api2.list-dam-portal-links
+missing api2.list-dam-portals
+missing api2.list-priority-job-slots
+missing api2.list-template-credential-types
+missing api2.list-template-cron-runs
+missing api2.move-dam-entry
+missing api2.priority-job-slot-stats
+missing api2.replace-assembly
+missing api2.revoke-dam-portal-link
+missing api2.show-auth-key-secret
+missing api2.update-auth-key
+missing api2.update-dam-portal
+
+outside DELETE /auth_keys/self: revokeOwnAuthKey
+outside DELETE /storage/public_prefixes: unpublishStoragePrefix
+outside GET /storage/public_prefixes: listPublicStoragePrefixes
+outside POST /assemblies/{assemblyId}: compileAssemblyInstructionsFromPrompt, createAssembly, storeAsset, storeImage
+outside POST /storage/public_prefixes: publishStoragePrefix
+
+resumable tusd.create-upload: createAssembly, storeAsset, storeImage
+resumable tusd.get-upload-offset: resumeAssemblyUploads
+resumable tusd.patch-upload: createAssembly, resumeAssemblyUploads, storeAsset, storeImage
+
+supported api2.cancel-assembly: cancelAssembly
+supported api2.create-template-credential: createTemplateCredential
+supported api2.create-template: createTemplate
+supported api2.delete-dam-asset: deleteStoredAsset
+supported api2.delete-template-credential: deleteTemplateCredential
+supported api2.delete-template: deleteTemplate
+supported api2.get-assembly: awaitAssemblyCompletion, cancelAssembly, compileAssemblyInstructionsFromPrompt, createAssembly, getAssembly, getStoredAssemblyResults, getStoredAssetReceipt, getStoredImageReceipt, resumeAssemblyUploads, storeAsset, storeImage
+supported api2.get-bill: getBill
+supported api2.get-dam-asset: getStoredAsset
+supported api2.get-template-credential: getTemplateCredential
+supported api2.get-template: getTemplate, lintAssemblyInstructions
+supported api2.issue-bearer-token: mintBearerToken
+supported api2.list-assemblies: listAssemblies, streamAssemblies
+supported api2.list-dam-assets: listStoredAssets
+supported api2.list-template-credentials: listTemplateCredentials, streamTemplateCredentials
+supported api2.list-templates: listTemplates, streamTemplates
+supported api2.move-dam-asset: moveStoredAsset
+supported api2.replay-assembly-notification: replayAssemblyNotification
+supported api2.replay-assembly: replayAssembly
+supported api2.update-template-credential: editTemplateCredential
+supported api2.update-template: editTemplate

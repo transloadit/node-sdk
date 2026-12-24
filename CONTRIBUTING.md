@@ -81,6 +81,14 @@ Docker with locally reachable published ports is required (for example Docker De
 an unforwarded remote Docker daemon is not supported. To compare a published version, run
 `yarn test:sdk:edge --version 4.12.0`. Version 4.13.0 should fail the regression gate.
 
+### API coverage
+
+`yarn test:api-coverage` runs every public client method against a loopback server and compares the
+requests with the [public OpenAPI document](https://api2.transloadit.com/openapi.json). It fails
+when `packages/node/test/api-coverage.baseline.txt` no longer matches, or when a public method has
+no sample. Accept a new result with `yarn test:api-coverage --update`. Set `TRANSLOADIT_OPENAPI` to
+a local copy of the document to run without a download.
+
 ### e2e tests
 
 e2e tests are in the [`test/e2e`](test/e2e) folder. They require some extra setup.
