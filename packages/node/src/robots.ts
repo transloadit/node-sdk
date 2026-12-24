@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import { ZodEffects } from 'zod'
 
 import { getRobotSchemaOptions, robotsMeta } from './alphalib/types/robots/_index.ts'
+import { getRobotDocumentationSchema } from './alphalib/types/robots/_instructions-primitives.ts'
 
 export type RobotListOptions = {
   category?: string
@@ -44,6 +45,7 @@ export type RobotHelpOptions = {
 
 type RobotsMetaMap = typeof robotsMeta
 type RobotMeta = RobotsMetaMap[keyof RobotsMetaMap]
+type RobotSchema = ReturnType<typeof getRobotSchemaOptions>[number]
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -53,8 +55,11 @@ const getDef = (schema: z.ZodTypeAny): Record<string, unknown> =>
   (schema as unknown as { def?: Record<string, unknown> }).def ??
   {}
 
-const getDefType = (def: Record<string, unknown>): string | undefined =>
-  (def.type as string | undefined) ?? (def.typeName as string | undefined)
+const getDefType = (def: Record<string, unknown>): string | undefined => {
+  // Zod 3 arrays keep their element schema in `type`, so only a string there names the kind.
+  const defType = def.typeName ?? def.type
+  return typeof defType === 'string' ? defType : undefined
+}
 
 const robotNameToPath = (name: string): string => {
   const base = name.replace(/Robot$/, '')
@@ -68,11 +73,16 @@ const robotNameToPath = (name: string): string => {
 const selectSummary = (meta: RobotMeta): string =>
   meta.purpose_sentence ?? meta.purpose_words ?? meta.purpose_word ?? meta.title ?? meta.name
 
-const resolveRobotPath = (robotName: string): string =>
-  robotName.startsWith('/') ? robotName : robotNameToPath(robotName)
+const resolveRobotPath = (robotName: string): string => {
+  const path = robotName.startsWith('/') ? robotName : robotNameToPath(robotName)
+  return getMetaIndex().publishedPaths.get(path) ?? path
+}
 
-const unwrapSchema = (schema: z.ZodTypeAny): { base: z.ZodTypeAny; optional: boolean } => {
+const unwrapSchema = (
+  schema: z.ZodTypeAny,
+): { base: z.ZodTypeAny; optional: boolean; nullable: boolean } => {
   let base = schema
+  let nullable = false
   let optional = typeof base.isOptional === 'function' ? base.isOptional() : false
 
   while (true) {
@@ -96,7 +106,9 @@ const unwrapSchema = (schema: z.ZodTypeAny): { base: z.ZodTypeAny; optional: boo
       const inner = def.innerType as z.ZodTypeAny | undefined
       if (inner) {
         base = inner
-        if (defType !== 'nullable' && defType !== 'ZodNullable') {
+        if (defType === 'nullable' || defType === 'ZodNullable') {
+          nullable = true
+        } else {
           optional = true
         }
         continue
@@ -105,12 +117,36 @@ const unwrapSchema = (schema: z.ZodTypeAny): { base: z.ZodTypeAny; optional: boo
     break
   }
 
-  return { base, optional }
+  return { base, optional, nullable }
 }
 
-const describeSchemaType = (schema: z.ZodTypeAny): string => {
-  const { base } = unwrapSchema(schema)
+const describeSchemaType = (schema: z.ZodTypeAny): string =>
+  describeSchemaAlternatives(schema).join(' | ')
+
+/** List the distinct types a schema accepts, flattening nested unions. */
+const describeSchemaAlternatives = (schema: z.ZodTypeAny): string[] => {
+  const { base, nullable } = unwrapSchema(schema)
   const def = getDef(base)
+  const alternatives = Array.isArray(def.options)
+    ? def.options.flatMap((option: z.ZodTypeAny) => describeSchemaAlternatives(option))
+    : [describeBaseType(def)]
+  if (nullable) alternatives.push('null')
+  return [...new Set(alternatives)]
+}
+
+const describeParamType = (
+  documentationSchema: z.ZodTypeAny,
+  acceptedSchema: z.ZodTypeAny,
+): string => {
+  const alternatives = describeSchemaAlternatives(documentationSchema)
+  // A plain string already covers expressions.
+  if (!alternatives.includes('string') && acceptedSchema.safeParse('${fields.value}').success) {
+    alternatives.push('string (expression)')
+  }
+  return alternatives.join(' | ')
+}
+
+const describeBaseType = (def: Record<string, unknown>): string => {
   const defType = getDefType(def)
 
   switch (defType) {
@@ -138,7 +174,7 @@ const describeSchemaType = (schema: z.ZodTypeAny): string => {
     }
     case 'array':
     case 'ZodArray': {
-      const element = def.element as z.ZodTypeAny | undefined
+      const element = (def.element ?? def.type) as z.ZodTypeAny | undefined
       const inner = element ? describeSchemaType(element) : 'unknown'
       return `array<${inner}>`
     }
@@ -146,20 +182,17 @@ const describeSchemaType = (schema: z.ZodTypeAny): string => {
     case 'ZodObject':
       return 'object'
     case 'record':
-    case 'ZodRecord':
-      return 'record'
-    case 'union':
-    case 'ZodUnion': {
-      const options = Array.isArray(def.options) ? def.options : []
-      const rendered = options
-        .map((option) => describeSchemaType(option as z.ZodTypeAny))
-        .join(' | ')
-      return rendered ? `union<${rendered}>` : 'union'
+    case 'ZodRecord': {
+      const value = def.valueType as z.ZodTypeAny | undefined
+      return value ? `record<string, ${describeSchemaType(value)}>` : 'record'
     }
-    case 'ZodDiscriminatedUnion':
-      return 'object'
+    case 'tuple':
+    case 'ZodTuple': {
+      const items = Array.isArray(def.items) ? def.items : []
+      return `[${items.map((item: z.ZodTypeAny) => describeSchemaType(item)).join(', ')}]`
+    }
     default:
-      return defType ?? 'unknown'
+      return defType?.replace(/^Zod/, '').toLowerCase() ?? 'unknown'
   }
 }
 
@@ -185,9 +218,10 @@ const getShape = (schema: z.ZodTypeAny): Record<string, z.ZodTypeAny> => {
 }
 
 const getRobotParams = (
-  schema: z.ZodTypeAny,
+  schema: RobotSchema,
 ): { required: RobotParamHelp[]; optional: RobotParamHelp[] } => {
   const shape = getShape(schema)
+  const documentationShape = getShape(getRobotDocumentationSchema(schema))
   const required: RobotParamHelp[] = []
   const optional: RobotParamHelp[] = []
 
@@ -196,7 +230,7 @@ const getRobotParams = (
     const { optional: isOptional } = unwrapSchema(value)
     const param: RobotParamHelp = {
       name: key,
-      type: describeSchemaType(value),
+      type: describeParamType(documentationShape[key] ?? value, value),
       description: getParamDescription(value),
     }
 
@@ -213,20 +247,30 @@ const getRobotParams = (
 const getRobotsMetaIndex = (): {
   byName: Map<string, RobotMeta>
   byPath: Map<string, RobotMeta>
+  publishedPaths: Map<string, string>
 } => {
   const byName = new Map<string, RobotMeta>()
   const byPath = new Map<string, RobotMeta>()
+  const publishedPaths = new Map<string, string>()
+  const schemaPaths = new Map(
+    Array.from(getSchemaIndex().keys(), (path) => [path.replaceAll('/', ''), path]),
+  )
 
   for (const meta of Object.values(robotsMeta)) {
     byName.set(meta.name, meta)
-    byPath.set(robotNameToPath(meta.name), meta)
+    // Class names cannot tell word breaks from path breaks: DigitalOceanStoreRobot is published as
+    // /digitalocean/store. Keep the derived path as an alias, since earlier releases listed it.
+    const derivedPath = robotNameToPath(meta.name)
+    const path = schemaPaths.get(derivedPath.replaceAll('/', '')) ?? derivedPath
+    publishedPaths.set(derivedPath, path)
+    byPath.set(path, meta)
   }
 
-  return { byName, byPath }
+  return { byName, byPath, publishedPaths }
 }
 
-const getRobotSchemaIndex = (): Map<string, z.ZodTypeAny> => {
-  const index = new Map<string, z.ZodTypeAny>()
+const getRobotSchemaIndex = (): Map<string, RobotSchema> => {
+  const index = new Map<string, RobotSchema>()
   for (const option of getRobotSchemaOptions()) {
     const shape = getShape(option)
     const robotSchema = shape.robot
@@ -275,7 +319,9 @@ export const listRobots = (options: RobotListOptions = {}): RobotListResult => {
         return false
       }
       if (!normalizedSearch) return true
-      const haystack = `${robot.name} ${robot.title ?? ''} ${robot.summary}`.toLowerCase()
+      const earlierName = robotNameToPath(byPath.get(robot.name)?.name ?? '')
+      const haystack =
+        `${robot.name} ${earlierName} ${robot.title ?? ''} ${robot.summary}`.toLowerCase()
       return haystack.includes(normalizedSearch)
     })
     .sort((a, b) => a.name.localeCompare(b.name))

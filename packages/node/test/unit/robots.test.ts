@@ -7,7 +7,7 @@ import {
   robotsWithHiddenFieldsSchema,
 } from '../../src/alphalib/types/robots/_index.ts'
 import { stepSchema, stepSchemaWithHiddenFields } from '../../src/alphalib/types/template.ts'
-import { getRobotHelp, listRobots } from '../../src/Transloadit.ts'
+import { getRobotHelp, isKnownRobot, listRobots } from '../../src/Transloadit.ts'
 
 describe('robot catalog helpers', () => {
   it.each([
@@ -185,5 +185,61 @@ describe('robot catalog helpers', () => {
     expect(modelParam?.description).toContain('Defaults to `openai/gpt-image-2.5-flare`.')
     expect(modelParam?.description).toContain('openai/gpt-image-2.5-sunburst')
     expect(modelParam?.description).toContain('`openai/gpt-image-2`,')
+  })
+
+  it.each([
+    ['use', 'string | array<string> | array<object> | object'],
+    ['width', 'number | string (expression)'],
+    ['result', 'boolean | string (expression)'],
+    ['format', 'string | null'],
+    ['crop', 'object | string'],
+    ['blur_regions', 'array<object> | null | string (expression)'],
+    ['rotation', 'number | boolean | "auto" | string (expression)'],
+    ['interpolate', 'boolean | enum(true | false) | record<string, boolean | enum(true | false)>'],
+  ])('renders a readable type for the /image/resize parameter %s', (name, type) => {
+    const help = getRobotHelp({ robotName: '/image/resize', detailLevel: 'params' })
+    expect(help.optionalParams.find((param) => param.name === name)?.type).toBe(type)
+  })
+
+  it('documents every published Robot without leaking schema internals', () => {
+    const { robots } = listRobots({ limit: 500 })
+    // The declared type of the schema hides its options.
+    const { options } = robotsSchema as unknown as {
+      options: { shape: { robot: { value: string } } }[]
+    }
+    const publishedNames = options.map((option) => option.shape.robot.value)
+    expect(robots.map((robot) => robot.name).sort()).toEqual([...publishedNames].sort())
+
+    for (const { name, summary } of robots) {
+      const help = getRobotHelp({ robotName: name, detailLevel: 'full' })
+      expect(help).toMatchObject({ name, summary })
+      const params = [...help.requiredParams, ...help.optionalParams]
+      expect(params).not.toEqual([])
+      for (const param of params) {
+        expect(param.type, `${name} ${param.name}`).not.toMatch(/\[object Object\]|Zod|union</)
+      }
+    }
+  })
+
+  it.each([
+    ['/digitalocean/import', '/digitalocean/import'],
+    ['/digitalocean/store', '/digitalocean/store'],
+    ['DigitalOceanImportRobot', '/digitalocean/import'],
+    ['DigitalOceanStore', '/digitalocean/store'],
+    // Earlier releases listed these spellings, so saved names must keep resolving.
+    ['/digital/ocean/import', '/digitalocean/import'],
+    ['/digital/ocean/store', '/digitalocean/store'],
+  ])('resolves %s to the published Robot %s', (robotName, name) => {
+    expect(isKnownRobot(robotName)).toBe(true)
+    const help = getRobotHelp({ robotName, detailLevel: 'full' })
+    expect(help.name).toBe(name)
+    expect(help.summary).toContain('DigitalOcean')
+    expect(help.optionalParams.map((param) => param.name)).toContain('credentials')
+    expect(help.examples).toHaveLength(1)
+  })
+
+  it('finds a published Robot by its earlier spelling', () => {
+    const { robots } = listRobots({ search: '/digital/ocean/import' })
+    expect(robots.map((robot) => robot.name)).toEqual(['/digitalocean/import'])
   })
 })
