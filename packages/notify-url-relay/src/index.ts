@@ -189,6 +189,15 @@ function getErrorCode(error: unknown, fallback: ProxyErrorCode): ProxyErrorCode 
   return fallback
 }
 
+function describeHttpFailure(status: number): string {
+  const isRedirect = status >= 300 && status < 400
+  return isRedirect ? `HTTP ${status}. Redirects are not followed.` : `HTTP ${status}`
+}
+
+function withoutQuery(url: string): string {
+  return url.replace(/[?#].*$/s, '')
+}
+
 function getErrorStatusCode(code: ProxyErrorCode): number {
   if (code === 'FORWARD_INVALID_REQUEST_URL') {
     return 400
@@ -750,7 +759,7 @@ export class TransloaditNotifyUrlProxy {
           this.incrementCounter('poll.retry_total')
           this.log(
             'warn',
-            `Attempt ${retryContext.attemptNumber}/${this.settings.maxPollAttempts} failed for ${assemblyUrl}: ${retryContext.error.message}`,
+            `Attempt ${retryContext.attemptNumber}/${this.settings.maxPollAttempts} failed for ${withoutQuery(assemblyUrl)}: ${retryContext.error.message}`,
           )
         },
       })
@@ -775,7 +784,7 @@ export class TransloaditNotifyUrlProxy {
       const code = getErrorCode(error, 'POLL_TIMEOUT')
       this.incrementCounter('poll.failed_total', 1, { code })
       this.observeTiming('poll.duration_ms', Date.now() - pollStartedAt, { code })
-      this.log('err', `No attempts left for ${assemblyUrl}: ${toErrorMessage(error)}`)
+      this.log('err', `No attempts left for ${withoutQuery(assemblyUrl)}: ${toErrorMessage(error)}`)
     }
   }
 
@@ -784,13 +793,13 @@ export class TransloaditNotifyUrlProxy {
 
     const response = await this.fetchWithTimeout(
       assemblyUrl,
-      { signal },
+      { redirect: 'manual', signal },
       this.settings.pollRequestTimeoutMs,
       'POLL_TIMEOUT',
     )
 
     if (!response.ok) {
-      throw new Error(`Assembly poll returned HTTP ${response.status}`)
+      throw new Error(`Assembly poll returned ${describeHttpFailure(response.status)}`)
     }
 
     const assembly = parseAssemblyResponse(await response.json())
@@ -883,6 +892,7 @@ export class TransloaditNotifyUrlProxy {
           transloadit,
           signature,
         }),
+        redirect: 'manual',
         signal,
       },
       this.settings.notifyTimeoutMs,
@@ -894,7 +904,7 @@ export class TransloaditNotifyUrlProxy {
       this.observeTiming('notify.duration_ms', Date.now() - notifyStartedAt, {
         code: `HTTP_${notifyResponse.status}`,
       })
-      throw new Error(`Notify URL returned HTTP ${notifyResponse.status}`)
+      throw new Error(`Notify URL returned ${describeHttpFailure(notifyResponse.status)}`)
     }
 
     this.incrementCounter('notify.success_total')

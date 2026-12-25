@@ -75,6 +75,9 @@ Requests are only forwarded to the scheme, host and port of `--target`. The rela
 URL that is not a path starting with a single slash with a `400`. Redirects are passed to the client
 and not followed.
 
+Redirects are also not followed when polling the Assembly Status or posting to `notifyUrl`: a `3xx`
+counts as a failed attempt.
+
 Log level accepts `0-8` or names:
 `emerg`, `alert`, `crit`, `err`, `warn`, `notice`, `info`, `debug`, `trace`.
 You can also set `TRANSLOADIT_LOG_LEVEL`.
