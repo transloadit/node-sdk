@@ -5,7 +5,7 @@ import { createServer, Server } from 'node:http'
 import { connect } from 'node:net'
 import { text } from 'node:stream/consumers'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { TransloaditNotifyUrlProxy } from '../src/index.ts'
 import { closeServer, listen, startRelay } from './helpers.ts'
@@ -54,6 +54,9 @@ describe('request address', () => {
 
   it.each([
     ['double slash', '//HOST/x'],
+    ['double slash and parent segment', '//../x'],
+    ['slash, backslash and parent segment', '/\\../x'],
+    ['slash, dot segment and double slash', '/.//HOST/x'],
     ['slash and backslash', '/\\HOST/x'],
     ['two slashes and backslash', '//\\HOST/x'],
     ['slash, tab and slash', '/\t/HOST/x'],
@@ -81,11 +84,25 @@ describe('request address', () => {
     expect(otherHits).toBe(0)
   })
 
-  it('names the error for a refused request URL', async () => {
-    const response = await sendRaw(relayPort, '/\\example.com/x')
+  it('answers and logs a fixed message for a refused request URL', async () => {
+    const messages: string[] = []
+    const loggingRelay = new TransloaditNotifyUrlProxy('secret', undefined, {
+      logLevel: 0,
+      onLog: (event) => messages.push(event.message),
+    })
+    const port = await startRelay(loggingRelay, { target: `http://127.0.0.1:${targetPort}` })
+    try {
+      const response = await sendRaw(port, '//example.com/x?value=abc')
 
-    expect(response).toContain('x-notify-proxy-error-code: FORWARD_INVALID_REQUEST_URL')
-    expect(response).toContain('Request URL must be a path that starts with a single slash')
+      expect(response).toContain('x-notify-proxy-error-code: FORWARD_INVALID_REQUEST_URL')
+      expect(response).toContain('Request URL must be a path that starts with a single slash.')
+      expect(response).not.toContain('example.com')
+      expect(messages.at(-1)).toBe(
+        'Forward request failed with FORWARD_INVALID_REQUEST_URL: Request URL must be a path that starts with a single slash.',
+      )
+    } finally {
+      loggingRelay.close()
+    }
   })
 
   it.each([
@@ -143,6 +160,8 @@ describe('listen address', () => {
     ['no host', {}],
     ['an undefined host', { host: undefined }],
     ['an empty host', { host: '' }],
+    ['a blank host', { host: ' ' }],
+    ['spaces around the host', { host: ' 127.0.0.1 ' }],
   ])('uses 127.0.0.1 with %s', async (_name, settings) => {
     expect(await getListenAddress(settings)).toBe('127.0.0.1')
   })
@@ -150,6 +169,58 @@ describe('listen address', () => {
   it('uses the configured host', async () => {
     expect(await getListenAddress({ host: '0.0.0.0' })).toBe('0.0.0.0')
   })
+
+  it.each(['::1', '[::1]', ' [::1] '])('listens on ::1 with host "%s"', async (host) => {
+    expect(await getListenAddress({ host })).toBe('::1')
+  })
+
+  it.each(['127.0.0.1 ::1', '[]', '[ ]', '[::1'])('refuses host "%s"', (host) => {
+    const relay = new TransloaditNotifyUrlProxy('secret', undefined, { logLevel: 0 })
+    try {
+      expect(() => relay.run({ host, port: 0 })).toThrow('Invalid host')
+    } finally {
+      relay.close()
+    }
+  })
+
+  it('has an optional host in the settings type', () => {
+    expectTypeOf<Omit<ProxySettings, 'host'>>().toExtend<ProxySettings>()
+  })
+
+  it('rejects all waiters when close() interrupts the start', async () => {
+    const relay = new TransloaditNotifyUrlProxy('secret', undefined, { logLevel: 0 })
+    relay.run({ port: 0 })
+    const waiters = Promise.allSettled([relay.waitForListenPort(), relay.waitForListenPort()])
+    relay.close()
+
+    const results = await waiters
+    expect(results).toMatchObject([
+      {
+        status: 'rejected',
+        reason: { message: 'Proxy server was closed before it was listening.' },
+      },
+      {
+        status: 'rejected',
+        reason: { message: 'Proxy server was closed before it was listening.' },
+      },
+    ])
+  }, 2_000)
+
+  it('rejects waiters of the first start when run() is called again', async () => {
+    const relay = new TransloaditNotifyUrlProxy('secret', undefined, { logLevel: 0 })
+    try {
+      relay.run({ port: 0 })
+      const firstStart = expect(relay.waitForListenPort()).rejects.toThrow(
+        'Proxy server was closed before it was listening.',
+      )
+      relay.run({ port: 0 })
+
+      await firstStart
+      expect(await relay.waitForListenPort()).toBeGreaterThan(0)
+    } finally {
+      relay.close()
+    }
+  }, 2_000)
 
   it('accepts clients that use localhost', async () => {
     const relay = new TransloaditNotifyUrlProxy('secret', undefined, { logLevel: 0 })

@@ -24,6 +24,8 @@ import {
 } from '@transloadit/zod/v4'
 import pRetry, { AbortError } from 'p-retry'
 
+import { normalizeListenHost } from './listenHost.ts'
+
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
   'keep-alive',
@@ -49,7 +51,7 @@ export type ProxyErrorCode =
 export interface ProxySettings {
   target: string
   /** Address to listen on, `127.0.0.1` by default. Use `::` or `0.0.0.0` for all interfaces. */
-  host: string
+  host?: string
   port: number
   forwardTimeoutMs: number
   pollIntervalMs: number
@@ -127,7 +129,6 @@ interface TimingAggregate {
 
 const DEFAULT_SETTINGS: ProxySettings = {
   target: 'https://api2.transloadit.com',
-  host: '127.0.0.1',
   port: 8888,
   forwardTimeoutMs: 15_000,
   pollIntervalMs: 2_000,
@@ -321,6 +322,8 @@ export class TransloaditNotifyUrlProxy {
   }
 
   run(opts: Partial<ProxySettings> = {}): void {
+    const host = normalizeListenHost(opts.host)
+
     if (this.server !== null) {
       this.close()
     }
@@ -336,8 +339,6 @@ export class TransloaditNotifyUrlProxy {
     })
 
     const listeningServer = this.server
-    // Node listens on all interfaces when the host is undefined or empty.
-    const host = this.settings.host || DEFAULT_SETTINGS.host
     listeningServer.listen(this.settings.port, host, () => {
       this.log(
         'notice',
@@ -351,11 +352,24 @@ export class TransloaditNotifyUrlProxy {
       throw new Error('Proxy server is not running.')
     }
 
-    if (!this.server.listening) {
-      await once(this.server, 'listening')
+    const { server } = this
+    if (!server.listening) {
+      const waiting = new AbortController()
+      const { signal } = waiting
+      try {
+        await Promise.race([
+          once(server, 'listening', { signal }),
+          // A server that is closed while it starts only emits `close`.
+          once(server, 'close', { signal }).then(() => {
+            throw new Error('Proxy server was closed before it was listening.')
+          }),
+        ])
+      } finally {
+        waiting.abort()
+      }
     }
 
-    return getListeningPort(this.server)
+    return getListeningPort(server)
   }
 
   close(): void {
@@ -509,9 +523,9 @@ export class TransloaditNotifyUrlProxy {
 
   private resolveTargetUrl(requestUrl: string | undefined): string {
     const path = requestUrl ?? '/'
-    if (path.startsWith('/')) {
+    if (/^\/(?![/\\])/.test(path)) {
       // Append to the origin instead of resolving against it, so that the path cannot replace the
-      // host. Parsing also turns `\` into `/` and drops tabs, so check the parsed path for `//`.
+      // host. Parsing also drops tabs and resolves dot segments, so check the parsed path as well.
       const url = new URL(`${new URL(this.settings.target).origin}${path}`)
       if (!url.pathname.startsWith('//')) {
         return url.toString()
@@ -520,7 +534,7 @@ export class TransloaditNotifyUrlProxy {
 
     throw new ProxyError(
       'FORWARD_INVALID_REQUEST_URL',
-      `Request URL must be a path that starts with a single slash: ${path}`,
+      'Request URL must be a path that starts with a single slash.',
     )
   }
 
