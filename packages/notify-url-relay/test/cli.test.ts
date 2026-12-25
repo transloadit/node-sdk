@@ -23,4 +23,11 @@ describe('cli', () => {
     expect(result.stderr).toBe('')
     expect(result.stdout).toContain('Usage: notify-url-relay [options]')
   })
+
+  it('rejects an empty host', () => {
+    const result = spawnSync(process.execPath, [CLI_PATH, '--host', ''], { encoding: 'utf8' })
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Invalid host')
+  })
 })

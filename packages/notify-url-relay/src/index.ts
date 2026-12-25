@@ -40,6 +40,7 @@ const DECODED_BODY_HEADERS = new Set(['content-encoding', 'content-length'])
 const MAX_CAPTURED_RESPONSE_BYTES = 512 * 1024
 
 export type ProxyErrorCode =
+  | 'FORWARD_INVALID_REQUEST_URL'
   | 'FORWARD_TIMEOUT'
   | 'FORWARD_UPSTREAM_ERROR'
   | 'POLL_TIMEOUT'
@@ -47,6 +48,8 @@ export type ProxyErrorCode =
 
 export interface ProxySettings {
   target: string
+  /** Address to listen on, `127.0.0.1` by default. Use `::` or `0.0.0.0` for all interfaces. */
+  host: string
   port: number
   forwardTimeoutMs: number
   pollIntervalMs: number
@@ -124,6 +127,7 @@ interface TimingAggregate {
 
 const DEFAULT_SETTINGS: ProxySettings = {
   target: 'https://api2.transloadit.com',
+  host: '127.0.0.1',
   port: 8888,
   forwardTimeoutMs: 15_000,
   pollIntervalMs: 2_000,
@@ -142,7 +146,7 @@ const DEFAULT_SETTINGS: ProxySettings = {
 
 const DEFAULT_LOG_LEVEL = SevLogger.LEVEL.INFO
 
-class ProxyTimeoutError extends Error {
+class ProxyError extends Error {
   readonly code: ProxyErrorCode
 
   constructor(code: ProxyErrorCode, message: string) {
@@ -177,11 +181,19 @@ function isAbortLikeError(error: unknown): boolean {
 }
 
 function getErrorCode(error: unknown, fallback: ProxyErrorCode): ProxyErrorCode {
-  if (error instanceof ProxyTimeoutError) {
+  if (error instanceof ProxyError) {
     return error.code
   }
 
   return fallback
+}
+
+function getErrorStatusCode(code: ProxyErrorCode): number {
+  if (code === 'FORWARD_INVALID_REQUEST_URL') {
+    return 400
+  }
+
+  return code === 'FORWARD_TIMEOUT' ? 504 : 502
 }
 
 function getHeaderValues(name: string, headers: Headers): string[] {
@@ -324,10 +336,12 @@ export class TransloaditNotifyUrlProxy {
     })
 
     const listeningServer = this.server
-    listeningServer.listen(this.settings.port, () => {
+    // Node listens on all interfaces when the host is undefined or empty.
+    const host = this.settings.host || DEFAULT_SETTINGS.host
+    listeningServer.listen(this.settings.port, host, () => {
       this.log(
         'notice',
-        `Listening on http://localhost:${getListeningPort(listeningServer)}, forwarding to ${this.settings.target}, notifying ${this.notifyUrl}`,
+        `Listening on http://${host.includes(':') ? `[${host}]` : host}:${getListeningPort(listeningServer)}, forwarding to ${this.settings.target}, notifying ${this.notifyUrl}`,
       )
     })
   }
@@ -484,7 +498,7 @@ export class TransloaditNotifyUrlProxy {
       }
 
       const code = getErrorCode(error, 'FORWARD_UPSTREAM_ERROR')
-      const statusCode = code === 'FORWARD_TIMEOUT' ? 504 : 502
+      const statusCode = getErrorStatusCode(code)
 
       this.incrementCounter('forward.requests_error', 1, { code })
       this.observeTiming('forward.request_duration_ms', Date.now() - requestStartedAt, { code })
@@ -495,17 +509,19 @@ export class TransloaditNotifyUrlProxy {
 
   private resolveTargetUrl(requestUrl: string | undefined): string {
     const path = requestUrl ?? '/'
-    if (/^https?:\/\//i.test(path)) {
-      throw new Error(`Absolute request URL is not supported: ${path}`)
-    }
-    if (path.startsWith('//')) {
-      throw new Error(`Protocol-relative request URL is not supported: ${path}`)
-    }
-    if (/^(?:\[[^\]]+\]|[a-z0-9.-]+):\d+$/i.test(path)) {
-      throw new Error(`Authority-form request URL is not supported: ${path}`)
+    if (path.startsWith('/')) {
+      // Append to the origin instead of resolving against it, so that the path cannot replace the
+      // host. Parsing also turns `\` into `/` and drops tabs, so check the parsed path for `//`.
+      const url = new URL(`${new URL(this.settings.target).origin}${path}`)
+      if (!url.pathname.startsWith('//')) {
+        return url.toString()
+      }
     }
 
-    return new URL(path, this.settings.target).toString()
+    throw new ProxyError(
+      'FORWARD_INVALID_REQUEST_URL',
+      `Request URL must be a path that starts with a single slash: ${path}`,
+    )
   }
 
   private createForwardHeaders(request: IncomingMessage): Headers {
@@ -889,10 +905,10 @@ export class TransloaditNotifyUrlProxy {
       return await fetch(url, fetchInit)
     } catch (error) {
       if (timeoutSignal.timeoutSignal.aborted) {
-        throw new ProxyTimeoutError(timeoutCode, `${timeoutCode} after ${timeoutMs}ms`)
+        throw new ProxyError(timeoutCode, `${timeoutCode} after ${timeoutMs}ms`)
       }
 
-      if (timeoutSignal.signal.reason instanceof ProxyTimeoutError) {
+      if (timeoutSignal.signal.reason instanceof ProxyError) {
         throw timeoutSignal.signal.reason
       }
 

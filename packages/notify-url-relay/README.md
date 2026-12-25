@@ -65,6 +65,16 @@ notify-url-relay \
 
 Run `notify-url-relay --help` for all options.
 
+The relay listens on `127.0.0.1` by default. Clients that use `http://localhost:8888` also work when
+they try IPv4 after IPv6, as curl, browsers and Node.js 20+ do. For other clients, use
+`http://127.0.0.1:8888`. To accept connections from other machines or containers, for example when
+the relay runs in Docker, set `--host 0.0.0.0` (all IPv4 interfaces) or `--host ::` (all interfaces,
+IPv6 and IPv4).
+
+Requests are only forwarded to the scheme, host and port of `--target`. The relay answers a request
+URL that is not a path starting with a single slash with a `400`. Redirects are passed to the client
+and not followed.
+
 Log level accepts `0-8` or names:
 `emerg`, `alert`, `crit`, `err`, `warn`, `notice`, `info`, `debug`, `trace`.
 You can also set `TRANSLOADIT_LOG_LEVEL`.
@@ -93,6 +103,7 @@ const proxy = new TransloaditNotifyUrlProxy(
 )
 
 proxy.run({
+  host: '127.0.0.1',
   port: 8888,
   target: 'https://api2.transloadit.com',
   forwardTimeoutMs: 15000,

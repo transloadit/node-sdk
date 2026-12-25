@@ -321,6 +321,18 @@ const CLI_OPTIONS: CliOptionDefinition[] = [
     },
   },
   {
+    key: 'host',
+    type: 'string',
+    usage: '--host <address>',
+    description: 'Local listen address (default 127.0.0.1, use :: or 0.0.0.0 for all interfaces)',
+    apply: (value, state) => {
+      if (!value.trim()) {
+        fail(`Invalid host: ${value}`)
+      }
+      state.settings.host = value.trim()
+    },
+  },
+  {
     key: 'port',
     type: 'string',
     usage: '--port <number>',
