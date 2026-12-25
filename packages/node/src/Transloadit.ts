@@ -22,6 +22,12 @@ import type {
   AssemblyStatus,
 } from './alphalib/types/assemblyStatus.ts'
 import type {
+  DamPortalCreateRequest,
+  DamPortalFilesAddRequest,
+  DamPortalLinkCreateRequest,
+  DamPortalUpdateRequest,
+} from './alphalib/types/damPortal.ts'
+import type {
   GetStoredAssetOptions,
   ListStoredAssetsOptions,
   MoveStoredAssetOptions,
@@ -54,6 +60,22 @@ import type {
   LintAssemblyInstructionsInput,
   LintAssemblyInstructionsResult,
 } from './lintAssemblyInstructions.ts'
+import type {
+  AddPortalFilesOptions,
+  CreatePortalLinkOptions,
+  CreatePortalOptions,
+  DeletePortalOptions,
+  ListPortalsOptions,
+  Portal,
+  PortalDeleted,
+  PortalFilesAdded,
+  PortalLink,
+  PortalLinkCreated,
+  PortalLinkRevoked,
+  PortalRequestOptions,
+  PortalsPage,
+  UpdatePortalOptions,
+} from './portals.ts'
 import type {
   GetStoredAssetReceiptOptions,
   StoreAssetOptions,
@@ -99,6 +121,23 @@ import packageJson from '../package.json' with { type: 'json' }
 import { ApiError } from './ApiError.ts'
 import { isRecord } from './alphalib/object.ts'
 import { assemblyIndexSchema, assemblyStatusSchema } from './alphalib/types/assemblyStatus.ts'
+import {
+  damPortalCreatedResponseSchema,
+  damPortalCreateRequestSchema,
+  damPortalDeletedResponseSchema,
+  damPortalDeleteRequestSchema,
+  damPortalFilesAddedResponseSchema,
+  damPortalFilesAddRequestSchema,
+  damPortalFoundResponseSchema,
+  damPortalLinkCreatedResponseSchema,
+  damPortalLinkCreateRequestSchema,
+  damPortalLinkRevokedResponseSchema,
+  damPortalLinksListedResponseSchema,
+  damPortalListRequestSchema,
+  damPortalsListedResponseSchema,
+  damPortalUpdatedResponseSchema,
+  damPortalUpdateRequestSchema,
+} from './alphalib/types/damPortal.ts'
 import {
   damAssetFoundResponseSchema,
   damAssetGetOptionsSchema,
@@ -150,6 +189,23 @@ export type {
   UrlStrategy,
 } from './inputFiles.ts'
 export type { LintAssemblyInstructionsResult, LintFatalLevel } from './lintAssemblyInstructions.ts'
+export type {
+  AddPortalFilesOptions,
+  CreatePortalLinkOptions,
+  CreatePortalOptions,
+  DeletePortalOptions,
+  ListPortalsOptions,
+  Portal,
+  PortalDeleted,
+  PortalFilesAdded,
+  PortalLink,
+  PortalLinkCreated,
+  PortalLinkRevoked,
+  PortalRequestOptions,
+  PortalSummary,
+  PortalsPage,
+  UpdatePortalOptions,
+} from './portals.ts'
 export type {
   RobotHelp,
   RobotHelpOptions,
@@ -421,6 +477,14 @@ function getAssemblyIdFromUrl(assemblyUrl: string): string {
     throw new Error(`Invalid assembly URL: ${assemblyUrl}`)
   }
   return match[1] ?? ''
+}
+
+const portalMismatch = 'The response did not match the requested Portal'
+
+/** A Portal response must describe the Portal the request named. */
+function assertPortal(portal: Portal, portalId: string): Portal {
+  if (portal.id !== portalId) throw new InconsistentResponseError(portalMismatch)
+  return portal
 }
 
 function checkResult<T>(result: T | { error: string }): asserts result is T {
@@ -733,6 +797,205 @@ export class Transloadit {
         'The response did not match the requested Storage reference',
       )
     return { asset_id: receipt.asset_id, deleted_at: receipt.deleted_at }
+  }
+
+  // File Library Portals. Portal routes accept only `key` and `expires` in `auth`, so unlike the
+  // Storage routes above they are not signed for their method and path.
+
+  /**
+   * Creates a File Library Portal that shares folders or files of the Workspace with guests.
+   * A new Portal is a draft; publish it with `updatePortal()`. Requires `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async createPortal(options: CreatePortalOptions): Promise<Portal> {
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalCreateRequest>({
+      urlSuffix: '/file-library/portals',
+      method: 'post',
+      params: damPortalCreateRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    return damPortalCreatedResponseSchema.parse(result).portal
+  }
+
+  /**
+   * Lists one page of the Workspace's Portals. Requires `dam_portals:read` or `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async listPortals(options: ListPortalsOptions = {}): Promise<PortalsPage> {
+    const { signal, ...input } = options
+    const result = await this._remoteJson<
+      unknown,
+      OptionalAuthParams & z.output<typeof damPortalListRequestSchema>
+    >({
+      urlSuffix: '/file-library/portals',
+      method: 'get',
+      params: damPortalListRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    const { portals, next_cursor } = damPortalsListedResponseSchema.parse(result)
+    return { portals, next_cursor }
+  }
+
+  /**
+   * Reads a Portal with its folders, files and branding. Requires `dam_portals:read` or
+   * `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async getPortal(portalId: string, options: PortalRequestOptions = {}): Promise<Portal> {
+    const id = damIdSchema.parse(portalId)
+    const result = await this._remoteJson<unknown, OptionalAuthParams>({
+      urlSuffix: `/file-library/portals/${id}`,
+      method: 'get',
+      signal: options.signal,
+    })
+    checkResult(result)
+    return assertPortal(damPortalFoundResponseSchema.parse(result).portal, id)
+  }
+
+  /**
+   * Changes a Portal's settings, branding or state. Publishing a Portal without a password, or
+   * removing the password of a published one, makes it open to anyone with its URL and is refused
+   * unless `allow_passwordless: true` is set. Requires `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async updatePortal(portalId: string, options: UpdatePortalOptions): Promise<Portal> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalUpdateRequest>({
+      urlSuffix: `/file-library/portals/${id}`,
+      method: 'patch',
+      params: damPortalUpdateRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    return assertPortal(damPortalUpdatedResponseSchema.parse(result).portal, id)
+  }
+
+  /**
+   * Deletes a Portal and its guest links. The shared files stay in the File Library. Requires
+   * `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async deletePortal(portalId: string, options: DeletePortalOptions = {}): Promise<PortalDeleted> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<
+      unknown,
+      OptionalAuthParams & z.output<typeof damPortalDeleteRequestSchema>
+    >({
+      urlSuffix: `/file-library/portals/${id}`,
+      method: 'delete',
+      params: damPortalDeleteRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    const { portal_id } = damPortalDeletedResponseSchema.parse(result)
+    if (portal_id !== id) throw new InconsistentResponseError(portalMismatch)
+    return { portal_id }
+  }
+
+  /**
+   * Adds files to a Portal created with `files`. Files already in it are skipped. Requires
+   * `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async addPortalFiles(
+    portalId: string,
+    options: AddPortalFilesOptions,
+  ): Promise<PortalFilesAdded> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalFilesAddRequest>({
+      urlSuffix: `/file-library/portals/${id}/files`,
+      method: 'post',
+      params: damPortalFilesAddRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    const { added, duplicates, portal } = damPortalFilesAddedResponseSchema.parse(result)
+    return { added, duplicates, portal: assertPortal(portal, id) }
+  }
+
+  /**
+   * Creates a guest link to a Portal. Anyone holding the returned `url` can open the Portal
+   * without its password, with the link's permissions, so treat it as a secret: it is shown only
+   * once. Requires `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async createPortalLink(
+    portalId: string,
+    options: CreatePortalLinkOptions = {},
+  ): Promise<PortalLinkCreated> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalLinkCreateRequest>(
+      {
+        urlSuffix: `/file-library/portals/${id}/links`,
+        method: 'post',
+        params: damPortalLinkCreateRequestSchema.parse(input),
+        signal,
+      },
+    )
+    checkResult(result)
+    const { link, url } = damPortalLinkCreatedResponseSchema.parse(result)
+    if (link.portal_id !== id) throw new InconsistentResponseError(portalMismatch)
+    return { link, url }
+  }
+
+  /**
+   * Lists a Portal's guest links, without their secret URLs. Requires `dam_portals:read` or
+   * `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async listPortalLinks(
+    portalId: string,
+    options: PortalRequestOptions = {},
+  ): Promise<PortalLink[]> {
+    const id = damIdSchema.parse(portalId)
+    const result = await this._remoteJson<unknown, OptionalAuthParams>({
+      urlSuffix: `/file-library/portals/${id}/links`,
+      method: 'get',
+      signal: options.signal,
+    })
+    checkResult(result)
+    const { links } = damPortalLinksListedResponseSchema.parse(result)
+    if (links.some((link) => link.portal_id !== id))
+      throw new InconsistentResponseError(portalMismatch)
+    return links
+  }
+
+  /**
+   * Revokes a guest link, so its URL stops working. Requires `dam_portals:write`.
+   *
+   * @experimental The Portal API is in alpha and may change.
+   */
+  async revokePortalLink(
+    portalId: string,
+    linkId: string,
+    options: PortalRequestOptions = {},
+  ): Promise<PortalLinkRevoked> {
+    const id = damIdSchema.parse(portalId)
+    const link = damIdSchema.parse(linkId)
+    const result = await this._remoteJson<unknown, OptionalAuthParams>({
+      urlSuffix: `/file-library/portals/${id}/links/${link}`,
+      method: 'delete',
+      signal: options.signal,
+    })
+    checkResult(result)
+    const { link_id } = damPortalLinkRevokedResponseSchema.parse(result)
+    if (link_id !== link) throw new InconsistentResponseError(portalMismatch)
+    return { link_id }
   }
 
   /**

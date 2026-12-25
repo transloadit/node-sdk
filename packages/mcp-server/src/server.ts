@@ -11,7 +11,7 @@ import type { SevLogger } from '@transloadit/sev-logger'
 import type { ZodObject } from 'zod'
 
 import type { BuiltinCatalog } from './builtin-shortcuts.ts'
-import type { ToolName } from './tool-metadata.ts'
+import type { PortalToolName, ToolName } from './tool-metadata.ts'
 import type { WidgetContext } from './ui/assembly-result-widget.ts'
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -1517,6 +1517,175 @@ const toAssemblyInstructionsInput = (params: CreateAssemblyParams): AssemblyInst
   return rest as AssemblyInstructionsInput
 }
 
+/** Canonical File Library ID, as the SDK validates it again before any request. */
+const portalIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{21}[AQgw]$/)
+  .describe('Portal ID, as returned when the Portal was created or listed.')
+
+const portalRevisionSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{21}[AQgw]$/)
+  .optional()
+  .describe(
+    'revision from your last read of the Portal. The change is refused with DAM_PORTAL_REVISION_CONFLICT when the Portal changed since. Omit to change the latest version.',
+  )
+
+const portalPathsSchema = (maxItems: number, description: string) =>
+  z.array(z.string().min(1).max(513)).min(1).max(maxItems).describe(description)
+
+const portalExpiresAtSchema = z.iso.datetime({ offset: true }).nullable().optional()
+
+const portalPasswordSchema = z.string().min(8).max(256)
+
+const createPortalInputSchema = z
+  .object({
+    title: z.string().min(1).max(200).describe('Title guests see, up to 200 characters.'),
+    description: z
+      .string()
+      .max(4000)
+      .optional()
+      .describe('Text guests see below the title, up to 4,000 characters.'),
+    folders: portalPathsSchema(
+      20,
+      'Workspace-relative paths of up to 20 folders to share, such as clients/acme/2026-12. Guests always see the folders’ current files. Not combinable with files.',
+    ).optional(),
+    files: portalPathsSchema(
+      500,
+      'Workspace-relative paths of up to 500 files to share, such as clients/acme/brief.pdf. Not combinable with folders.',
+    ).optional(),
+    allow_downloads: z
+      .boolean()
+      .optional()
+      .describe('Whether guests may download originals and ZIP archives. Defaults to false.'),
+    expires_at: portalExpiresAtSchema.describe(
+      'ISO 8601 time after which guests can no longer open the Portal. Omit or null for no expiry.',
+    ),
+    password: portalPasswordSchema
+      .optional()
+      .describe('Password guests must enter, 8 to 256 characters.'),
+  })
+  .strict()
+
+const listPortalsInputSchema = z
+  .object({
+    cursor: portalIdSchema
+      .optional()
+      .describe('next_cursor from the previous page. Omit for the first page.'),
+  })
+  .strict()
+
+const portalReferenceInputSchema = z.object({ portal_id: portalIdSchema }).strict()
+
+const updatePortalInputSchema = z
+  .object({
+    portal_id: portalIdSchema,
+    revision: portalRevisionSchema,
+    title: z.string().min(1).max(200).optional().describe('New title.'),
+    description: z.string().max(4000).optional().describe('New description.'),
+    allow_downloads: z
+      .boolean()
+      .optional()
+      .describe('Whether guests may download originals and ZIP archives.'),
+    expires_at: portalExpiresAtSchema.describe(
+      'New expiry as an ISO 8601 time, or null to keep the Portal open indefinitely.',
+    ),
+    password: portalPasswordSchema
+      .nullable()
+      .optional()
+      .describe(
+        'New guest password, or null to remove it. Changing or removing it signs guests out.',
+      ),
+    folders: portalPathsSchema(
+      20,
+      'Folder paths that replace the shared folders of a Portal created with folders.',
+    ).optional(),
+    brand_name: z.string().max(200).optional().describe('Name guests see in the Portal header.'),
+    accent: z.enum(['blue', 'green', 'purple', 'gold']).optional().describe('Brand color.'),
+    show_social_sharing: z
+      .boolean()
+      .optional()
+      .describe('Whether guests see buttons to share the Portal on social networks.'),
+    state: z
+      .enum(['draft', 'published', 'disabled'])
+      .optional()
+      .describe(
+        'published opens the Portal to guests, disabled closes it while keeping its links, draft takes it back for editing.',
+      ),
+    allow_passwordless: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Set to true only when the user explicitly wants a Portal anyone with its URL can open: required to publish without a password or to remove the password of a published Portal.',
+      ),
+  })
+  .strict()
+
+const deletePortalInputSchema = z
+  .object({ portal_id: portalIdSchema, revision: portalRevisionSchema })
+  .strict()
+
+const addPortalFilesInputSchema = z
+  .object({
+    portal_id: portalIdSchema,
+    revision: portalRevisionSchema,
+    files: portalPathsSchema(500, 'Workspace-relative paths of the files to add.'),
+  })
+  .strict()
+
+const createPortalLinkInputSchema = z
+  .object({
+    portal_id: portalIdSchema,
+    download: z
+      .boolean()
+      .optional()
+      .describe('Whether guests with this link may download originals and ZIP archives.'),
+    add: z.boolean().optional().describe('Whether guests with this link may add files.'),
+    modify: z
+      .boolean()
+      .optional()
+      .describe('Whether guests with this link may rename and replace files.'),
+    expires_at: portalExpiresAtSchema.describe(
+      'ISO 8601 time when the link stops working. Omit or null to keep it as long as the Portal.',
+    ),
+  })
+  .strict()
+
+const revokePortalLinkInputSchema = z
+  .object({
+    portal_id: portalIdSchema,
+    link_id: portalIdSchema.describe('Guest link ID, as listed for the Portal.'),
+  })
+  .strict()
+
+const portalRecordSchema = z.record(z.string(), z.unknown())
+
+/** One shape for every Portal tool: each fills the fields its operation returns. */
+const portalToolOutputSchema = z.object({
+  status: z.enum(['ok', 'error']),
+  portal: portalRecordSchema.optional(),
+  portals: z.array(portalRecordSchema).optional(),
+  next_cursor: z.string().nullable().optional(),
+  portal_id: z.string().optional(),
+  added: z.number().int().nonnegative().optional(),
+  duplicates: z.number().int().nonnegative().optional(),
+  link: portalRecordSchema.optional(),
+  links: z.array(portalRecordSchema).optional(),
+  link_id: z.string().optional(),
+  url: z.string().optional(),
+  next_steps: z.array(z.string()).optional(),
+  errors: z.array(toolMessageSchema).optional(),
+  warnings: z.array(toolMessageSchema).optional(),
+})
+
+/** Recovery advice for Portal refusals whose API message alone does not say what to do next. */
+const portalErrorHints: Record<string, string> = {
+  DAM_PORTAL_REVISION_CONFLICT: 'Read the Portal again and retry with its current revision.',
+  DAM_PORTAL_PATH_NOT_FOUND: 'Check the paths; they are relative to the Workspace root.',
+  DAM_PORTAL_NOT_FOUND: 'List the Portals to find a current portal_id.',
+  DAM_PORTALS_UNAVAILABLE: 'The File Library is not enabled for this Workspace.',
+}
+
 const ownToolsByServer = new WeakMap<McpServer, Map<ToolName, RegisteredTool>>()
 
 /**
@@ -2629,6 +2798,148 @@ export const createTransloaditMcpServer = (
       return buildToolResponse(profile)
     },
   )
+
+  // Hosted MCP tokens cannot carry the Portal scopes, so these tools would only ever fail there.
+  if (authMode !== 'hosted') {
+    const portalToolError = (
+      name: PortalToolName,
+      error: unknown,
+      credentials: CredentialKind,
+    ): CallToolResult => {
+      const rejection = toAuthRejection(options, error, credentials, toolMetadata[name].scopes)
+      if (rejection) return rejection
+      if (error instanceof ApiError) {
+        const code = error.code ?? 'mcp_portal_request_failed'
+        return buildToolResponse(
+          {
+            status: 'error',
+            errors: [{ code, message: error.message, hint: portalErrorHints[code] }],
+          },
+          { isError: true },
+        )
+      }
+      // The SDK validates with its own Zod copy, so its errors are recognized by name.
+      if (error instanceof Error && error.name === 'ZodError') {
+        return { ...buildToolError('mcp_invalid_args', error.message), isError: true }
+      }
+      throw error
+    }
+
+    /** Runs one Portal operation with the caller's credentials and maps its failures. */
+    const runPortalTool = async (
+      name: PortalToolName,
+      extra: ToolExtra,
+      operation: (client: Transloadit) => Promise<Record<string, unknown>>,
+    ): Promise<CallToolResult> => {
+      const liveClient = createLiveClient(options, extra)
+      if ('error' in liveClient) return liveClient.error
+      try {
+        return buildToolResponse({ status: 'ok', ...(await operation(liveClient.client)) })
+      } catch (error) {
+        return portalToolError(name, error, liveClient.credentials)
+      }
+    }
+
+    register(
+      'transloadit_create_portal',
+      createPortalInputSchema,
+      portalToolOutputSchema,
+      async (args, extra) =>
+        runPortalTool('transloadit_create_portal', extra, async (client) => ({
+          portal: await client.createPortal(args),
+          next_steps: ['transloadit_update_portal', 'transloadit_create_portal_link'],
+        })),
+    )
+
+    register(
+      'transloadit_list_portals',
+      listPortalsInputSchema,
+      portalToolOutputSchema,
+      async (args, extra) =>
+        runPortalTool('transloadit_list_portals', extra, async (client) => ({
+          ...(await client.listPortals(args)),
+        })),
+    )
+
+    register(
+      'transloadit_get_portal',
+      portalReferenceInputSchema,
+      portalToolOutputSchema,
+      async ({ portal_id }, extra) =>
+        runPortalTool('transloadit_get_portal', extra, async (client) => ({
+          portal: await client.getPortal(portal_id),
+        })),
+    )
+
+    register(
+      'transloadit_update_portal',
+      updatePortalInputSchema,
+      portalToolOutputSchema,
+      async ({ portal_id, ...changes }, extra) =>
+        runPortalTool('transloadit_update_portal', extra, async (client) => ({
+          portal: await client.updatePortal(portal_id, changes),
+        })),
+    )
+
+    register(
+      'transloadit_delete_portal',
+      deletePortalInputSchema,
+      portalToolOutputSchema,
+      async ({ portal_id, revision }, extra) =>
+        runPortalTool('transloadit_delete_portal', extra, async (client) => ({
+          ...(await client.deletePortal(portal_id, { revision })),
+        })),
+    )
+
+    register(
+      'transloadit_add_portal_files',
+      addPortalFilesInputSchema,
+      portalToolOutputSchema,
+      async ({ portal_id, ...files }, extra) =>
+        runPortalTool('transloadit_add_portal_files', extra, async (client) => ({
+          ...(await client.addPortalFiles(portal_id, files)),
+        })),
+    )
+
+    register(
+      'transloadit_create_portal_link',
+      createPortalLinkInputSchema,
+      portalToolOutputSchema,
+      async ({ portal_id, ...link }, extra) =>
+        runPortalTool('transloadit_create_portal_link', extra, async (client) => ({
+          ...(await client.createPortalLink(portal_id, link)),
+          warnings: [
+            {
+              code: 'mcp_portal_link_secret',
+              message:
+                'Anyone with this url can open the Portal with the link’s permissions. It is shown only once.',
+              hint: 'Share it only with the intended recipients, and revoke the link when it is no longer needed.',
+            },
+          ],
+          next_steps: ['transloadit_revoke_portal_link'],
+        })),
+    )
+
+    register(
+      'transloadit_list_portal_links',
+      portalReferenceInputSchema,
+      portalToolOutputSchema,
+      async ({ portal_id }, extra) =>
+        runPortalTool('transloadit_list_portal_links', extra, async (client) => ({
+          links: await client.listPortalLinks(portal_id),
+        })),
+    )
+
+    register(
+      'transloadit_revoke_portal_link',
+      revokePortalLinkInputSchema,
+      portalToolOutputSchema,
+      async ({ portal_id, link_id }, extra) =>
+        runPortalTool('transloadit_revoke_portal_link', extra, async (client) => ({
+          ...(await client.revokePortalLink(portal_id, link_id)),
+        })),
+    )
+  }
 
   registerAssemblyResultWidget(server, {
     resultDomains: options.resultDomains,
