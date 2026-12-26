@@ -311,6 +311,7 @@ jobs:
       pages_artifact: ${{ env.PAGES_ARTIFACT }}
       pages_artifact_id: ${{ steps.upload.outputs.artifact_id }}
     env:
+      DEPENDABOT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' }}
       NODE_OPTIONS: --trace-deprecation --trace-warnings
       PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
     steps:
@@ -318,10 +319,29 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26.13.1'
+      - name: Require live test credentials
+        if: env.DEPENDABOT_PR != 'true'
+        env:
+          TRANSLOADIT_KEY: ${{ secrets.TRANSLOADIT_KEY }}
+          TRANSLOADIT_SECRET: ${{ secrets.TRANSLOADIT_SECRET }}
+        run: |
+          node <<'NODE'
+          if (!process.env.TRANSLOADIT_KEY?.trim() || !process.env.TRANSLOADIT_SECRET?.trim()) {
+            console.error('::error::Live tests require both TRANSLOADIT_KEY and TRANSLOADIT_SECRET.')
+            process.exit(1)
+          }
+          NODE
       - name: Install Corepack
         run: npm install --global corepack@0.36.0
       - run: corepack yarn install --immutable
+      - name: Run local Node and MCP tests
+        if: env.DEPENDABOT_PR == 'true'
+        # Vitest constructs clients even when collecting skipped Node API suites.
+        run: |
+          TRANSLOADIT_KEY='' TRANSLOADIT_SECRET='' corepack yarn test
+          corepack yarn workspace @transloadit/mcp-server test:e2e
       - name: Download cloudflared
+        if: env.DEPENDABOT_PR != 'true'
         run: |
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o cloudflared-linux-amd64 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared-linux-amd64
@@ -331,6 +351,7 @@ jobs:
       #        uses: mxschmitt/action-tmate@35b54afac29c97fb54faba5b513f8fbd1882f113
 
       - run: corepack yarn test
+        if: env.DEPENDABOT_PR != 'true'
         env:
           CLOUDFLARED_PATH: ${{ github.workspace }}/cloudflared-linux-amd64
           DEBUG: 'transloadit:*'
@@ -338,12 +359,14 @@ jobs:
           TRANSLOADIT_SECRET: ${{ secrets.TRANSLOADIT_SECRET }}
 
       - name: Run MCP server e2e tests
+        if: env.DEPENDABOT_PR != 'true'
         run: corepack yarn workspace @transloadit/mcp-server test:e2e
         env:
           TRANSLOADIT_KEY: ${{ secrets.TRANSLOADIT_KEY }}
           TRANSLOADIT_SECRET: ${{ secrets.TRANSLOADIT_SECRET }}
 
       - name: Run notify-url-relay real e2e test
+        if: env.DEPENDABOT_PR != 'true'
         run: corepack yarn workspace @transloadit/notify-url-relay test:real
         env:
           TRANSLOADIT_KEY: ${{ secrets.TRANSLOADIT_KEY }}
