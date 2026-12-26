@@ -108,7 +108,7 @@ export function createCli(): Cli {
   cli.register(StorageReceiptsSyncCommand)
   cli.register(ImageInitCommand)
 
-  // File Library Portal commands (alpha)
+  // File Library Portal commands
   cli.register(PortalsCreateCommand)
   cli.register(PortalsListCommand)
   cli.register(PortalsGetCommand)

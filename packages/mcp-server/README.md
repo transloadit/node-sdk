@@ -364,12 +364,11 @@ The JSON config accepts the same keys as `createTransloaditMcpHttpHandler()`, in
 | `transloadit_list_templates`             | yes     | `templates:read`                     | read-only                                       |
 | `transloadit_get_profile`                | yes     | `assemblies:read`, `templates:read`  | read-only, `_meta["openai/profile"]`            |
 
-### File Library Portal tools (alpha)
+### File Library Portal tools
 
 Self-hosted servers also offer tools to create and share File Library Portals: branded pages that
-share Workspace folders or files with guests. The Portal API is in alpha and these tools may
-change. The hosted server does not offer them, because hosted tokens cannot carry the Portal
-scopes; run the server with an Auth Key that has `dam_portals:read` and `dam_portals:write`.
+share Workspace folders or files with guests. The hosted server does not offer them, because
+hosted tokens cannot carry the Portal scopes; run the server with an Auth Key that has `dam_portals:read` and `dam_portals:write`.
 
 | Tool                             | Auth Key scope      | Notes                                                    |
 | -------------------------------- | ------------------- | -------------------------------------------------------- |
@@ -391,8 +390,9 @@ public Portal. A guest link URL opens the Portal without its password for anyone
 recipients.
 
 Every tool carries `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint` and
-`openWorldHint` annotations. `transloadit_create_assembly` is the only destructive one: export
-Robots such as `/s3/store` can overwrite files at their destination, so hosts should confirm it.
+`openWorldHint` annotations. Of the tools the hosted server offers, `transloadit_create_assembly`
+is the only destructive one: export Robots such as `/s3/store` can overwrite files at their
+destination, so hosts should confirm it.
 
 `transloadit_lint_assembly_instructions` validates complete, merged instructions locally. It does
 not fetch the Template named by `template_id`: resolve the Template and merge any Assembly or

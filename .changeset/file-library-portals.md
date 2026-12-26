@@ -6,7 +6,7 @@
 '@transloadit/mcp-server': minor
 ---
 
-Add experimental File Library Portal support. The Portal API is in alpha and may change.
+Add File Library Portal support.
 
 - SDK: `createPortal()`, `listPortals()`, `getPortal()`, `updatePortal()`, `deletePortal()`,
   `addPortalFiles()`, `createPortalLink()`, `listPortalLinks()` and `revokePortalLink()`, with

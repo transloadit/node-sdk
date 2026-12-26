@@ -39,7 +39,7 @@ export const toolNames = [
   'transloadit_get_profile',
 ] as const
 
-/** File Library Portal tools (alpha), registered outside hosted mode only. */
+/** File Library Portal tools, registered outside hosted mode only. */
 export const portalToolNames = [
   'transloadit_create_portal',
   'transloadit_list_portals',
@@ -243,12 +243,11 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   },
 }
 
-const portalAlpha = 'File Library Portals are in alpha and may change.'
-
 const portalToolMetadata: Record<PortalToolName, ToolMetadata> = {
   transloadit_create_portal: {
     title: 'Create File Library Portal',
-    description: `Create a Portal: a branded web page that shares File Library folders or files with guests outside the Workspace. Pass a title and either folders (always shows their current files) or files (a fixed selection), or neither to add files later. A new Portal is a draft that guests cannot open until it is published; set a password to protect it. Returns the portal with its id, revision and url. ${portalAlpha}`,
+    description:
+      'Create a Portal: a branded web page that shares File Library folders or files with guests outside the Workspace. Pass a title and either folders (always shows their current files) or files (a fixed selection), or neither to add files later. A new Portal is a draft that guests cannot open until it is published; set a password to protect it. Returns the portal with its id, revision and url.',
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -260,21 +259,24 @@ const portalToolMetadata: Record<PortalToolName, ToolMetadata> = {
   },
   transloadit_list_portals: {
     title: 'List File Library Portals',
-    description: `List the Workspace’s Portals, up to 200 per page. Returns portals with their id, title, state (draft, published or disabled), url and revision. Pass next_cursor as cursor for the next page until it is null. ${portalAlpha}`,
+    description:
+      'List the Workspace’s Portals, up to 200 per page. Returns portals with their id, title, state (draft, published or disabled), url and revision. Pass next_cursor as cursor for the next page until it is null.',
     annotations: readOnly,
     access: 'account',
     scopes: [portalScopes.read],
   },
   transloadit_get_portal: {
     title: 'Get File Library Portal',
-    description: `Read one Portal by portal_id, including whether it has a password, its shared folders and the files guests can see. Returns the portal with its current revision. ${portalAlpha}`,
+    description:
+      'Read one Portal by portal_id, including whether it has a password, its shared folders and the files guests can see. Returns the portal with its current revision.',
     annotations: readOnly,
     access: 'account',
     scopes: [portalScopes.read],
   },
   transloadit_update_portal: {
     title: 'Update File Library Portal',
-    description: `Change a Portal’s settings, branding or state. Only the fields you pass change. state published opens the Portal to guests, disabled closes it, draft takes it back for editing. Publishing without a password, or removing the password (password: null) of a published Portal, lets anyone with its URL see the shared files, so it is refused unless allow_passwordless is true: only set that when the user explicitly asked for a public Portal. Changing or removing the password signs guests out. Pass revision from your last read to avoid overwriting concurrent changes. ${portalAlpha}`,
+    description:
+      'Change a Portal’s settings, branding or state. Only the fields you pass change. state published opens the Portal to guests, disabled closes it, draft takes it back for editing. Publishing without a password, or removing the password (password: null) of a published Portal, lets anyone with its URL see the shared files, so it is refused unless allow_passwordless is true: only set that when the user explicitly asked for a public Portal. Changing or removing the password signs guests out. Pass revision from your last read to avoid overwriting concurrent changes.',
     annotations: {
       readOnlyHint: false,
       // Publishing exposes files to guests and a new password signs them out.
@@ -287,7 +289,8 @@ const portalToolMetadata: Record<PortalToolName, ToolMetadata> = {
   },
   transloadit_delete_portal: {
     title: 'Delete File Library Portal',
-    description: `Delete a Portal and all its guest links, so guests can no longer open it. The shared files stay in the File Library. This cannot be undone. Returns the deleted portal_id. ${portalAlpha}`,
+    description:
+      'Delete a Portal and all its guest links, so guests can no longer open it. The shared files stay in the File Library. This cannot be undone. Returns the deleted portal_id.',
     annotations: {
       readOnlyHint: false,
       destructiveHint: true,
@@ -299,7 +302,8 @@ const portalToolMetadata: Record<PortalToolName, ToolMetadata> = {
   },
   transloadit_add_portal_files: {
     title: 'Add files to a File Library Portal',
-    description: `Add Workspace files by path to a Portal that shares a selection of files (not folders). Files already in the Portal are skipped; a Portal holds up to 500 files. If the Portal is published, guests see the new files at once. Returns added, duplicates and the updated portal. ${portalAlpha}`,
+    description:
+      'Add Workspace files by path to a Portal that shares a selection of files (not folders). Files already in the Portal are skipped; a Portal holds up to 500 files. If the Portal is published, guests see the new files at once. Returns added, duplicates and the updated portal.',
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -311,7 +315,8 @@ const portalToolMetadata: Record<PortalToolName, ToolMetadata> = {
   },
   transloadit_create_portal_link: {
     title: 'Create File Library Portal guest link',
-    description: `Create a guest link to a Portal. The returned url opens the Portal without its password for anyone who has it, with the link’s permissions (download, add and modify all default to false), until it expires or is revoked. Treat the url as a secret: hand it only to the people the user named, and do not post it publicly. It is shown only once. ${portalAlpha}`,
+    description:
+      'Create a guest link to a published Portal. The returned url opens the Portal without its password for anyone who has it, with the link’s permissions (download, add and modify all default to false), until it expires or is revoked. Treat the url as a secret: hand it only to the people the user named, and do not post it publicly. It is shown only once.',
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -323,14 +328,16 @@ const portalToolMetadata: Record<PortalToolName, ToolMetadata> = {
   },
   transloadit_list_portal_links: {
     title: 'List File Library Portal guest links',
-    description: `List a Portal’s guest links with their id, permissions and expiry, without their secret URLs. Use the id to revoke a link. ${portalAlpha}`,
+    description:
+      'List a Portal’s guest links with their id, permissions and expiry, without their secret URLs. Use the id to revoke a link.',
     annotations: readOnly,
     access: 'account',
     scopes: [portalScopes.read],
   },
   transloadit_revoke_portal_link: {
     title: 'Revoke File Library Portal guest link',
-    description: `Revoke a Portal guest link by portal_id and link_id, so its URL stops working at once. Returns the revoked link_id. ${portalAlpha}`,
+    description:
+      'Revoke a Portal guest link by portal_id and link_id, so its URL stops working at once. Returns the revoked link_id.',
     annotations: {
       readOnlyHint: false,
       destructiveHint: true,

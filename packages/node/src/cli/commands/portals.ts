@@ -6,8 +6,7 @@ import { damPortalAccents, damPortalStates } from '../../alphalib/types/damPorta
 import { CliInputError } from '../errors.ts'
 import { AuthenticatedCommand } from './BaseCommand.ts'
 
-const category = 'File Library Portals (alpha)'
-const alphaNotice = 'The Portal API is in alpha and may change.'
+const category = 'File Library Portals'
 
 /** Reads a guest password from stdin, so it never lands in shell history or the process list. */
 async function readPasswordFromStdin(): Promise<string> {
@@ -69,7 +68,8 @@ export class PortalsCreateCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'Create a File Library Portal that shares folders or files with guests',
-    details: `Shares either folders (--folder, always showing their current files) or a selection of files (--file). Leave both out to create an empty Portal and add files later. A new Portal is a draft; publish it with \`portals update --state published\`. Needs an Auth Key with the dam_portals:write scope. ${alphaNotice}`,
+    details:
+      'Shares either folders (--folder, always showing their current files) or a selection of files (--file). Leave both out to create an empty Portal and add files later. A new Portal is a draft; publish it with `portals update --state published`. Needs an Auth Key with the dam_portals:write scope.',
     examples: [
       [
         'Share a folder',
@@ -120,7 +120,8 @@ export class PortalsListCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'List the Workspace’s File Library Portals',
-    details: `Prints one page of Portals. Pass the printed cursor as --cursor for the next page. Needs an Auth Key with the dam_portals:read or dam_portals:write scope. ${alphaNotice}`,
+    details:
+      'Prints one page of Portals. Pass the printed cursor as --cursor for the next page. Needs an Auth Key with the dam_portals:read or dam_portals:write scope.',
     examples: [['List Portals', 'transloadit portals list']],
   })
 
@@ -146,7 +147,7 @@ export class PortalsGetCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'Show a File Library Portal with its folders and files',
-    details: `Needs an Auth Key with the dam_portals:read or dam_portals:write scope. ${alphaNotice}`,
+    details: 'Needs an Auth Key with the dam_portals:read or dam_portals:write scope.',
     examples: [['Show a Portal', 'transloadit portals get PORTAL_ID']],
   })
 
@@ -164,7 +165,8 @@ export class PortalsUpdateCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'Change a File Library Portal’s settings, branding or state',
-    details: `Only the given settings change. Publishing a Portal without a password, or removing the password of a published one, lets anyone with its URL open it, so it is refused without --allow-passwordless. Pass --revision from \`portals get\` to refuse the change when the Portal changed meanwhile. Needs an Auth Key with the dam_portals:write scope. ${alphaNotice}`,
+    details:
+      'Only the given settings change. Publishing a Portal without a password, or removing the password of a published one, lets anyone with its URL open it, so it is refused without --allow-passwordless. Pass --revision from `portals get` to refuse the change when the Portal changed meanwhile. Needs an Auth Key with the dam_portals:write scope.',
     examples: [
       [
         'Publish behind a password',
@@ -248,7 +250,8 @@ export class PortalsDeleteCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'Delete a File Library Portal and its guest links',
-    details: `The shared files stay in the File Library. Needs an Auth Key with the dam_portals:write scope. ${alphaNotice}`,
+    details:
+      'The shared files stay in the File Library. Needs an Auth Key with the dam_portals:write scope.',
     examples: [['Delete a Portal', 'transloadit portals delete PORTAL_ID']],
   })
 
@@ -269,7 +272,8 @@ export class PortalsAddFilesCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'Add files to a File Library Portal that shares a selection of files',
-    details: `Files already in the Portal are skipped. A Portal holds up to 500 files. Needs an Auth Key with the dam_portals:write scope. ${alphaNotice}`,
+    details:
+      'Files already in the Portal are skipped. A Portal holds up to 500 files. Needs an Auth Key with the dam_portals:write scope.',
     examples: [
       ['Add two files', 'transloadit portals add-files PORTAL_ID briefs/q1.pdf briefs/q2.pdf'],
     ],
@@ -299,7 +303,8 @@ export class PortalsLinksCreateCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'Create a guest link that opens a File Library Portal without its password',
-    details: `Anyone holding the printed URL can open the Portal with the link’s permissions, so share it like a password. It is shown only once. Revoke it with \`portals links revoke\`. Needs an Auth Key with the dam_portals:write scope. ${alphaNotice}`,
+    details:
+      'The Portal must be published. Anyone holding the printed URL can open the Portal with the link’s permissions, so share it like a password. It is shown only once. Revoke it with `portals links revoke`. Needs an Auth Key with the dam_portals:write scope.',
     examples: [
       ['View-only link', 'transloadit portals links create PORTAL_ID'],
       [
@@ -341,7 +346,8 @@ export class PortalsLinksListCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'List a File Library Portal’s guest links',
-    details: `Their secret URLs are not shown again. Needs an Auth Key with the dam_portals:read or dam_portals:write scope. ${alphaNotice}`,
+    details:
+      'Their secret URLs are not shown again. Needs an Auth Key with the dam_portals:read or dam_portals:write scope.',
     examples: [['List guest links', 'transloadit portals links list PORTAL_ID']],
   })
 
@@ -361,7 +367,7 @@ export class PortalsLinksRevokeCommand extends AuthenticatedCommand {
   static override usage = Command.Usage({
     category,
     description: 'Revoke a File Library Portal guest link',
-    details: `Its URL stops working. Needs an Auth Key with the dam_portals:write scope. ${alphaNotice}`,
+    details: 'Its URL stops working. Needs an Auth Key with the dam_portals:write scope.',
     examples: [['Revoke a link', 'transloadit portals links revoke PORTAL_ID LINK_ID']],
   })
 

@@ -61,17 +61,18 @@ afterEach(async () => {
 })
 
 describe('File Library Portal tools', () => {
-  it('are listed with descriptions that flag alpha, public links and the passwordless guard', async () => {
+  it('are listed with descriptions that flag public links and the passwordless guard', async () => {
     const connected = await connect(selfHosted)
     const { tools } = await connected.listTools()
     const names = tools.map((tool) => tool.name)
     for (const name of portalToolNames) expect(names).toContain(name)
 
     for (const name of portalToolNames) {
-      expect(toolMetadata[name].description, name).toContain('alpha')
+      expect(toolMetadata[name].description, name).not.toMatch(/alpha|experimental|may change/i)
     }
     expect(toolMetadata.transloadit_update_portal.description).toContain('allow_passwordless')
     expect(toolMetadata.transloadit_create_portal_link.description).toMatch(/secret/)
+    expect(toolMetadata.transloadit_create_portal_link.description).toContain('published Portal')
     expect(toolMetadata.transloadit_delete_portal.annotations.destructiveHint).toBe(true)
     expect(toolMetadata.transloadit_list_portals.annotations.readOnlyHint).toBe(true)
   })

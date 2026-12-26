@@ -1683,6 +1683,10 @@ const portalErrorHints: Record<string, string> = {
   DAM_PORTAL_REVISION_CONFLICT: 'Read the Portal again and retry with its current revision.',
   DAM_PORTAL_PATH_NOT_FOUND: 'Check the paths; they are relative to the Workspace root.',
   DAM_PORTAL_NOT_FOUND: 'List the Portals to find a current portal_id.',
+  DAM_PORTAL_LINK_NOT_FOUND: 'List the Portal’s guest links to find a current link_id.',
+  DAM_PORTAL_NOT_PUBLISHED: 'Publish the Portal with transloadit_update_portal first.',
+  DAM_PORTAL_FILES_UNAVAILABLE:
+    'Leave out files that are in Trash, in a protected folder or awaiting approval.',
   DAM_PORTALS_UNAVAILABLE: 'The File Library is not enabled for this Workspace.',
 }
 

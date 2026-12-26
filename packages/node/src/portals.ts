@@ -12,9 +12,6 @@ import type {
   damPortalUpdateRequestSchema,
 } from './alphalib/types/damPortal.ts'
 
-// File Library Portals are in alpha: these shapes follow the API and may change before it is
-// generally available.
-
 /** A File Library Portal with its shared folders, files and branding. */
 export type Portal = DamPortalDetail
 

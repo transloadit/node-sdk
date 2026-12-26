@@ -805,8 +805,6 @@ export class Transloadit {
   /**
    * Creates a File Library Portal that shares folders or files of the Workspace with guests.
    * A new Portal is a draft; publish it with `updatePortal()`. Requires `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async createPortal(options: CreatePortalOptions): Promise<Portal> {
     const { signal, ...input } = options
@@ -822,8 +820,6 @@ export class Transloadit {
 
   /**
    * Lists one page of the Workspace's Portals. Requires `dam_portals:read` or `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async listPortals(options: ListPortalsOptions = {}): Promise<PortalsPage> {
     const { signal, ...input } = options
@@ -844,8 +840,6 @@ export class Transloadit {
   /**
    * Reads a Portal with its folders, files and branding. Requires `dam_portals:read` or
    * `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async getPortal(portalId: string, options: PortalRequestOptions = {}): Promise<Portal> {
     const id = damIdSchema.parse(portalId)
@@ -862,8 +856,6 @@ export class Transloadit {
    * Changes a Portal's settings, branding or state. Publishing a Portal without a password, or
    * removing the password of a published one, makes it open to anyone with its URL and is refused
    * unless `allow_passwordless: true` is set. Requires `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async updatePortal(portalId: string, options: UpdatePortalOptions): Promise<Portal> {
     const id = damIdSchema.parse(portalId)
@@ -881,8 +873,6 @@ export class Transloadit {
   /**
    * Deletes a Portal and its guest links. The shared files stay in the File Library. Requires
    * `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async deletePortal(portalId: string, options: DeletePortalOptions = {}): Promise<PortalDeleted> {
     const id = damIdSchema.parse(portalId)
@@ -905,8 +895,6 @@ export class Transloadit {
   /**
    * Adds files to a Portal created with `files`. Files already in it are skipped. Requires
    * `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async addPortalFiles(
     portalId: string,
@@ -926,11 +914,9 @@ export class Transloadit {
   }
 
   /**
-   * Creates a guest link to a Portal. Anyone holding the returned `url` can open the Portal
-   * without its password, with the link's permissions, so treat it as a secret: it is shown only
-   * once. Requires `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
+   * Creates a guest link to a published Portal. Anyone holding the returned `url` can open the
+   * Portal without its password, with the link's permissions, so treat it as a secret: it is
+   * shown only once. Requires `dam_portals:write`.
    */
   async createPortalLink(
     portalId: string,
@@ -955,8 +941,6 @@ export class Transloadit {
   /**
    * Lists a Portal's guest links, without their secret URLs. Requires `dam_portals:read` or
    * `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async listPortalLinks(
     portalId: string,
@@ -977,8 +961,6 @@ export class Transloadit {
 
   /**
    * Revokes a guest link, so its URL stops working. Requires `dam_portals:write`.
-   *
-   * @experimental The Portal API is in alpha and may change.
    */
   async revokePortalLink(
     portalId: string,

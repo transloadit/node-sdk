@@ -1405,11 +1405,11 @@ When both `--template` and steps input are provided, Transloadit merges the temp
 the provided steps before linting, matching the API's runtime behavior. If the template sets
 `allow_steps_override=false`, providing steps will fail with `TEMPLATE_DENIES_STEPS_OVERRIDE`.
 
-### File Library Portals (alpha)
+### File Library Portals
 
 A Portal is a branded page that shares File Library folders or files with guests outside your
-Workspace. The Portal API is in alpha and may change. These commands need an Auth Key with the
-`dam_portals:read` scope for reads, or `dam_portals:write` for changes.
+Workspace. These commands need an Auth Key with the `dam_portals:read` scope for reads, or
+`dam_portals:write` for changes.
 
 ```bash
 # Share a folder; guests always see its current files
@@ -2305,10 +2305,7 @@ Lists all Template Credentials. See [API documentation](https://transloadit.com/
 
 Creates an `objectMode` `Readable` stream that automates handling of `listTemplateCredentials` pagination. Similar to `streamAssemblies`.
 
-### File Library Portals (alpha)
-
-> [!WARNING]
-> The Portal API is in alpha. These methods are experimental and may change in a minor release.
+### File Library Portals
 
 A Portal shares File Library folders (`folders`, always showing their current files) or a
 selection of files (`files`) with guests. Reads need an Auth Key with the `dam_portals:read` or
@@ -2357,9 +2354,10 @@ Deletes the Portal and its guest links. The shared files stay in the File Librar
 
 #### async createPortalLink(portalId, options)
 
-Creates a guest link with optional `download`, `add` and `modify` permissions (all `false` by
-default) and `expires_at`. Returns `{ link, url }`. Anyone with `url` can open the Portal without
-its password, and it is returned only once, so store and share it like a secret.
+Creates a guest link to a published Portal, with optional `download`, `add` and `modify`
+permissions (all `false` by default) and `expires_at`. Returns `{ link, url }`. Anyone with `url`
+can open the Portal without its password, and it is returned only once, so store and share it like
+a secret.
 
 #### async listPortalLinks(portalId)
 

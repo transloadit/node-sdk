@@ -52,9 +52,14 @@ function pipeStdin(text: string): void {
   Object.defineProperty(process, 'stdin', { value: stdin, configurable: true })
 }
 
-test('help marks the Portal commands as alpha', async () => {
+test('help names the scope a Portal command needs, without a stability warning', async () => {
   await main(['portals', 'create', '--help'])
-  expect(process.stdout.write).toHaveBeenCalledWith(expect.stringContaining('alpha'))
+  const help = vi
+    .mocked(process.stdout.write)
+    .mock.calls.map(([chunk]) => String(chunk))
+    .join('')
+  expect(help).toContain('dam_portals:write')
+  expect(help).not.toMatch(/alpha|experimental|may change/i)
 })
 
 test('creates a folder Portal with the password read from stdin', async () => {
