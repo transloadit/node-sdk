@@ -481,6 +481,20 @@ function getAssemblyIdFromUrl(assemblyUrl: string): string {
 
 const portalMismatch = 'The response did not match the requested Portal'
 
+/**
+ * Parses a Portal response. A response that does not match the contract means the request may
+ * still have been applied, so it is reported as an inconsistent response, not as bad input.
+ */
+function parsePortalResponse<T extends z.ZodTypeAny>(schema: T, result: unknown): z.output<T> {
+  const parsed = schema.safeParse(result)
+  if (!parsed.success)
+    throw new InconsistentResponseError(
+      `The API returned an unexpected Portal response: ${parsed.error.message}`,
+      { cause: parsed.error },
+    )
+  return parsed.data
+}
+
 /** A Portal response must describe the Portal the request named. */
 function assertPortal(portal: Portal, portalId: string): Portal {
   if (portal.id !== portalId) throw new InconsistentResponseError(portalMismatch)
@@ -799,8 +813,8 @@ export class Transloadit {
     return { asset_id: receipt.asset_id, deleted_at: receipt.deleted_at }
   }
 
-  // File Library Portals. Portal routes accept only `key` and `expires` in `auth`, so unlike the
-  // Storage routes above they are not signed for their method and path.
+  // File Library Portals. Portal routes accept only `key` and `expires` in `auth`, plus a
+  // top-level `nonce`, which every Portal request signs.
 
   /**
    * Creates a File Library Portal that shares folders or files of the Workspace with guests.
@@ -810,12 +824,13 @@ export class Transloadit {
     const { signal, ...input } = options
     const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalCreateRequest>({
       urlSuffix: '/file-library/portals',
+      signNonce: true,
       method: 'post',
       params: damPortalCreateRequestSchema.parse(input),
       signal,
     })
     checkResult(result)
-    return damPortalCreatedResponseSchema.parse(result).portal
+    return parsePortalResponse(damPortalCreatedResponseSchema, result).portal
   }
 
   /**
@@ -828,12 +843,13 @@ export class Transloadit {
       OptionalAuthParams & z.output<typeof damPortalListRequestSchema>
     >({
       urlSuffix: '/file-library/portals',
+      signNonce: true,
       method: 'get',
       params: damPortalListRequestSchema.parse(input),
       signal,
     })
     checkResult(result)
-    const { portals, next_cursor } = damPortalsListedResponseSchema.parse(result)
+    const { portals, next_cursor } = parsePortalResponse(damPortalsListedResponseSchema, result)
     return { portals, next_cursor }
   }
 
@@ -845,11 +861,12 @@ export class Transloadit {
     const id = damIdSchema.parse(portalId)
     const result = await this._remoteJson<unknown, OptionalAuthParams>({
       urlSuffix: `/file-library/portals/${id}`,
+      signNonce: true,
       method: 'get',
       signal: options.signal,
     })
     checkResult(result)
-    return assertPortal(damPortalFoundResponseSchema.parse(result).portal, id)
+    return assertPortal(parsePortalResponse(damPortalFoundResponseSchema, result).portal, id)
   }
 
   /**
@@ -862,12 +879,13 @@ export class Transloadit {
     const { signal, ...input } = options
     const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalUpdateRequest>({
       urlSuffix: `/file-library/portals/${id}`,
+      signNonce: true,
       method: 'patch',
       params: damPortalUpdateRequestSchema.parse(input),
       signal,
     })
     checkResult(result)
-    return assertPortal(damPortalUpdatedResponseSchema.parse(result).portal, id)
+    return assertPortal(parsePortalResponse(damPortalUpdatedResponseSchema, result).portal, id)
   }
 
   /**
@@ -882,12 +900,13 @@ export class Transloadit {
       OptionalAuthParams & z.output<typeof damPortalDeleteRequestSchema>
     >({
       urlSuffix: `/file-library/portals/${id}`,
+      signNonce: true,
       method: 'delete',
       params: damPortalDeleteRequestSchema.parse(input),
       signal,
     })
     checkResult(result)
-    const { portal_id } = damPortalDeletedResponseSchema.parse(result)
+    const { portal_id } = parsePortalResponse(damPortalDeletedResponseSchema, result)
     if (portal_id !== id) throw new InconsistentResponseError(portalMismatch)
     return { portal_id }
   }
@@ -904,12 +923,16 @@ export class Transloadit {
     const { signal, ...input } = options
     const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalFilesAddRequest>({
       urlSuffix: `/file-library/portals/${id}/files`,
+      signNonce: true,
       method: 'post',
       params: damPortalFilesAddRequestSchema.parse(input),
       signal,
     })
     checkResult(result)
-    const { added, duplicates, portal } = damPortalFilesAddedResponseSchema.parse(result)
+    const { added, duplicates, portal } = parsePortalResponse(
+      damPortalFilesAddedResponseSchema,
+      result,
+    )
     return { added, duplicates, portal: assertPortal(portal, id) }
   }
 
@@ -927,13 +950,14 @@ export class Transloadit {
     const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalLinkCreateRequest>(
       {
         urlSuffix: `/file-library/portals/${id}/links`,
+        signNonce: true,
         method: 'post',
         params: damPortalLinkCreateRequestSchema.parse(input),
         signal,
       },
     )
     checkResult(result)
-    const { link, url } = damPortalLinkCreatedResponseSchema.parse(result)
+    const { link, url } = parsePortalResponse(damPortalLinkCreatedResponseSchema, result)
     if (link.portal_id !== id) throw new InconsistentResponseError(portalMismatch)
     return { link, url }
   }
@@ -949,11 +973,12 @@ export class Transloadit {
     const id = damIdSchema.parse(portalId)
     const result = await this._remoteJson<unknown, OptionalAuthParams>({
       urlSuffix: `/file-library/portals/${id}/links`,
+      signNonce: true,
       method: 'get',
       signal: options.signal,
     })
     checkResult(result)
-    const { links } = damPortalLinksListedResponseSchema.parse(result)
+    const { links } = parsePortalResponse(damPortalLinksListedResponseSchema, result)
     if (links.some((link) => link.portal_id !== id))
       throw new InconsistentResponseError(portalMismatch)
     return links
@@ -971,11 +996,12 @@ export class Transloadit {
     const link = damIdSchema.parse(linkId)
     const result = await this._remoteJson<unknown, OptionalAuthParams>({
       urlSuffix: `/file-library/portals/${id}/links/${link}`,
+      signNonce: true,
       method: 'delete',
       signal: options.signal,
     })
     checkResult(result)
-    const { link_id } = damPortalLinkRevokedResponseSchema.parse(result)
+    const { link_id } = parsePortalResponse(damPortalLinkRevokedResponseSchema, result)
     if (link_id !== link) throw new InconsistentResponseError(portalMismatch)
     return { link_id }
   }
@@ -2013,6 +2039,8 @@ export class Transloadit {
     params?: TParams
     /** Sign the request's method and path into `params.auth`, as Storage requests require. */
     signEndpoint?: boolean
+    /** Sign a fresh random top-level `nonce` into every attempt, as the Portal routes accept. */
+    signNonce?: boolean
     fields?: Fields
     headers?: Headers
     signal?: AbortSignal
@@ -2025,6 +2053,7 @@ export class Transloadit {
       method = 'get',
       params: paramsInput = {},
       signEndpoint = false,
+      signNonce = false,
       fields,
       headers,
       signal,
@@ -2049,20 +2078,22 @@ export class Transloadit {
         }
       : requested
 
-    if (method === 'get') {
-      url = this._appendParamsToUrl(url, params)
-    }
-
-    log('Sending request', method, url)
+    const baseUrl = url
 
     // todo use got.retry instead because we are no longer using FormData (which is a stream and can only be used once)
     // https://github.com/sindresorhus/got/issues/1282
     for (let retryCount = 0; ; retryCount++) {
       let form: FormData | undefined
+      const attemptParams: OptionalAuthParams = signNonce
+        ? { ...params, nonce: randomUUID() }
+        : params
+
+      url = method === 'get' ? this._appendParamsToUrl(baseUrl, attemptParams) : baseUrl
+      if (retryCount === 0) log('Sending request', method, url)
 
       if (method === 'post' || method === 'patch' || method === 'put' || method === 'delete') {
         form = new FormData()
-        this._appendForm(form, params, fields)
+        this._appendForm(form, attemptParams, fields)
       }
 
       const requestOpts: OptionsOfJSONResponseBody = {

@@ -18,6 +18,8 @@ export interface OptionalAuthParams {
     /** URL path of the request these params are signed for, without the query string. */
     path?: string
   }
+  /** Unique random value signed with the request. */
+  nonce?: string
 }
 
 // todo make zod schemas for these types in the backend for these too (in alphalib?)

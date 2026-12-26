@@ -37,7 +37,7 @@ function signedForm(body: unknown): Record<string, unknown> {
   return formParams(body)
 }
 
-test('creates a Portal with signed params that carry only the key and expiry in auth', async () => {
+test('creates a Portal with signed params that carry the key, expiry and a nonce', async () => {
   let sent: Record<string, unknown> | undefined
   const request = nock(origin)
     .post('/file-library/portals', (body) => {
@@ -52,6 +52,7 @@ test('creates a Portal with signed params that carry only the key and expiry in 
   expect(request.isDone()).toBe(true)
   expect(sent).toEqual({
     auth: { key: 'key', expires: expect.any(String) },
+    nonce: expect.stringMatching(/^[0-9a-f-]{36}$/),
     title: 'Spring campaign',
     description: '',
     allow_downloads: false,
@@ -67,7 +68,8 @@ test('lists Portals page by page with a signed query', async () => {
       return (
         query.signature === signParamsSync(String(query.params), 'secret') &&
         params.cursor === otherPortalId &&
-        params.auth.method === undefined
+        params.auth.method === undefined &&
+        typeof params.nonce === 'string'
       )
     })
     .reply(200, {
@@ -191,8 +193,12 @@ test('creates, lists and revokes guest links', async () => {
     .get(`/file-library/portals/${portalId}/links`)
     .query(true)
     .reply(200, { ok: 'DAM_PORTAL_LINKS_LISTED', message: 'Listed', links: [portalLink] })
+  let revoked: Record<string, unknown> | undefined
   nock(origin)
-    .delete(`/file-library/portals/${portalId}/links/${linkId}`)
+    .delete(`/file-library/portals/${portalId}/links/${linkId}`, (body) => {
+      revoked = signedForm(body)
+      return true
+    })
     .reply(200, { ok: 'DAM_PORTAL_LINK_REVOKED', message: 'Revoked', link_id: linkId })
 
   await expect(client.createPortalLink(portalId, { download: true })).resolves.toEqual({
@@ -202,6 +208,34 @@ test('creates, lists and revokes guest links', async () => {
   expect(sent).toMatchObject({ download: true, add: false, modify: false })
   await expect(client.listPortalLinks(portalId)).resolves.toEqual([portalLink])
   await expect(client.revokePortalLink(portalId, linkId)).resolves.toEqual({ link_id: linkId })
+  expect(revoked).toEqual({
+    auth: { key: 'key', expires: expect.any(String) },
+    nonce: expect.any(String),
+  })
+  // Every request signs its own nonce.
+  expect(revoked?.nonce).not.toBe(sent?.nonce)
+})
+
+test('accepts response fields it does not know yet', async () => {
+  nock(origin)
+    .get(`/file-library/portals/${portalId}`)
+    .query(true)
+    .reply(200, {
+      ok: 'DAM_PORTAL_FOUND',
+      message: 'Found',
+      portal: { ...portal, future_field: true },
+      future_envelope_field: 1,
+    })
+  await expect(client.getPortal(portalId)).resolves.toEqual(portal)
+})
+
+test('reports a malformed response as inconsistent, not as invalid input', async () => {
+  nock(origin)
+    .post(`/file-library/portals/${portalId}/links`)
+    .reply(200, { ok: 'DAM_PORTAL_LINK_CREATED', message: 'Created', link: portalLink })
+  const pending = client.createPortalLink(portalId)
+  await expect(pending).rejects.toBeInstanceOf(InconsistentResponseError)
+  await expect(pending).rejects.toThrow(/unexpected Portal response/)
 })
 
 test('refuses link responses for another Portal', async () => {
@@ -221,5 +255,5 @@ test('passes the abort signal to the request', async () => {
   const controller = new AbortController()
   const pending = client.listPortals({ signal: controller.signal })
   controller.abort()
-  await expect(pending).rejects.toThrow()
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
 })

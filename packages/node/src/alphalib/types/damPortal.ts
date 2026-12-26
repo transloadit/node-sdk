@@ -4,8 +4,9 @@ import { zodCodePointLength, zodStableJsonDefault } from '../lib/zodInputSemanti
 import { describeApiParameter, describeApiParameterFields } from './apiParameterDescription.ts'
 import { damIdSchema, damPathMaxCodePoints } from './storageAsset.ts'
 
-// The SDK signs every request itself, so these request schemas leave out the `auth` and `nonce`
-// envelope that API2's own copies of them validate.
+// The SDK signs every request itself, adding the `auth` and `nonce` envelope, so these request
+// schemas leave it out. Request schemas are strict; response schemas are not, so a field the API
+// adds later does not break clients that are already installed.
 
 /** Folders one live Portal shares side by side. */
 export const damPortalMaxFolders = 20
@@ -234,7 +235,6 @@ export const damPortalSummarySchema = z
       },
     ),
   )
-  .strict()
 
 /** One shared folder of a live Portal. */
 export const damPortalFolderSchema = z
@@ -255,7 +255,6 @@ export const damPortalFolderSchema = z
       },
     ),
   )
-  .strict()
 
 /** One file a Portal shares. */
 export const damPortalFileSchema = z
@@ -272,7 +271,6 @@ export const damPortalFileSchema = z
       { id: 'Storage asset ID of the file.', size: 'Size in bytes.' },
     ),
   )
-  .strict()
 
 /** One Portal with its folders, files and branding. */
 export const damPortalDetailSchema = damPortalSummarySchema
@@ -299,12 +297,10 @@ export const damPortalDetailSchema = damPortalSummarySchema
       },
     ),
   )
-  .strict()
 
 /** Guest link permissions. */
 export const damPortalLinkPermissionsSchema = z
   .object({ download: z.boolean(), add: z.boolean(), modify: z.boolean() })
-  .strict()
 
 /** One guest link; its secret URL is returned only when it is created. */
 export const damPortalLinkSchema = z
@@ -328,32 +324,27 @@ export const damPortalLinkSchema = z
       },
     ),
   )
-  .strict()
 
 const okShape = { message: z.string().min(1) }
 
 export const damPortalCreatedResponseSchema = z
   .object({ ...okShape, ok: z.literal('DAM_PORTAL_CREATED'), portal: damPortalDetailSchema })
-  .strict()
 export const damPortalFoundResponseSchema = z
   .object({ ...okShape, ok: z.literal('DAM_PORTAL_FOUND'), portal: damPortalDetailSchema })
-  .strict()
 export const damPortalUpdatedResponseSchema = z
   .object({ ...okShape, ok: z.literal('DAM_PORTAL_UPDATED'), portal: damPortalDetailSchema })
-  .strict()
 
 export const damPortalsListedResponseSchema = z
   .object({
     ...okShape,
     ok: z.literal('DAM_PORTALS_LISTED'),
-    portals: z.array(damPortalSummarySchema).max(damPortalPageSize),
+    portals: z.array(damPortalSummarySchema),
     next_cursor: describeApiParameter(
       'damPortalsNextCursor',
       damIdSchema.nullable(),
       'Send this value as `cursor` to retrieve the next page. Null on the last page.',
     ),
   })
-  .strict()
 
 export const damPortalFilesAddedResponseSchema = z
   .object({
@@ -371,11 +362,9 @@ export const damPortalFilesAddedResponseSchema = z
     ),
     portal: damPortalDetailSchema,
   })
-  .strict()
 
 export const damPortalDeletedResponseSchema = z
   .object({ ...okShape, ok: z.literal('DAM_PORTAL_DELETED'), portal_id: damIdSchema })
-  .strict()
 
 export const damPortalLinkCreatedResponseSchema = z
   .object({
@@ -388,15 +377,13 @@ export const damPortalLinkCreatedResponseSchema = z
       'Full guest link to hand to guests. It holds the link’s secret and is shown only once: Transloadit stores only a hash.',
     ),
   })
-  .strict()
 
 export const damPortalLinksListedResponseSchema = z
   .object({
     ...okShape,
     ok: z.literal('DAM_PORTAL_LINKS_LISTED'),
-    links: z.array(damPortalLinkSchema).max(50),
+    links: z.array(damPortalLinkSchema),
   })
-  .strict()
 
 export const damPortalLinkRevokedResponseSchema = z
   .object({
@@ -404,7 +391,6 @@ export const damPortalLinkRevokedResponseSchema = z
     ok: z.literal('DAM_PORTAL_LINK_REVOKED'),
     link_id: damIdSchema,
   })
-  .strict()
 
 export type DamPortalCreateRequest = z.output<typeof damPortalCreateRequestSchema>
 export type DamPortalUpdateRequest = z.output<typeof damPortalUpdateRequestSchema>

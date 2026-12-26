@@ -2822,6 +2822,23 @@ export const createTransloaditMcpServer = (
           { isError: true },
         )
       }
+      // The request reached the API, so a write may have been applied even though its result
+      // could not be read.
+      if (error instanceof Error && error.name === 'InconsistentResponseError') {
+        return buildToolResponse(
+          {
+            status: 'error',
+            errors: [
+              {
+                code: 'mcp_portal_unexpected_response',
+                message: error.message,
+                hint: 'The change may have been applied. Check with transloadit_list_portals or transloadit_list_portal_links before retrying, and revoke any guest link whose URL you did not receive.',
+              },
+            ],
+          },
+          { isError: true },
+        )
+      }
       // The SDK validates with its own Zod copy, so its errors are recognized by name.
       if (error instanceof Error && error.name === 'ZodError') {
         return { ...buildToolError('mcp_invalid_args', error.message), isError: true }

@@ -2,7 +2,7 @@ import type { TransloaditMcpServerOptions } from '../../src/server.ts'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { ApiError, Transloadit } from '@transloadit/node'
+import { ApiError, InconsistentResponseError, Transloadit } from '@transloadit/node'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createTransloaditMcpServer } from '../../src/server.ts'
@@ -160,6 +160,23 @@ describe('File Library Portal tools', () => {
         },
       ],
     })
+  })
+
+  it('says a write may have been applied when its response cannot be read', async () => {
+    vi.spyOn(Transloadit.prototype, 'createPortalLink').mockRejectedValue(
+      new InconsistentResponseError('The API returned an unexpected Portal response'),
+    )
+    const connected = await connect(selfHosted)
+
+    const result = await connected.callTool({
+      name: 'transloadit_create_portal_link',
+      arguments: { portal_id: portalId },
+    })
+
+    expect(result.isError).toBe(true)
+    const payload = parseToolPayload(result) as { errors: { code: string; hint: string }[] }
+    expect(payload.errors[0]?.code).toBe('mcp_portal_unexpected_response')
+    expect(payload.errors[0]?.hint).toMatch(/may have been applied/)
   })
 
   it('maps a missing Portal scope to the configured-key scope error', async () => {

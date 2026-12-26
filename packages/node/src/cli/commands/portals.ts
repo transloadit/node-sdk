@@ -41,12 +41,15 @@ function describePortal(portal: Portal): string {
 }
 
 function describeLink(link: PortalLink): string {
-  const permissions = link.permissions
-    ? Object.entries(link.permissions)
-        .filter(([, allowed]) => allowed)
-        .map(([permission]) => permission)
-    : []
-  return `${link.id}\t${link.role}\t${permissions.length > 0 ? permissions.join(',') : 'view'}\t${link.expires_at ?? 'no expiry'}`
+  // Links from before permissions existed follow their role and the Portal's download setting.
+  const permissions =
+    link.permissions === null
+      ? 'by role'
+      : Object.entries(link.permissions)
+          .filter(([, allowed]) => allowed)
+          .map(([permission]) => permission)
+          .join(',') || 'view'
+  return `${link.id}\t${link.role}\t${permissions}\t${link.expires_at ?? 'no expiry'}`
 }
 
 /** Fails early with a readable message instead of an opaque API refusal. */
@@ -309,7 +312,7 @@ export class PortalsLinksCreateCommand extends AuthenticatedCommand {
       ['View-only link', 'transloadit portals links create PORTAL_ID'],
       [
         'Link that may download, expiring at the end of the year',
-        'transloadit portals links create PORTAL_ID --download --expires-at 2026-12-31T23:59:59Z',
+        'transloadit portals links create PORTAL_ID --download --expires-at 2027-12-31T23:59:59Z',
       ],
     ],
   })
