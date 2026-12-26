@@ -532,7 +532,7 @@ it.each([
   expect(await run(['-i', inputPath])).toBe(1)
   expect(console.error).toHaveBeenCalledWith(
     expect.any(String),
-    expect.stringContaining('mix files from different HLS bundles'),
+    expect.stringContaining('duplicate relative paths'),
   )
 })
 
@@ -581,28 +581,35 @@ it('separates bundles by Step when only their segment URLs preserve paths', asyn
   }
 })
 
-it.each([
-  'both Steps',
-  'segment Step',
-  'playlist Step',
-  'storage paths',
-  'another complete bundle',
-])('rejects a playlist with a segment from another bundle (%s)', async (evidence) => {
-  const stored = evidence === 'storage paths' || evidence === 'another complete bundle'
-  const a = hlsBundle('a', stored)
-  const b = hlsBundle('b', stored, evidence === 'another complete bundle' ? 'b.m3u8' : undefined)
+it('separates bundles with two root manifests in default storage', async () => {
+  const [first, second] = ['a', 'b'].map((label) => {
+    const [playlist, segment] = hlsBundle(label, false)
+    const files = ['m3u8', 'mpd'].map((ext) => {
+      const url = `https://downloads.test/${label}-${ext}/master.${ext}`
+      nock('https://downloads.test')
+        .persist()
+        .get(`/${label}-${ext}/master.${ext}`)
+        .reply(200, `${label} ${ext}`)
+      return { ...playlist, id: `${label}-${ext}`, name: `master.${ext}`, url }
+    })
+    return [...files, segment]
+  })
   const { inputPath, outputDir, run } = await fixture({
-    ...(['both Steps', 'playlist Step'].includes(evidence) ? { first: a } : {}),
-    ...(['both Steps', 'segment Step'].includes(evidence) ? { second: b } : {}),
-    combined: evidence === 'another complete bundle' ? [a[0], ...b] : [a[0], b[1]],
+    first,
+    second,
+    combined: [...first, ...second],
   })
 
-  expect(await run(['-i', inputPath])).toBe(1)
-  expect(console.error).toHaveBeenCalledWith(
-    expect.any(String),
-    expect.stringContaining('mix files from different HLS bundles'),
-  )
-  expect(await readdir(outputDir)).toEqual([])
+  expect(await run(['-i', inputPath])).toBe(0)
+  for (const [dir, label] of [
+    ['clip', 'a'],
+    ['clip__1', 'b'],
+  ]) {
+    const folder = path.join(outputDir, 'combined', dir)
+    expect(await readFile(path.join(folder, 'master.m3u8'), 'utf8')).toBe(`${label} m3u8`)
+    expect(await readFile(path.join(folder, 'master.mpd'), 'utf8')).toBe(`${label} mpd`)
+    expect(await readFile(path.join(folder, 'video/segment.ts'), 'utf8')).toBe(`${label} stream`)
+  }
 })
 
 it('rejects merged bundles whose segments were stored at the same URL', async () => {
@@ -642,6 +649,69 @@ it.each([
   expect(await run(['-i', inputPath])).toBe(0)
   expect(await readdir(outputDir)).toEqual(['master.m3u8', 'other.m3u8', 'video'])
   expect(await readdir(path.join(outputDir, 'video'))).toEqual(['other.ts', 'segment.ts'])
+})
+
+it.each([
+  'separate storage prefixes',
+  'replaced segment',
+])('keeps the layout of a playlist without colliding paths (%s)', async (mode) => {
+  const a = hlsBundle('a', true)
+  const segment = { ...a[1], id: 'other', url: 'https://downloads.test/unique/video/segment.ts' }
+  nock('https://downloads.test').get('/unique/video/segment.ts').reply(200, 'new stream')
+  const { inputPath, outputDir, run } = await fixture({
+    ...(mode === 'replaced segment' ? { first: a } : {}),
+    combined: [a[0], segment],
+  })
+
+  expect(await run(['-i', inputPath])).toBe(0)
+  const root = mode === 'replaced segment' ? path.join(outputDir, 'combined') : outputDir
+  expect(await readdir(root)).toEqual(['master.m3u8', 'video'])
+  expect(await readFile(path.join(root, 'video/segment.ts'), 'utf8')).toBe('new stream')
+})
+
+it('keeps sharing a suffixed source folder when no bundle was separated', async () => {
+  const sources = [
+    hlsBundle('a', true),
+    hlsBundle('b', true),
+    hlsBundle('c', true, 'other.m3u8', 'other.ts'),
+  ]
+  const { inputPath, outputDir, run } = await fixture({
+    combined: sources.flatMap((files, index) =>
+      files.map((file) => ({
+        ...file,
+        original_id: `upload-${index}`,
+        original_name: index === 2 ? 'clip__1.mp4' : 'clip.mp4',
+      })),
+    ),
+  })
+
+  expect(await run(['-i', inputPath])).toBe(0)
+  expect(await readdir(outputDir)).toEqual(['clip', 'clip__1'])
+  expect(await readdir(path.join(outputDir, 'clip__1'))).toEqual([
+    'master.m3u8',
+    'other.m3u8',
+    'video',
+  ])
+})
+
+it.each([
+  'clip',
+  'clip/video',
+  'clip__1',
+])('does not write separated bundles through a symlink at %s', async (link) => {
+  const { inputPath, outputDir, run, tempDir } = await fixture({
+    combined: ['a', 'b'].flatMap((label) => hlsBundle(label, true)),
+  })
+  const outside = path.join(tempDir, 'outside')
+  await mkdir(outside)
+  await mkdir(path.dirname(path.join(outputDir, link)), { recursive: true })
+  await symlink(outside, path.join(outputDir, link))
+
+  expect(await run(['-i', inputPath])).toBe(link === 'clip__1' ? 0 : 1)
+  expect(await readdir(outside)).toEqual([])
+  if (link === 'clip__1') {
+    expect(await readdir(outputDir)).toEqual(['clip', 'clip__1', 'clip__2'])
+  }
 })
 
 it('fails promptly when a file blocks the parent of grouped HLS source folders', async () => {

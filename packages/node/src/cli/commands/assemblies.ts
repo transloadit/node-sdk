@@ -651,6 +651,7 @@ interface DownloadPathReservations extends OutputNameSensitivity {
   directories: Set<string>
   ownersByPath: Map<string, string>
   pathsByOwner: Map<string, string>
+  separateFolders: Set<string>
   watch: boolean
 }
 
@@ -992,9 +993,8 @@ function splitMergedBundles(
   const pathKey = ({ relativePath }: DirectoryResultFile): string =>
     downloadPathKey(relativePath ?? '', reservedPaths)
   const duplicate = 'Assembly results have duplicate relative paths'
-  const collides = hasDuplicates(files.map(pathKey))
+  if (!hasDuplicates(files.map(pathKey))) return [group]
   if (reservedPaths.watch) {
-    if (!collides) return [group]
     throw new Error(`${duplicate}; watch mode cannot separate HLS bundles sharing one upload`)
   }
 
@@ -1002,31 +1002,11 @@ function splitMergedBundles(
   const sources = groups
     .filter((other) => other.sourceId === sourceId)
     .filter((other) => other.files.filter(isRootPlaylist).length === 1)
-    .map((other) => new Map(other.files.map((file) => [getResultId(file), pathKey(file)])))
+    .map((other) => new Set(other.files.map(getResultId)))
   const playlists = files.filter(isRootPlaylist).map((file) => {
     const bundle: DirectoryResultFile[] = []
     return { bundle, id: getResultId(file), root: getStoredRoot(file) }
   })
-
-  if (!collides) {
-    // A shared folder stays safe unless a playlist can find another bundle's file at a path
-    // whose own file is missing.
-    const idsByPath = new Map(files.map((file) => [pathKey(file), getResultId(file)]))
-    const replaced = sources.some((source) => {
-      const known = [...source].filter(([id, key]) => id != null && idsByPath.get(key) != null)
-      return new Set(known.map(([id, key]) => idsByPath.get(key) === id)).size === 2
-    })
-    const nested = files.filter(({ relativePath }) => relativePath?.includes(path.sep))
-    const nestedRoots = nested.map(getStoredRoot).filter((root) => root != null)
-    const roots = new Set(playlists.map(({ root }) => root))
-    const fewest = Math.min(roots.size, new Set(nestedRoots).size)
-    const strayRoot = !roots.has(null) && new Set([...roots, ...nestedRoots]).size > fewest
-    const hasPlaylist = files.some(({ file }) => /\.m3u8$/i.test(file.name))
-    if ((replaced && hasPlaylist) || (fewest > 0 && strayRoot)) {
-      throw new Error('Assembly results mix files from different HLS bundles')
-    }
-    return [group]
-  }
 
   const ambiguous = new Error(`${duplicate}; cannot tell which HLS bundle each file belongs to`)
   const ids = files.map(getResultId).filter((id) => id != null)
@@ -1043,8 +1023,9 @@ function splitMergedBundles(
     }
     const [owner] = owners
     if (owners.size !== 1) throw ambiguous
-    // Storage paths only contradict a Step when both files preserve theirs.
-    if (root != null && owner.root != null && owner.root !== root) throw ambiguous
+    // Only a preserved folder can contradict a Step: default storage gives root files their own prefix.
+    const nested = file.relativePath?.includes(path.sep)
+    if (nested && root != null && owner.root != null && owner.root !== root) throw ambiguous
     owner.bundle.push(file)
   }
   const { name } = path.parse(group.sourceName ?? stepName)
@@ -1171,10 +1152,8 @@ async function buildDirectoryDownloadTargets({
         initialValue: initialDir,
         isTaken: async (candidate) => {
           // Another source with the same name must stay out of a separated bundle's folder.
-          const heldFolder =
-            !reservedPaths.watch &&
-            directoryName != null &&
-            reservedPaths.ownersByPath.has(downloadPathKey(candidate, reservedPaths))
+          const folderKey = downloadPathKey(candidate, reservedPaths)
+          const heldFolder = reservedPaths.separateFolders.has(folderKey)
           if (
             (separate || heldFolder || candidate !== initialDir) &&
             (await isDownloadPathTaken(candidate, reservedPaths, groupOwner))
@@ -1195,6 +1174,7 @@ async function buildDirectoryDownloadTargets({
         reserve: (candidate) => {
           if (separate || candidate !== initialDir)
             reserveDownloadPath(candidate, groupOwner, reservedPaths, true)
+          if (separate) reservedPaths.separateFolders.add(downloadPathKey(candidate, reservedPaths))
           for (const name of names) {
             reserveDownloadPath(path.join(candidate, name), groupOwner, reservedPaths)
           }
@@ -2151,6 +2131,7 @@ async function createWithLocalInputs(
       directories: new Set(),
       ownersByPath: new Map(),
       pathsByOwner: new Map(),
+      separateFolders: new Set(),
       watch: Boolean(watchOption),
     }
     const latestWatchJobTokenByOutputPath = new Map<string, number>()
