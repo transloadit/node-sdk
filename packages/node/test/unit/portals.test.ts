@@ -257,3 +257,58 @@ test('passes the abort signal to the request', async () => {
   controller.abort()
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
 })
+
+test('signs a fresh nonce for each retry of a Portal request', async () => {
+  const retrying = new Transloadit({
+    authKey: 'key',
+    authSecret: 'secret',
+    endpoint: origin,
+    maxRetries: 1,
+  })
+  const rateLimited = { error: 'RATE_LIMIT_REACHED', message: 'Slow down', info: { retryIn: 0.01 } }
+
+  const queried: string[] = []
+  nock(origin)
+    .get('/file-library/portals')
+    .times(2)
+    .query((query) => {
+      if (query.signature !== signParamsSync(String(query.params), 'secret')) return false
+      queried.push(JSON.parse(String(query.params)).nonce)
+      return true
+    })
+    .reply(() =>
+      queried.length === 1
+        ? [429, rateLimited]
+        : [200, { ok: 'DAM_PORTALS_LISTED', message: 'Listed', portals: [], next_cursor: null }],
+    )
+  await expect(retrying.listPortals()).resolves.toEqual({ portals: [], next_cursor: null })
+
+  const posted: unknown[] = []
+  nock(origin)
+    .post(`/file-library/portals/${portalId}/links`)
+    .times(2)
+    .reply((_uri, body) => {
+      posted.push(signedForm(body).nonce)
+      return posted.length === 1
+        ? [429, rateLimited]
+        : [
+            200,
+            {
+              ok: 'DAM_PORTAL_LINK_CREATED',
+              message: 'Created',
+              link: portalLink,
+              url: portalLinkUrl,
+            },
+          ]
+    })
+  await expect(retrying.createPortalLink(portalId)).resolves.toEqual({
+    link: portalLink,
+    url: portalLinkUrl,
+  })
+
+  for (const nonces of [queried, posted]) {
+    expect(nonces).toHaveLength(2)
+    expect(nonces[0]).toEqual(expect.any(String))
+    expect(nonces[0]).not.toBe(nonces[1])
+  }
+})

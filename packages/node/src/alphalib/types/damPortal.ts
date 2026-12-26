@@ -5,8 +5,8 @@ import { describeApiParameter, describeApiParameterFields } from './apiParameter
 import { damIdSchema, damPathMaxCodePoints } from './storageAsset.ts'
 
 // The SDK signs every request itself, adding the `auth` and `nonce` envelope, so these request
-// schemas leave it out. Request schemas are strict; response schemas are not, so a field the API
-// adds later does not break clients that are already installed.
+// schemas leave it out. Request schemas are strict; response objects are not, so a field the API
+// adds later does not break clients that are already installed. New enum values still would.
 
 /** Folders one live Portal shares side by side. */
 export const damPortalMaxFolders = 20

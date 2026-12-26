@@ -177,6 +177,14 @@ describe('File Library Portal tools', () => {
     const payload = parseToolPayload(result) as { errors: { code: string; hint: string }[] }
     expect(payload.errors[0]?.code).toBe('mcp_portal_unexpected_response')
     expect(payload.errors[0]?.hint).toMatch(/may have been applied/)
+
+    vi.spyOn(Transloadit.prototype, 'listPortals').mockRejectedValue(
+      new InconsistentResponseError('The API returned an unexpected Portal response'),
+    )
+    const listed = await connected.callTool({ name: 'transloadit_list_portals', arguments: {} })
+    const listPayload = parseToolPayload(listed) as { errors: { code: string; hint: string }[] }
+    expect(listPayload.errors[0]?.code).toBe('mcp_portal_unexpected_response')
+    expect(listPayload.errors[0]?.hint).not.toMatch(/may have been applied/)
   })
 
   it('maps a missing Portal scope to the configured-key scope error', async () => {
