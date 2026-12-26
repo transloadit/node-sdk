@@ -6,7 +6,7 @@ import { fetchBearerToken } from './bearer-token.ts'
 import { createHttpClient, startHttpServer } from './http-server.ts'
 import { parseToolPayload } from './mcp-client.ts'
 
-const shouldRun = process.env.TRANSLOADIT_KEY != null && process.env.TRANSLOADIT_SECRET != null
+const shouldRun = !!process.env.TRANSLOADIT_KEY?.trim() && !!process.env.TRANSLOADIT_SECRET?.trim()
 const maybeDescribe = shouldRun ? describe : describe.skip
 
 maybeDescribe('mcp-server bearer auth (http)', { timeout: 60000 }, () => {

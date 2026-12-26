@@ -5,9 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { lintAssemblyInstructions } from '../../../node/src/lintAssemblyInstructions.ts'
 import { createMcpClient, isRecord, parseToolPayload } from './mcp-client.ts'
 
-const shouldRun = process.env.TRANSLOADIT_KEY != null && process.env.TRANSLOADIT_SECRET != null
-const maybeDescribe = shouldRun ? describe : describe.skip
-
 const toExpectedLintIssue = (issue: {
   summary: string
   desc?: string
@@ -20,7 +17,7 @@ const toExpectedLintIssue = (issue: {
   hint: issue.desc && issue.desc !== issue.summary ? issue.desc : undefined,
 })
 
-maybeDescribe('mcp-server lint assembly instructions (stdio)', { timeout: 30000 }, () => {
+describe('mcp-server lint assembly instructions (stdio)', { timeout: 30000 }, () => {
   let client: Client
 
   beforeAll(async () => {

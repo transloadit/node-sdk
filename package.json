@@ -50,6 +50,7 @@
     "@changesets/parse": "^0.4.3",
     "@types/node": "^25.8.0",
     "@uppy/core": "^6.4.0",
+    "@uppy/dashboard": "^6.0.1",
     "@uppy/transloadit": "^6.1.1",
     "@vitest/coverage-v8": "^4.1.6",
     "execa": "^9.6.1",
