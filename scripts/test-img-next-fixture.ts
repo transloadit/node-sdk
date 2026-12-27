@@ -719,7 +719,8 @@ async function main(): Promise<void> {
       { mode: 'development' },
     )
   } finally {
-    await rm(temporaryRoot, { force: true, recursive: true })
+    // Next's development server runs in a child process that can still write its cache for a moment.
+    await rm(temporaryRoot, { force: true, maxRetries: 10, recursive: true, retryDelay: 100 })
   }
 }
 
