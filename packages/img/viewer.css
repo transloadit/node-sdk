@@ -311,6 +311,10 @@
   block-size: 100%;
   min-block-size: 0;
 }
+.tl-pdf-page-error {
+  margin: auto;
+  padding: 16px;
+}
 .tl-pdf-sheet {
   flex: none;
   margin: auto;

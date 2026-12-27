@@ -1,4 +1,4 @@
-import type { PdfDimensions, PdfZoom } from './pdfZoom.ts'
+import type { PdfDimensions, PdfScaling } from './pdfZoom.ts'
 
 import { fittedPdfScale } from './pdfZoom.ts'
 
@@ -30,7 +30,7 @@ interface Sheet extends PdfDimensions {
 export interface PdfStrip extends PdfDimensions {
   sheets: Sheet[]
   viewport: PdfDimensions
-  zoom: PdfZoom
+  zoom: PdfScaling
   trackHeight: number
   scrollScale: number
 }
@@ -51,7 +51,7 @@ export interface PdfPosition extends Offset {
 export function pdfStrip(
   count: number,
   viewport: PdfDimensions,
-  zoom: PdfZoom,
+  zoom: PdfScaling,
   first: PdfDimensions,
   measured: ReadonlyMap<number, PdfDimensions>,
 ): PdfStrip {
@@ -121,7 +121,7 @@ export function pdfWindow(
   }
   // Home and End must reach the first and last pages even if they are short.
   if (top <= 0) current = 0
-  else if (bottom >= strip.height - 1) current = sheets.length - 1
+  else if (bottom >= strip.height - strip.scrollScale) current = sheets.length - 1
   const start = Math.max(0, first - 1, last - maxCanvases + 1)
   const end = Math.min(sheets.length, start + maxCanvases, Math.max(last + 2, current + 3))
   return { current: current + 1, start, end }
@@ -152,7 +152,8 @@ export function pdfOffset(strip: PdfStrip, number: number, previous?: PdfPositio
   ) {
     // At the document end the browser can clamp the scroll position above a short last page.
     const bottom =
-      number === strip.sheets.length && previous.top + before.height >= previous.strip.height - 1
+      number === strip.sheets.length &&
+      previous.top + before.height >= previous.strip.height - previous.strip.scrollScale
     const offset = previous.top - old.top
     const relative =
       offset > 0 ? (offset / old.height) * sheet.height : previous.native ? offset : 0

@@ -5,7 +5,7 @@ import type { ComponentPropsWithRef, ReactNode } from 'react'
 import type { DocumentPreviewReason } from './document.ts'
 import type { RenewPdf } from './pdfNetwork.ts'
 import type { PdfSessionProps } from './pdfViewer.tsx'
-import type { PdfDimensions, PdfZoom } from './pdfZoom.ts'
+import type { PdfDimensions, PdfScaling, PdfZoom } from './pdfZoom.ts'
 
 import {
   lazy,
@@ -20,7 +20,6 @@ import {
 } from 'react'
 
 import { PdfFailure, PdfRetry } from './pdfFeedback.tsx'
-import { linkedPdfScale, pdfFragment, readPdfFragment } from './pdfFragment.ts'
 import { fittedPdfScale, maxAutoPdfScale } from './pdfZoom.ts'
 
 export interface PdfViewerProps {
@@ -33,8 +32,6 @@ export interface PdfViewerProps {
   renew?: RenewPdf
   /** Show a single page (default) or a continuous, virtualized document. */
   layout?: 'page' | 'scroll'
-  /** Let a dedicated reader own the page and zoom parameters in the window's URL fragment. */
-  syncFragment?: boolean
   /** One-based starting page, used once per document identity. */
   initialPage?: number
   /** One-based page controlled by the host. */
@@ -64,6 +61,7 @@ export interface PdfViewerProps {
     collapse?: string
     retry?: string
     page?: (number: number) => string
+    pageError?: string
     position?: (number: number, count: number, percent: number) => string
   }
   workerSrc?: string
@@ -156,7 +154,6 @@ function Action({
 /** Keep reading position and controls mounted across replaceable PDF.js sessions. */
 export function PdfReader({
   layout = 'page',
-  syncFragment = false,
   page,
   initialPage,
   onPageChange,
@@ -192,11 +189,10 @@ export function PdfReader({
   const reason = invalidUrl ? 'invalid-url' : failure
   const [renewFirst, setRenewFirst] = useState<'expired' | 'forbidden'>()
   const [count, setCount] = useState<number>()
-  const [initial] = useState(() => (syncFragment ? readPdfFragment(location.hash) : {}))
-  const [position, setPosition] = useState(() => clampPage(initial.page ?? initialPage))
+  const [position, setPosition] = useState(() => clampPage(initialPage))
   const number = clampPage(page ?? position, count)
   const [input, setInput] = useState(String(number))
-  const [localZoom, setLocalZoom] = useState<PdfZoom | undefined>(initial.zoom)
+  const [localZoom, setLocalZoom] = useState<PdfScaling>()
   const controlledZoom =
     typeof requestedZoom === 'number' && (!Number.isFinite(requestedZoom) || requestedZoom <= 0)
       ? 'width'
@@ -204,7 +200,7 @@ export function PdfReader({
   const zoom = controlledZoom ?? localZoom ?? (scrolling ? 'auto' : 'width')
   const [stepOrigin, setStepOrigin] = useState<{ zoom: number; origin: number }>()
   const beforeFullscreen = useRef<{
-    zoom: PdfZoom
+    zoom: PdfScaling
     steps: typeof stepOrigin
     native: boolean
     requested?: PdfZoom
@@ -222,20 +218,6 @@ export function PdfReader({
     setStepOrigin((steps) => (steps?.zoom === controlledZoom ? steps : undefined))
   }, [controlledZoom])
   const fitPage = zoom === 'page'
-  useEffect(() => {
-    if (!syncFragment || !count) return
-    // Coalesce rapid page changes to stay below Safari's history update rate limit.
-    const url = new URL(location.href)
-    const next = pdfFragment(url.hash, number, zoom)
-    if (url.hash === next) return
-    const timer = setTimeout(() => {
-      if (location.pathname !== url.pathname || location.hash !== url.hash) return
-      url.search = location.search
-      url.hash = next
-      history.replaceState(history.state, '', url)
-    }, 350)
-    return () => clearTimeout(timer)
-  }, [syncFragment, count, number, zoom])
   const [painted, setPainted] = useState<{
     number: number
     scale: number
@@ -439,23 +421,6 @@ export function PdfReader({
     setInput(String(number))
     return () => clearTimeout(editTimer.current)
   }, [number])
-  useEffect(() => {
-    if (!syncFragment) return
-    const navigate = (): void => {
-      const link = readPdfFragment(location.hash)
-      if (page === undefined && link.page !== undefined) {
-        if (count) go(link.page)
-        else setPosition(link.page)
-      }
-      if (controlledZoom === undefined && link.zoom !== undefined) {
-        setStepOrigin(undefined)
-        setLocalZoom(link.zoom)
-        if (link.zoom !== zoom) onZoomChange?.(link.zoom)
-      }
-    }
-    window.addEventListener('hashchange', navigate)
-    return () => window.removeEventListener('hashchange', navigate)
-  }, [syncFragment, page, count, go, controlledZoom, zoom, onZoomChange])
 
   const wheel = useRef({ last: Number.NEGATIVE_INFINITY, direction: 0, distance: 0 })
   useEffect(() => {
@@ -563,7 +528,7 @@ export function PdfReader({
       setStepOrigin(previous.steps)
       if (previous.zoom !== zoom) {
         if (controlledZoom === undefined) setLocalZoom(previous.zoom)
-        onZoomChange?.(previous.zoom)
+        onZoomChange?.(previous.zoom === 'auto' ? 'width' : previous.zoom)
       }
     }
     setMenu(false)
@@ -670,14 +635,12 @@ export function PdfReader({
       : painted?.number === number
         ? fittedPdfScale(zoom, { width: size.width, height }, painted.original)
         : 0
-  const fitsWidth = zoom === 'width' || (zoom === 'auto' && currentScale < maxAutoPdfScale)
+  const fitsWidth =
+    zoom === 'width' || (zoom === 'auto' && currentScale > 0 && currentScale < maxAutoPdfScale)
   // Preserve the quarter-to-four-times range of the fit that started this series of zoom steps.
   const origin = stepOrigin?.zoom === zoom ? stepOrigin.origin : currentScale
-  function stepScale(value: number): number {
-    return syncFragment && value ? linkedPdfScale(value) : value
-  }
-  const smaller = stepScale(Math.max(origin / 4, currentScale * 0.8))
-  const larger = stepScale(Math.min(origin * 4, currentScale * 1.25))
+  const smaller = Math.max(origin / 4, currentScale * 0.8)
+  const larger = Math.min(origin * 4, currentScale * 1.25)
   function magnify(next: number): void {
     setStepOrigin({ zoom: next, origin })
     changeZoom(next)
@@ -959,7 +922,7 @@ export function PdfReader({
       <div
         className="tl-pdf-viewport"
         {...(scrolling && { role: 'region', 'aria-label': title })}
-        tabIndex={scrolling ? 0 : -1}
+        tabIndex={scrolling ? 0 : undefined}
         style={viewportStyle}
         ref={viewport}
         onTouchStart={(event) => {
@@ -1015,6 +978,7 @@ export function PdfReader({
             height={height}
             zoom={zoom}
             pageLabel={labels?.page}
+            pageError={labels?.pageError}
           />
         )}
       </div>

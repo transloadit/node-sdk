@@ -6,7 +6,7 @@ import type { ReactNode, RefObject } from 'react'
 import type { DocumentPreviewReason } from './document.ts'
 import type { PdfViewerProps } from './pdfReader.tsx'
 import type { PdfPosition } from './pdfScroll.ts'
-import type { PdfDimensions, PdfZoom } from './pdfZoom.ts'
+import type { PdfDimensions, PdfScaling } from './pdfZoom.ts'
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
@@ -24,11 +24,12 @@ interface PageProps {
   drawable: boolean
   width: number
   height: number
-  zoom: PdfZoom
+  zoom: PdfScaling
   drawing: () => () => void
   loaded: (page: number, scale: number, original: PdfDimensions) => void
   failed: (reason: DocumentPreviewReason) => void
   pageLabel?: (number: number) => string
+  pageError?: string
 }
 
 function releaseCanvas(canvas: HTMLCanvasElement): void {
@@ -48,11 +49,14 @@ function PdfPage({
   drawing,
   failed,
   pageLabel,
+  pageError = 'Could not display this page.',
   current = true,
+  estimate,
   measured,
   scrollRoot,
 }: PageProps & {
   current?: boolean
+  estimate?: PdfDimensions
   measured?: (number: number, original: PdfDimensions) => void
   scrollRoot?: ScrollProps['viewport']
 }): ReactNode {
@@ -104,19 +108,21 @@ function PdfPage({
     let canvas: HTMLCanvasElement | undefined
     const finished = drawing()
     let complete = false
+    let original = estimate
     async function draw(target: HTMLDivElement): Promise<void> {
       page = await pdf.getPage(number)
       if (!active) {
         page.cleanup()
         return
       }
-      const original = page.getViewport({ scale: 1 })
-      const dimensions = { width: original.width, height: original.height }
+      const natural = page.getViewport({ scale: 1 })
+      const dimensions = { width: natural.width, height: natural.height }
+      original = dimensions
       measured?.(number, dimensions)
       const scale =
         typeof zoom === 'number'
           ? zoom
-          : fittedPdfScale(zoom, { width: fitWidth, height: fitHeight }, original)
+          : fittedPdfScale(zoom, { width: fitWidth, height: fitHeight }, natural)
       const viewport = page.getViewport({ scale })
       const resolution = pdfResolution(
         viewport,
@@ -157,7 +163,21 @@ function PdfPage({
       setPaint({ number, scale: viewport.scale, original: dimensions })
     }
     void draw(target).catch(() => {
-      if (active) failed('parse')
+      if (!active) return
+      if (!original || !scrolling) {
+        failed('parse')
+        return
+      }
+      // One damaged page should not take away the rest of a document that already opened.
+      const note = document.createElement('p')
+      note.className = 'tl-pdf-page-error'
+      note.textContent = pageError
+      target.replaceChildren(note)
+      complete = true
+      finished()
+      const box = { width: fitWidth, height: fitHeight }
+      const scale = typeof zoom === 'number' ? zoom : fittedPdfScale(zoom, box, original)
+      setPaint({ number, scale, original })
     })
     return () => {
       active = false
@@ -179,6 +199,8 @@ function PdfPage({
     fitHeight,
     zoom,
     label,
+    pageError,
+    estimate,
     measured,
     failed,
     drawing,
@@ -193,7 +215,9 @@ interface ScrollProps {
 }
 
 function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps): ReactNode {
-  const { pdf, number, width, height, zoom, drawing, failed } = page
+  const { pdf, number, width, height, drawing, failed } = page
+  // A tall loading fallback can leave no height. Drawing at Fit width replaces it and frees some.
+  const zoom = page.zoom === 'page' && !height ? 'width' : page.zoom
   const [sizes, setSizes] = useState(() => new Map<number, PdfDimensions>())
   const measured = useCallback((number: number, original: PdfDimensions) => {
     setSizes((known) => {
@@ -226,18 +250,24 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
 
   const strip = useMemo(() => {
     const first = sizes.get(1)
-    if (!first || !width || (zoom === 'page' && !height)) return
+    if (!first || !width) return
     return pdfStrip(pdf.numPages, { width, height }, zoom, first, sizes)
   }, [pdf, sizes, width, height, zoom])
   const [range, setRange] = useState({ start: 0, end: 0, shift: 0, page: number })
   const previous = useRef<PdfPosition>(undefined)
   const supplied = useRef(number)
+  const requested = useRef(new Set<number>())
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element || !strip) return
     const last = previous.current
-    const awaitingHost = last?.native && last.number !== number && supplied.current === number
+    // An asynchronous host can still be echoing an earlier page of the same scroll.
+    const awaitingHost =
+      last?.native &&
+      last.number !== number &&
+      (supplied.current === number || requested.current.has(number))
     supplied.current = number
+    if (!awaitingHost) requested.current.clear()
 
     const position = (): void => {
       const offset = pdfOffset(strip, number, last)
@@ -257,6 +287,7 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
         native: last?.native && last.number === number && last.strip.zoom === strip.zoom,
       }
     }
+    let restore: ReturnType<typeof setTimeout> | undefined
     const update = (): void => {
       const top = element.scrollTop * strip.scrollScale
       const left = element.scrollLeft
@@ -267,35 +298,41 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
       // Keep explicit jumps pinned until the reader actually scrolls.
       const native = before?.native || before?.top !== top || before.left !== left
       const page = native ? current : number
-      if (
-        range.start !== start ||
-        range.end !== end ||
-        range.shift !== shift ||
-        range.page !== page
+      // Compare with the queued range: a second scroll can reverse the first before a commit.
+      setRange((queued) =>
+        queued.start === start &&
+        queued.end === end &&
+        queued.shift === shift &&
+        queued.page === page
+          ? queued
+          : { start, end, shift, page },
       )
-        setRange({ start, end, shift, page })
       previous.current = { strip, number: page, top, left, native }
       // A second scroll can return to the original page before React commits the first.
-      if (before?.number !== page) onScrollPage(page)
+      if (before?.number !== page) {
+        requested.current.add(page)
+        onScrollPage(page)
+      }
+      // A controlled host can echo a native change on a later frame. Reconcile a
+      // declined request after a brief grace period, without interrupting an accepted scroll.
+      if (page === number) {
+        clearTimeout(restore)
+        restore = undefined
+      } else
+        restore ??= setTimeout(() => {
+          restore = undefined
+          position()
+          update()
+        }, 200)
     }
-    // A controlled host can echo a native change on a later frame. Reconcile a
-    // declined request after a brief grace period, without interrupting an accepted scroll.
-    let restore: ReturnType<typeof setTimeout> | undefined
-    if (awaitingHost) {
-      restore = setTimeout(() => {
-        position()
-        update()
-      }, 200)
-    } else if (strip !== last?.strip || number !== last.number) {
-      position()
-    }
+    if (!awaitingHost && (strip !== last?.strip || number !== last.number)) position()
     update()
     element.addEventListener('scroll', update, { passive: true })
     return () => {
       clearTimeout(restore)
       element.removeEventListener('scroll', update)
     }
-  }, [viewport, strip, number, onScrollPage, range])
+  }, [viewport, strip, number, onScrollPage])
 
   useEffect(() => {
     const element = viewport.current
@@ -340,7 +377,9 @@ function PdfScroll({ viewport, onScrollPage, ...page }: PageProps & ScrollProps)
         >
           <PdfPage
             {...page}
+            zoom={zoom}
             number={sheet.number}
+            estimate={sizes.get(1)}
             current={sheet.number === number}
             measured={measured}
             scrollRoot={viewport}

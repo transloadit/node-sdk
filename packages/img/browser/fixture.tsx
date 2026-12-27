@@ -19,15 +19,21 @@ const params = new URLSearchParams(location.search)
 function pdfFile(rotated: boolean): string {
   if (params.has('ranges')) return rotated ? 'ranges/rotated' : 'ranges/old'
   if (params.has('long')) return 'long'
+  if (params.has('broken')) return 'broken'
   if (params.has('scroll')) return 'handbook'
   if (params.has('stalled')) return 'stalled'
   return params.has('slow') ? 'slow-report' : 'report'
 }
 
+function pdfZoom(value: string | null): PdfZoom {
+  if (value === null || value === 'width' || value === 'page') return value ?? 'width'
+  return Number(value) / 100
+}
+
 function Fixture() {
   const [missingWorker, setMissingWorker] = useState(params.has('missingWorker'))
   const [currentPage, setCurrentPage] = useState(2)
-  const [zoom, setZoom] = useState<PdfZoom>('width')
+  const [zoom, setZoom] = useState<PdfZoom>(() => pdfZoom(params.get('zoom')))
   const [open, setOpen] = useState(!params.has('opener'))
   const [large, setLarge] = useState(false)
   const [loaded, setLoaded] = useState(0)
@@ -193,7 +199,7 @@ function Fixture() {
         kind="pdf"
         mode="pdfjs"
         layout={scrolling ? 'scroll' : undefined}
-        syncFragment={params.has('fragment')}
+        zoom={params.has('zoom') ? zoom : undefined}
         src={params.has('lazy') ? undefined : `${fileOrigin}/${pdfFile(rotated)}`}
         documentKey={String(version)}
         expiresAt={expiry}
@@ -205,7 +211,7 @@ function Fixture() {
             ? (next) => setTimeout(() => setCurrentPage(next), 60)
             : setCurrentPage
         }
-        onZoomChange={params.has('tap') ? (value) => setZoom(value) : undefined}
+        onZoomChange={params.has('tap') || params.has('zoom') ? setZoom : undefined}
         autoFocus={params.has('focus')}
         expandOnPageTap={params.has('tap')}
         filename="slides.pdf"
@@ -217,6 +223,9 @@ function Fixture() {
           })
         }}
         title="Lecture slides"
+        loadingFallback={
+          params.has('tallLoader') ? <div className="tall-loader">Opening slides</div> : undefined
+        }
         workerSrc={missingWorker ? '/missing-worker.mjs' : undefined}
         onLoad={() => setLoaded((count) => count + 1)}
         renderError={

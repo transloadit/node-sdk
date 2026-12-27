@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest'
 
-import { pdfFragment, readPdfFragment } from '../src/pdfFragment.ts'
 import { pdfOffset, pdfResolution, pdfStrip, pdfWindow } from '../src/pdfScroll.ts'
 
 const viewport = { width: 400, height: 600 }
@@ -28,7 +27,6 @@ test('auto fits narrow frames but stops enlarging at 125%', () => {
   const wide = { width: 1400, height: 900 }
   expect(pdfStrip(3, wide, 'auto', portrait, new Map()).sheets[0]?.width).toBe(750)
   expect(pdfStrip(3, wide, 'width', portrait, new Map()).sheets[0]?.width).toBe(1400)
-  expect(readPdfFragment(pdfFragment('', 2, 'auto'))).toEqual({ page: 2, zoom: 'auto' })
 })
 
 test('tiny slides share the whole window when four intersect the viewport', () => {
@@ -69,14 +67,6 @@ test.each([
   expect(scale).toBeLessThan(pdfResolution(size, 3, false, true))
 })
 
-test('fragment links round trip pages, fit modes and percentages alongside other parameters', () => {
-  expect(readPdfFragment('#page=3&zoom=page')).toEqual({ page: 3, zoom: 'page' })
-  expect(pdfFragment('#note=7&page=2', 17, 'width')).toBe('#note=7&page=17&zoom=width')
-  expect(readPdfFragment(pdfFragment('', 17, 1.125))).toEqual({ page: 17, zoom: 1.125 })
-  expect(readPdfFragment('#page=2.5&zoom=99999999')).toEqual({ page: undefined, zoom: undefined })
-  expect(readPdfFragment('#page=-3&zoom=NaN')).toEqual({ page: undefined, zoom: undefined })
-})
-
 test('measuring a taller final sheet keeps the bottom of the document in view', () => {
   const strip = pdfStrip(10, viewport, 'width', landscape, new Map())
   const corrected = pdfStrip(10, viewport, 'width', landscape, new Map([[10, portrait]]))
@@ -84,12 +74,6 @@ test('measuring a taller final sheet keeps the bottom of the document in view', 
   const position = pdfOffset(corrected, 10, previous)
   expect(position.top).toBe(corrected.height - viewport.height)
   expect(pdfWindow(corrected, position).current).toBe(10)
-})
-
-test('links preserve host anchors and bound numeric zoom to the supported fragment range', () => {
-  expect(pdfFragment('#intro', 2, 'width')).toBe('#intro')
-  expect(readPdfFragment(pdfFragment('', 17, 0.008))).toEqual({ page: 17, zoom: 0.01 })
-  expect(readPdfFragment(pdfFragment('', 17, 80))).toEqual({ page: 17, zoom: 64 })
 })
 
 test('single-page touch rendering keeps four million pixels for ordinary page shapes', () => {

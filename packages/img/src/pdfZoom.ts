@@ -1,8 +1,8 @@
-/**
- * A responsive fit mode or an absolute PDF.js scale (1 = 100%). `auto` fits the width without
- * enlarging past 125%, so text stays readable in a narrow frame and normal sized in a wide one.
- */
-export type PdfZoom = 'auto' | 'width' | 'page' | number
+/** A responsive fit mode or an absolute PDF.js scale (1 = 100%). */
+export type PdfZoom = 'width' | 'page' | number
+
+/** Scroll opens at `auto`, which fits the width without enlarging text past 125%. */
+export type PdfScaling = PdfZoom | 'auto'
 
 export const maxAutoPdfScale = 1.25
 
@@ -12,7 +12,7 @@ export interface PdfDimensions {
 }
 
 export function fittedPdfScale(
-  mode: Exclude<PdfZoom, number>,
+  mode: Exclude<PdfScaling, number>,
   viewport: PdfDimensions,
   page: PdfDimensions,
 ): number {
