@@ -1,5 +1,35 @@
 # @transloadit/node
 
+## 6.16.0
+
+### Minor Changes
+
+- 4eab0c7: Add the compiled Uppy Dashboard onboarding snippets and structured multi-recipe onboarding catalog (`ONBOARDING_GUIDES`, `getOnboardingGuide`, `renderOnboardingGuideMarkdown`) to `@transloadit/node/onboarding`, covering Next.js App Router (native input and Uppy Dashboard) and Node.js across image, video, PDF document thumbnail, audio + waveform, and AI background removal `/transloadit/store` workflows.
+
+## 6.15.2
+
+### Patch Changes
+
+- 6bf9277: Roll back partial CLI playlist downloads if a segment fails to publish. The CLI restores previously downloaded files and removes new files from the failed update. If a restore fails, the CLI reports the error and keeps the backup for manual recovery.
+
+## 6.15.1
+
+### Patch Changes
+
+- 7fd5570: Close files opened by `createAssembly({ files })` before an awaited upload returns, including when tus confirms completion after a lost response.
+
+## 6.15.0
+
+### Minor Changes
+
+- 2e66deb: Add `@transloadit/node/onboarding` (and `transloadit/onboarding`) single-source-of-truth onboarding defaults, compiled/tested snippet exports, and markdown renderers backed by real TypeScript/React examples under `examples/onboarding/`, widen `Transloadit#calcSignature` types to accept `CreateAssemblyParams`, and wire `transloadit onboard init` to share `ONBOARDING_DEFAULTS`.
+
+## 6.14.0
+
+### Minor Changes
+
+- 3b4f095: Add `transloadit onboard init` CLI flow (browser device login + `--headless`, zero-config `/transloadit/store` probe Assembly verification, and offline `--skills` manifest) along with an isolated Docker onboarding harness (`scripts/onboard-harness/`). Release `transloadit` and `@transloadit/mcp-server` alongside `@transloadit/node`.
+
 ## 6.13.0
 
 ### Minor Changes

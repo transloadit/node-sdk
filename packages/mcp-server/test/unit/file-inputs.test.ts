@@ -450,6 +450,21 @@ describe('MCP file inputs', () => {
     expect(Transloadit.prototype.getAssembly).toHaveBeenCalledWith(assemblyId)
   })
 
+  it('checks status once using the URL when both Assembly references are supplied', async () => {
+    vi.mocked(Transloadit.prototype.getAssembly).mockResolvedValue({ ok: 'ASSEMBLY_EXECUTING' })
+    const result = await client.callTool({
+      name: 'transloadit_get_assembly_status',
+      arguments: { assembly_url: assemblyUrl, assembly_id: 'a'.repeat(32) },
+    })
+
+    expect(Transloadit.prototype.getAssembly).toHaveBeenCalledExactlyOnceWith(assemblyId)
+    expect(Transloadit.prototype.awaitAssemblyCompletion).not.toHaveBeenCalled()
+    expect(result.structuredContent).toEqual({
+      status: 'ok',
+      assembly: { ok: 'ASSEMBLY_EXECUTING' },
+    })
+  })
+
   it.each([
     'transloadit_get_assembly_status',
     'transloadit_wait_for_assembly',

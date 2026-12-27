@@ -1,6 +1,10 @@
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 
-import { builtinShortcuts, describeBuiltinShortcut } from './builtin-shortcuts.ts'
+import {
+  assemblyFileGuidance,
+  builtinShortcuts,
+  describeBuiltinShortcut,
+} from './builtin-shortcuts.ts'
 import { assemblyResultWidgetUri } from './ui/assembly-result-widget.ts'
 
 /** Auth Key scopes the hosted tools need; mirrors API2's `safeMcpScopes` allowlist. */
@@ -97,7 +101,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_search_docs: {
     title: 'Search Transloadit documentation',
     description:
-      'Search public documentation about the API, SDKs, FAQs, Robots and integration concepts by relevance. Accepts a query, an optional section and a result limit. Returns titles, page URLs, Markdown URLs, excerpts and sections.',
+      'Search public Transloadit docs about the API, SDKs, Robots and FAQs when you don’t know the page URL. Pass a query and optionally set section and limit. Returns ranked results with a title, excerpt, section, page URL and Markdown URL for each match.',
     // Fetches are restricted to Transloadit’s own docs origin.
     annotations: readOnly,
     access: 'public',
@@ -106,7 +110,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_get_doc: {
     title: 'Get Transloadit documentation',
     description:
-      'Read a public documentation page as paginated Markdown for API authentication, SDK setup, troubleshooting or integration guidance. Accepts a /docs path or transloadit.com URL, including www. and http URLs. Returns at most 15,000 Unicode characters by default, with a continuation offset when more text is available.',
+      'Read a known Transloadit documentation page as Markdown. Set url to a /docs path or transloadit.com documentation URL. Returns document.markdown (up to 15,000 characters by default). Pass document.next_start_index as start_index to continue until it is null.',
     annotations: readOnly,
     access: 'public',
     scopes: [],
@@ -114,15 +118,14 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_lint_assembly_instructions: {
     title: 'Lint Assembly Instructions',
     description:
-      'Lint complete, merged Assembly Instructions without creating an Assembly. Resolve template_id and merge any Template or replay overrides before calling; this tool does not fetch Templates. Returns structured issues.',
+      'Check Assembly Instructions before running them, without creating an Assembly. Pass complete instructions with Template and replay overrides merged. The linter does not resolve template_id. Returns status and linting_issues with paths, messages and severities. Set return_fixed to request normalized_instructions.',
     annotations: readOnly,
     access: 'public',
     scopes: [],
   },
   transloadit_create_assembly: {
     title: 'Create or resume an Assembly',
-    description:
-      'Create an Assembly from instructions (Steps or a template_id), or resume one by assembly_url, optionally uploading files and waiting for completion. Files attached in the chat arrive under attachments; public URLs and small base64 payloads go under files. If a file exists only locally or in your sandbox, set expected_uploads and run each returned upload_instructions curl command there (it needs outbound HTTPS to Transloadit). Waiting stops after a server budget (45 seconds by default). Returns the Assembly with its result files; running: true means it is still processing, and next_steps say how to follow it instead of creating it again.',
+    description: `Create an Assembly from instructions with custom steps or a template_id. Pass assembly_url to resume uploads. Export Steps can overwrite files. ${assemblyFileGuidance}`,
     annotations: {
       readOnlyHint: false,
       // Export Robots (/s3/store, /google/store, …) can overwrite files at the destination, so
@@ -145,7 +148,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_get_assembly_status: {
     title: 'Get Assembly status',
     description:
-      'Fetch the current status and result files of an Assembly by assembly_url or assembly_id, without waiting.',
+      'Get a read-only snapshot of an existing Assembly to check progress or retrieve files without polling. Pass assembly_url or a 32-digit hexadecimal assembly_id. Returns the lookup status, the Assembly state in assembly.ok or assembly.error, and available files grouped by Step in assembly.results.',
     annotations: readOnly,
     access: 'account',
     scopes: [mcpScopes.assembliesRead],
@@ -161,7 +164,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_wait_for_assembly: {
     title: 'Wait for Assembly completion',
     description:
-      'Polls until the Assembly completes, timeout_ms passes or the server budget (45 seconds by default) is spent. A result with running: true is still processing; call this again to keep following it.',
+      'Poll an existing Assembly by assembly_url or assembly_id when you need final results. Polling stops when processing ends, timeout_ms elapses or the server limit is reached (45 seconds by default). Returns assembly, waited_ms and running. If running is true, processing continues and you can wait again.',
     annotations: readOnly,
     access: 'account',
     scopes: [mcpScopes.assembliesRead],
@@ -174,7 +177,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_list_robots: {
     title: 'List Transloadit Robots',
     description:
-      'List Transloadit Robots, the processing units used in Assembly Steps, with short summaries. Filter by category or search text; page with cursor.',
+      'Find a Robot for an Assembly Step when you don’t know its name. Filter by category or use search to match names, titles and summaries. Returns a robots array with names, categories and summaries. Pass next_cursor as cursor for the next page.',
     annotations: readOnly,
     access: 'public',
     scopes: [],
@@ -182,7 +185,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_get_robot_help: {
     title: 'Get Robot parameter help',
     description:
-      'Returns the summary, required and optional parameters and examples for one Robot (robot_name) or several (robot_names), for writing Assembly Steps.',
+      'Look up a known Robot’s parameters when writing an Assembly Step. Pass robot_name (such as /image/resize) for a robot object or robot_names for a robots array. Each entry includes a summary, required_params, optional_params and any examples. Batch results list unknown names in not_found. The legacy detail_level is ignored.',
     annotations: readOnly,
     access: 'public',
     scopes: [],
@@ -190,7 +193,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_list_templates: {
     title: 'List Templates',
     description:
-      'List Assembly Templates (owned and/or builtin). Tip: pass include_builtin: "exclusively-latest" to list builtins only.',
+      'Find a reusable Assembly Template or inspect its Steps without running it. Filter Workspace Templates by keywords or set include_builtin to “exclusively-latest” for the latest Builtins only. Returns templates with IDs, names and available field schemas, plus a total count. Set include_content to include steps.',
     annotations: readOnly,
     access: 'account',
     scopes: [mcpScopes.templatesRead],
@@ -202,7 +205,7 @@ const genericToolMetadata: Record<(typeof toolNames)[number], ToolMetadata> = {
   transloadit_get_profile: {
     title: 'Get connected Workspace',
     description:
-      'Returns a stable identifier and name for the Transloadit Workspace behind the current credentials, so hosts can tell connected accounts apart.',
+      'Identify the connected Transloadit Workspace when choosing between accounts. Takes no arguments. Returns a stable id and, when available, the Workspace name and nickname (slug).',
     annotations: readOnly,
     access: 'account',
     // The Workspace is read from the latest Assembly, falling back to an owned Template.

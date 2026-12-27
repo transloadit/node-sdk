@@ -393,6 +393,19 @@ const otherToolNames = (tool: { name: unknown; description?: unknown }): string[
     .filter((match) => match !== tool.name)
 
 describe('tool descriptions', () => {
+  it('documents every top-level parameter in the published input schemas', () => {
+    const { tools } = buildServerCard('/mcp')
+    for (const { name, inputSchema } of tools) {
+      const { properties } = inputSchema
+      if (!isRecord(properties)) throw new Error(`Missing input properties for ${name}`)
+      for (const [parameter, schema] of Object.entries(properties)) {
+        expect(schema, `${name}.${parameter}`).toMatchObject({
+          description: expect.stringMatching(/\S/),
+        })
+      }
+    }
+  })
+
   it('never name another tool, live or on the server card', async () => {
     const options = { authKey: 'key', authSecret: 'secret' }
     vi.mocked(Transloadit.prototype.listTemplates).mockRejectedValue(new Error('offline'))

@@ -21,6 +21,12 @@ export const builtinShortcuts = Object.keys(mcpBuiltinTemplateManifest).map((id)
   return { id, name, title: slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll('-', ' ') }
 })
 
+/** Upload and result guidance shared by Assembly creation and the Builtin shortcuts. */
+export const assemblyFileGuidance =
+  'Use attachments for chat files or files for public URLs and small base64 inputs. For local or sandbox files, set expected_uploads and run each curl command in upload_instructions. Set wait_for_completion to wait up to 45 seconds by default. Returns assembly, upload status and any files in assembly.results. If running is true, follow next_steps to track progress.'
+
+export const templateFieldsDescription = 'Named values that override Template field defaults.'
+
 /**
  * API2 authors each Builtin's tool-ready summary: the catalog serves it per credential, and the
  * synced static copy covers server cards and tool lists before the catalog is read. A Builtin
@@ -34,7 +40,7 @@ export const describeBuiltinShortcut = (id: string, catalogSummary?: string): st
     catalogSummary?.trim() ||
     mcpBuiltinTemplateSummaries[id]?.trim() ||
     'Run a reviewed Builtin Template.'
-  return `${summary} Pass the Builtin’s parameters under fields. Provide inputs as attachments (files shared in the chat), files (public URLs or small base64 payloads) or expected_uploads (files that exist only locally or in a sandbox; the result returns an upload_instructions curl command per file). Set wait_for_completion to wait up to a server budget (45 seconds by default). Returns the Assembly with its result files; running: true means it is still processing.`
+  return `${summary} Pass options in fields to run this Builtin’s fixed Steps. ${assemblyFileGuidance}`
 }
 
 type BuiltinFieldsContract = Pick<
@@ -109,6 +115,7 @@ export const deriveShortcutFieldsSchema = (
   )
     return undefined
   const derived = {
+    description: templateFieldsDescription,
     ...schema,
     // The catalog schema is standalone. A local reference must still resolve within it when
     // nested under the MCP tool's fields property, rather than against the transport schema.

@@ -1,6 +1,6 @@
 {
   "name": "@transloadit/viewer",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "description": "Responsive images, media and document previews for Transloadit Storage and Smart CDN",
   "type": "module",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "./next": {
       "types": "./dist/next/index.d.ts",
       "react-server": "./dist/next/react-server.js",
+      "browser": "./dist/next/browser.js",
       "default": "./dist/next/index.js"
     },
     "./next/authorize": {
@@ -129,8 +130,8 @@
     "axe-core": "^4.10.3",
     "core-js": "^3.51.0",
     "esbuild": "^0.28.2",
-    "happy-dom": "^20.9.0",
-    "next": "16.3.4",
+    "happy-dom": "^21.0.4",
+    "next": "16.4.5",
     "pdfjs-dist": "6.5.438",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"

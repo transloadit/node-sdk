@@ -7,15 +7,22 @@ interface PackageJson {
   version: string
 }
 
-interface ServerJson {
+interface Manifest {
   version: string
-  packages: { registryType: string; identifier: string; version: string }[]
+  packages?: { registryType: string; identifier: string; version: string }[]
 }
 
+const manifests = [
+  'server.json',
+  'plugin.json',
+  '.codex-plugin/plugin.json',
+  '.cursor-plugin/plugin.json',
+]
+const versionField = /("version":\s*)"[^"]*"/
+
 /**
- * The MCP Registry entry must name the npm version it installs. Changesets only bumps
- * package.json, so the Version Packages PR runs this to carry that version into server.json,
- * replacing the version values in place to keep the file's formatting.
+ * Changesets only bumps package.json. The registry must name the npm version it installs,
+ * and Cursor checks that plugin manifests in the same directory agree on their version.
  */
 async function main(): Promise<void> {
   const { positionals } = parseArgs({ allowPositionals: true })
@@ -23,24 +30,27 @@ async function main(): Promise<void> {
   const { name, version }: PackageJson = JSON.parse(
     await readFile(join(packageDir, 'package.json'), 'utf8'),
   )
-  const serverJsonPath = join(packageDir, 'server.json')
-  const synced = (await readFile(serverJsonPath, 'utf8')).replaceAll(
-    /("version":\s*)"[^"]*"/g,
-    (_match, key: string) => `${key}${JSON.stringify(version)}`,
-  )
-  // Parsing again proves the replacement kept valid JSON and reached both version fields.
-  const serverJson: ServerJson = JSON.parse(synced)
-  const npmPackage = serverJson.packages.find(
-    (entry) => entry.registryType === 'npm' && entry.identifier === name,
-  )
-  if (
-    typeof version !== 'string' ||
-    serverJson.version !== version ||
-    npmPackage?.version !== version
-  ) {
-    throw new Error(`Could not set ${serverJsonPath} to ${name}@${version}`)
+  for (const file of manifests) {
+    const path = join(packageDir, file)
+    // Preserve formatting. Only server.json also carries the version in a nested npm entry.
+    const pattern = file === 'server.json' ? new RegExp(versionField, 'g') : versionField
+    const synced = (await readFile(path, 'utf8')).replace(
+      pattern,
+      (_match, key: string) => `${key}${JSON.stringify(version)}`,
+    )
+    const manifest: Manifest = JSON.parse(synced)
+    const npmPackage = manifest.packages?.find(
+      (entry) => entry.registryType === 'npm' && entry.identifier === name,
+    )
+    if (
+      typeof version !== 'string' ||
+      manifest.version !== version ||
+      (file === 'server.json' && npmPackage?.version !== version)
+    ) {
+      throw new Error(`Could not set ${path} to ${name}@${version}`)
+    }
+    await writeFile(path, synced)
   }
-  await writeFile(serverJsonPath, synced)
 }
 
 main().catch((error) => {

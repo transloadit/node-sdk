@@ -1,5 +1,51 @@
 # @transloadit/mcp-server
 
+## 0.10.6
+
+### Patch Changes
+
+- 4eab0c7: Add the compiled Uppy Dashboard onboarding snippets and structured multi-recipe onboarding catalog (`ONBOARDING_GUIDES`, `getOnboardingGuide`, `renderOnboardingGuideMarkdown`) to `@transloadit/node/onboarding`, covering Next.js App Router (native input and Uppy Dashboard) and Node.js across image, video, PDF document thumbnail, audio + waveform, and AI background removal `/transloadit/store` workflows.
+- Updated dependencies [4eab0c7]
+  - @transloadit/node@6.16.0
+
+## 0.10.5
+
+### Patch Changes
+
+- 6bf9277: Roll back partial CLI playlist downloads if a segment fails to publish. The CLI restores previously downloaded files and removes new files from the failed update. If a restore fails, the CLI reports the error and keeps the backup for manual recovery.
+- Updated dependencies [6bf9277]
+  - @transloadit/node@6.15.2
+
+## 0.10.4
+
+### Patch Changes
+
+- 7fd5570: Close files opened by `createAssembly({ files })` before an awaited upload returns, including when tus confirms completion after a lost response.
+- Updated dependencies [7fd5570]
+  - @transloadit/node@6.15.1
+
+## 0.10.3
+
+### Patch Changes
+
+- ca842ca: Clarify when to use each MCP tool, which inputs to supply, and how to read the results. Tool descriptions now distinguish a single Assembly status check from polling for completion and explain how to request help for one or more Robots.
+
+## 0.10.2
+
+### Patch Changes
+
+- 2e66deb: Add `@transloadit/node/onboarding` (and `transloadit/onboarding`) single-source-of-truth onboarding defaults, compiled/tested snippet exports, and markdown renderers backed by real TypeScript/React examples under `examples/onboarding/`, widen `Transloadit#calcSignature` types to accept `CreateAssemblyParams`, and wire `transloadit onboard init` to share `ONBOARDING_DEFAULTS`.
+- Updated dependencies [2e66deb]
+  - @transloadit/node@6.15.0
+
+## 0.10.1
+
+### Patch Changes
+
+- 3b4f095: Add `transloadit onboard init` CLI flow (browser device login + `--headless`, zero-config `/transloadit/store` probe Assembly verification, and offline `--skills` manifest) along with an isolated Docker onboarding harness (`scripts/onboard-harness/`). Release `transloadit` and `@transloadit/mcp-server` alongside `@transloadit/node`.
+- Updated dependencies [3b4f095]
+  - @transloadit/node@6.14.0
+
 ## 0.10.0
 
 ### Minor Changes

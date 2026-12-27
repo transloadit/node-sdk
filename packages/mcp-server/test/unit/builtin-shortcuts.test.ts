@@ -75,6 +75,7 @@ describe('Builtin field contracts', () => {
   it('derives fields without mutating the catalog and merges typed defaults before validation', () => {
     expect(deriveShortcutFieldsSchema(template)).toEqual({
       ...template.fields_schema,
+      description: expect.stringMatching(/\S/),
       $id: expect.any(String),
       required: [],
       default: template.content.fields,
@@ -89,6 +90,13 @@ describe('Builtin field contracts', () => {
     expect(deriveShortcutFieldsSchema({ ...template, fields_schema: null })).toBeUndefined()
     expect(deriveShortcutFieldsSchema({ content: template.content })).toBeUndefined()
     expect(validateBuiltinFields({ ...template, fields_schema: null }, { w: 0 }).w).toBe(0)
+  })
+
+  it('keeps the catalog’s own description of the fields parameter', () => {
+    const fieldsSchema = { ...template.fields_schema, description: 'Caption formatting options.' }
+    expect(
+      deriveShortcutFieldsSchema({ ...template, fields_schema: fieldsSchema })?.description,
+    ).toBe(fieldsSchema.description)
   })
 
   it.each([
