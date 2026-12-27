@@ -13,7 +13,7 @@ import { builtinShortcuts } from '../../src/builtin-shortcuts.ts'
 import { createTransloaditMcpHttpHandler } from '../../src/http.ts'
 import { createTransloaditMcpServer } from '../../src/server.ts'
 import { buildServerCard } from '../../src/server-card.ts'
-import { toolNames } from '../../src/tool-metadata.ts'
+import { portalToolNames, toolNames } from '../../src/tool-metadata.ts'
 import {
   assemblyResultWidgetMimeType,
   assemblyResultWidgetUri,
@@ -373,7 +373,7 @@ describe('server card', () => {
 
     expect(tools).not.toEqual(['dynamic'])
     expect(tools.map((tool) => tool.name)).toEqual(listed.map((tool) => tool.name))
-    expect(tools).toHaveLength(toolNames.length + builtinShortcuts.length)
+    expect(tools).toHaveLength(toolNames.length + portalToolNames.length + builtinShortcuts.length)
     for (const tool of tools) {
       expect(findListed(listed, tool.name)).toMatchObject({
         title: tool.title,
@@ -412,7 +412,7 @@ describe('tool descriptions', () => {
     const listed = await listRawTools(options)
     const { tools } = buildServerCard('/mcp', options)
 
-    expect(listed).toHaveLength(toolNames.length + builtinShortcuts.length)
+    expect(listed).toHaveLength(toolNames.length + portalToolNames.length + builtinShortcuts.length)
     for (const tool of [...listed, ...tools]) {
       expect(typeof tool.description, String(tool.name)).toBe('string')
       expect(otherToolNames(tool), String(tool.name)).toEqual([])
@@ -503,7 +503,7 @@ describe('tools registered after creation', () => {
       description: 'Echo for embedders',
       securitySchemes: [{ type: 'noauth' }],
     })
-    expect(tools).toHaveLength(toolNames.length + 1)
+    expect(tools).toHaveLength(toolNames.length + portalToolNames.length + 1)
     await client.close()
     await server.close()
   })

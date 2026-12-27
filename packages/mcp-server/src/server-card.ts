@@ -8,7 +8,14 @@ import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js'
 
 import packageJson from '../package.json' with { type: 'json' }
 import { createTransloaditMcpServer, listOwnTools } from './server.ts'
-import { resolveSecuritySchemes, resolveToolAuthMode, toolMetadata } from './tool-metadata.ts'
+import {
+  portalToolNames,
+  resolveSecuritySchemes,
+  resolveToolAuthMode,
+  toolMetadata,
+} from './tool-metadata.ts'
+
+const portalToolNameSet: ReadonlySet<string> = new Set(portalToolNames)
 
 export const serverCardPath = '/.well-known/mcp/server-card.json'
 
@@ -51,20 +58,23 @@ type ServerCard = {
  * declared security schemes, so the server is built without them.
  */
 const buildTools = (mode: ToolAuthMode): ServerCardToolDefinition[] =>
-  [...listOwnTools(createTransloaditMcpServer())].map(([name, tool]) => {
-    const metadata = toolMetadata[name]
-    const inputSchema = normalizeObjectSchema(tool.inputSchema)
-    if (!inputSchema) throw new Error(`Tool ${name} has no object input schema.`)
-    return {
-      name,
-      title: metadata.title,
-      description: metadata.description,
-      // Same conversion options as the SDK's own tools/list handler.
-      inputSchema: toJsonSchemaCompat(inputSchema, { strictUnions: true, pipeStrategy: 'input' }),
-      annotations: { title: metadata.title, ...metadata.annotations },
-      securitySchemes: resolveSecuritySchemes(metadata, mode),
-    }
-  })
+  [...listOwnTools(createTransloaditMcpServer())]
+    // The throwaway server is not hosted, so it registers the Portal tools a hosted one omits.
+    .filter(([name]) => mode !== 'hosted' || !portalToolNameSet.has(name))
+    .map(([name, tool]) => {
+      const metadata = toolMetadata[name]
+      const inputSchema = normalizeObjectSchema(tool.inputSchema)
+      if (!inputSchema) throw new Error(`Tool ${name} has no object input schema.`)
+      return {
+        name,
+        title: metadata.title,
+        description: metadata.description,
+        // Same conversion options as the SDK's own tools/list handler.
+        inputSchema: toJsonSchemaCompat(inputSchema, { strictUnions: true, pipeStrategy: 'input' }),
+        annotations: { title: metadata.title, ...metadata.annotations },
+        securitySchemes: resolveSecuritySchemes(metadata, mode),
+      }
+    })
 
 export const buildServerCard = (
   endpoint: string,
