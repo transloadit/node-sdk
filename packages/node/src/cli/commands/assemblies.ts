@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
+import { unescape as decodeUrlPart } from 'node:querystring'
 import { Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -650,6 +651,8 @@ interface DownloadPathReservations extends OutputNameSensitivity {
   directories: Set<string>
   ownersByPath: Map<string, string>
   pathsByOwner: Map<string, string>
+  separateFolders: Set<string>
+  watch: boolean
 }
 
 async function outputNameSensitivity(root: string): Promise<OutputNameSensitivity> {
@@ -938,6 +941,9 @@ interface DirectoryResultGroup {
   directoryName: string | null
   files: DirectoryResultFile[]
   ownerKey: string | null
+  separate?: boolean
+  sourceId?: string
+  sourceName?: string
   stepName: string
 }
 
@@ -947,6 +953,94 @@ const resultSourceSchema = assemblyStatusResultSchema.pick({
   original_name: true,
   original_path: true,
 })
+
+function isRootPlaylist({ relativePath }: DirectoryResultFile): boolean {
+  return relativePath != null && !relativePath.includes(path.sep) && /\.m3u8$/i.test(relativePath)
+}
+
+function getResultId({ file }: DirectoryResultFile): string | null {
+  const { id } = file.file
+  return typeof id === 'string' && id ? id : null
+}
+
+function hasDuplicates(values: string[]): boolean {
+  return new Set(values).size !== values.length
+}
+
+/** The storage directory of a bundle, if the URL preserves the file's whole relative path. */
+function getStoredRoot({ file, relativePath }: DirectoryResultFile): string | null {
+  if (relativePath == null || !URL.canParse(file.url)) return null
+  const { origin, pathname } = new URL(file.url)
+  const names = relativePath.split(path.sep)
+  const parts = pathname.split('/')
+  const tail = parts.splice(-names.length)
+  if (names.some((name, index) => decodeUrlPart(tail[index] ?? '') !== name)) return null
+  // An empty relative_path can leave a double slash before the root playlist's name.
+  return origin + parts.join('/').replace(/\/+$/, '')
+}
+
+/**
+ * Separates HLS bundles that share one upload, using file IDs that also occur in Steps with a
+ * single root playlist, or storage directories. Refuses whenever that evidence is incomplete.
+ */
+function splitMergedBundles(
+  group: DirectoryResultGroup,
+  groups: DirectoryResultGroup[],
+  reservedPaths: DownloadPathReservations,
+): DirectoryResultGroup[] {
+  const { files, ownerKey, sourceId, stepName } = group
+  if (files[0].relativePath == null) return [group]
+  const pathKey = ({ relativePath }: DirectoryResultFile): string =>
+    downloadPathKey(relativePath ?? '', reservedPaths)
+  const duplicate = 'Assembly results have duplicate relative paths'
+  if (!hasDuplicates(files.map(pathKey))) return [group]
+  if (reservedPaths.watch) {
+    throw new Error(`${duplicate}; watch mode cannot separate HLS bundles sharing one upload`)
+  }
+
+  // Files listed with a single root playlist belong to it, in every Step that repeats their IDs.
+  const sources = groups
+    .filter((other) => other.sourceId === sourceId)
+    .filter((other) => other.files.filter(isRootPlaylist).length === 1)
+    .map((other) => new Set(other.files.map(getResultId)))
+  const playlists = files.filter(isRootPlaylist).map((file) => {
+    const bundle: DirectoryResultFile[] = []
+    return { bundle, id: getResultId(file), root: getStoredRoot(file) }
+  })
+
+  const ambiguous = new Error(`${duplicate}; cannot tell which HLS bundle each file belongs to`)
+  const ids = files.map(getResultId).filter((id) => id != null)
+  if (hasDuplicates(ids) || hasDuplicates(files.map(({ file }) => file.url))) throw ambiguous
+  for (const file of files) {
+    const id = getResultId(file)
+    const root = getStoredRoot(file)
+    const owners = new Set(playlists.filter((playlist) => root != null && playlist.root === root))
+    for (const source of sources) {
+      if (id == null || !source.has(id)) continue
+      const owner = playlists.find((playlist) => playlist.id && source.has(playlist.id))
+      if (!owner) throw ambiguous
+      owners.add(owner)
+    }
+    const [owner] = owners
+    if (owners.size !== 1) throw ambiguous
+    // Only a preserved folder can contradict a Step: default storage gives root files their own prefix.
+    const nested = file.relativePath?.includes(path.sep)
+    if (nested && root != null && owner.root != null && owner.root !== root) throw ambiguous
+    owner.bundle.push(file)
+  }
+  const { name } = path.parse(group.sourceName ?? stepName)
+  const directoryName = sanitizeResultName(name, stepName)
+  return playlists.map(({ bundle }, index) => {
+    if (bundle.length < 2 || hasDuplicates(bundle.map(pathKey))) throw ambiguous
+    return {
+      directoryName,
+      files: bundle,
+      ownerKey: JSON.stringify([ownerKey, index]),
+      separate: true,
+      stepName,
+    }
+  })
+}
 
 function groupDirectoryResults(allFiles: NormalizedAssemblyResultFile[]): DirectoryResultGroup[] {
   const steps = new Map<string, DirectoryResultFile[]>()
@@ -983,7 +1077,7 @@ function groupDirectoryResults(allFiles: NormalizedAssemblyResultFile[]): Direct
     }
 
     const sourceOccurrences = new Map<string, number>()
-    for (const { identity, name, files } of sources.values()) {
+    for (const [sourceId, { identity, name, files }] of sources) {
       const occurrence = sourceOccurrences.get(identity) ?? 0
       sourceOccurrences.set(identity, occurrence + 1)
       // Ordinary files can be renamed independently, even when they share an HLS source.
@@ -999,6 +1093,8 @@ function groupDirectoryResults(allFiles: NormalizedAssemblyResultFile[]): Direct
           // Upload IDs change between watch runs. Paths and names keep source ownership stable
           // even when results arrive in a different order.
           ownerKey: JSON.stringify([identity, occurrence, linked]),
+          sourceId,
+          sourceName: name ?? stepName,
           stepName,
         })
       }
@@ -1027,7 +1123,9 @@ async function buildDirectoryDownloadTargets({
   await prepareDownloadDirectory(outputRoot, baseDir, reservedPaths)
 
   const targets: AssemblyDownloadTarget[] = []
-  for (const { directoryName, files, ownerKey, stepName } of groupDirectoryResults(allFiles)) {
+  const groups = groupDirectoryResults(allFiles)
+  const bundles = groups.flatMap((group) => splitMergedBundles(group, groups, reservedPaths))
+  for (const { directoryName, files, ownerKey, separate, stepName } of bundles) {
     const safeStepName = sanitizeResultName(stepName)
     let targetDir = groupByStep ? path.join(baseDir, safeStepName) : baseDir
     if (directoryName != null) targetDir = path.join(targetDir, directoryName)
@@ -1038,16 +1136,6 @@ async function buildDirectoryDownloadTargets({
     const names = files.map(
       ({ file, relativePath }) => relativePath ?? sanitizeResultName(file.name),
     )
-    if (
-      linked &&
-      new Set(names.map((name) => downloadPathKey(path.join(targetDir, name), reservedPaths)))
-        .size !== names.length
-    ) {
-      // Merged Steps can hide distinct bundles sharing one upload (#619). Reject ambiguous
-      // linked paths rather than guessing bundle boundaries and overwriting their contents.
-      throw new Error('Assembly results have duplicate relative paths')
-    }
-
     for (const name of names) {
       await assertNoOutputSymlinks(outputRoot, path.join(targetDir, name))
     }
@@ -1063,8 +1151,11 @@ async function buildDirectoryDownloadTargets({
       targetDir = await ensureUniqueCounterValue({
         initialValue: initialDir,
         isTaken: async (candidate) => {
+          // Another source with the same name must stay out of a separated bundle's folder.
+          const folderKey = downloadPathKey(candidate, reservedPaths)
+          const heldFolder = reservedPaths.separateFolders.has(folderKey)
           if (
-            candidate !== initialDir &&
+            (separate || heldFolder || candidate !== initialDir) &&
             (await isDownloadPathTaken(candidate, reservedPaths, groupOwner))
           )
             return true
@@ -1081,8 +1172,9 @@ async function buildDirectoryDownloadTargets({
           return collides
         },
         reserve: (candidate) => {
-          if (candidate !== initialDir)
+          if (separate || candidate !== initialDir)
             reserveDownloadPath(candidate, groupOwner, reservedPaths, true)
+          if (separate) reservedPaths.separateFolders.add(downloadPathKey(candidate, reservedPaths))
           for (const name of names) {
             reserveDownloadPath(path.join(candidate, name), groupOwner, reservedPaths)
           }
@@ -2039,6 +2131,8 @@ async function createWithLocalInputs(
       directories: new Set(),
       ownersByPath: new Map(),
       pathsByOwner: new Map(),
+      separateFolders: new Set(),
+      watch: Boolean(watchOption),
     }
     const latestWatchJobTokenByOutputPath = new Map<string, number>()
     let hasFailures = false
