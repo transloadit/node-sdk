@@ -1873,11 +1873,23 @@ test('a fixed zoom renders at the new display density', async ({ browserName, pa
   await expect(canvas).toHaveCSS('width', '467.5px')
 })
 
-test('scroll opens at Fit width, follows keys, and frees distant canvases and text', async ({
+test('scroll opens at a readable size and fills the width on request', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll&fragment')
+  const first = page.getByRole('img', { name: 'PDF page 1', exact: true })
+  const fitWidth = page.getByRole('button', { name: 'Fit width' })
+  await expect(first).toHaveCSS('width', '743.75px')
+  await expect(fitWidth).toHaveAttribute('aria-pressed', 'false')
+  await fitWidth.click()
+  await expect(first).toHaveCSS('width', '1264px')
+  await expect(fitWidth).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('scroll at Fit width follows keys, and frees distant canvases and text', async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.goto('/?scroll&fragment')
+  await page.goto('/?scroll&fragment#page=1&zoom=width')
   const reader = page.getByRole('region', { name: 'Lecture slides' })
   const field = page.getByRole('spinbutton', { name: 'Page number' })
   const first = reader.getByRole('img', { name: 'PDF page 1', exact: true })
@@ -2029,7 +2041,7 @@ test('scroll renews a denied range in place while jumping back to the scan', asy
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   const opening = page.waitForResponse('**/ranges/old')
-  await page.goto('/?scroll&ranges&start=5')
+  await page.goto('/?scroll&ranges&fragment&start=5#zoom=width')
   const reader = page.getByRole('region', { name: 'Lecture slides' })
   await expect(reader.getByRole('img', { name: 'PDF page 5' })).toBeInViewport()
   const url = (await opening).url()
@@ -2123,7 +2135,7 @@ test('scroll updates the hosting URL even with a different document base', async
       `${location.origin}/?scroll&fragment&base&lang=en${location.hash}`,
     ),
   )
-  await expect(page).toHaveURL(/\/\?scroll&fragment&base&lang=en#page=2&zoom=width$/)
+  await expect(page).toHaveURL(/\/\?scroll&fragment&base&lang=en#page=2&zoom=auto$/)
 })
 
 test('scroll reaches the end of a thousand pages at the largest linked zoom', async ({ page }) => {

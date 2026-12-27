@@ -23,6 +23,14 @@ test('a long document keeps a bounded window around the most visible page', () =
   })
 })
 
+test('auto fits narrow frames but stops enlarging at 125%', () => {
+  expect(pdfStrip(3, viewport, 'auto', portrait, new Map()).sheets[0]?.width).toBe(400)
+  const wide = { width: 1400, height: 900 }
+  expect(pdfStrip(3, wide, 'auto', portrait, new Map()).sheets[0]?.width).toBe(750)
+  expect(pdfStrip(3, wide, 'width', portrait, new Map()).sheets[0]?.width).toBe(1400)
+  expect(readPdfFragment(pdfFragment('', 2, 'auto'))).toEqual({ page: 2, zoom: 'auto' })
+})
+
 test('tiny slides share the whole window when four intersect the viewport', () => {
   const strip = pdfStrip(60, viewport, 0.1, landscape, new Map())
   const { start, end } = pdfWindow(strip, { top: 610, left: 0 })

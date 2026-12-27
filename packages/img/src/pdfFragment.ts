@@ -14,7 +14,7 @@ export function readPdfFragment(hash: string): { page?: number; zoom?: PdfZoom }
   return {
     page: /^\d+$/.test(page) && Number.isSafeInteger(number) && number > 0 ? number : undefined,
     zoom:
-      zoom === 'page' || zoom === 'width'
+      zoom === 'auto' || zoom === 'page' || zoom === 'width'
         ? zoom
         : /^\d+(?:\.\d+)?$/.test(zoom) && linkedPdfScale(scale) === scale
           ? scale

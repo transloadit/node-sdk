@@ -21,7 +21,7 @@ import {
 
 import { PdfFailure, PdfRetry } from './pdfFeedback.tsx'
 import { linkedPdfScale, pdfFragment, readPdfFragment } from './pdfFragment.ts'
-import { fittedPdfScale } from './pdfZoom.ts'
+import { fittedPdfScale, maxAutoPdfScale } from './pdfZoom.ts'
 
 export interface PdfViewerProps {
   src?: string
@@ -201,7 +201,7 @@ export function PdfReader({
     typeof requestedZoom === 'number' && (!Number.isFinite(requestedZoom) || requestedZoom <= 0)
       ? 'width'
       : requestedZoom
-  const zoom = controlledZoom ?? localZoom ?? 'width'
+  const zoom = controlledZoom ?? localZoom ?? (scrolling ? 'auto' : 'width')
   const [stepOrigin, setStepOrigin] = useState<{ zoom: number; origin: number }>()
   const beforeFullscreen = useRef<{
     zoom: PdfZoom
@@ -670,6 +670,7 @@ export function PdfReader({
       : painted?.number === number
         ? fittedPdfScale(zoom, { width: size.width, height }, painted.original)
         : 0
+  const fitsWidth = zoom === 'width' || (zoom === 'auto' && currentScale < maxAutoPdfScale)
   // Preserve the quarter-to-four-times range of the fit that started this series of zoom steps.
   const origin = stepOrigin?.zoom === zoom ? stepOrigin.origin : currentScale
   function stepScale(value: number): number {
@@ -918,7 +919,7 @@ export function PdfReader({
                   name={labels?.fitWidth ?? 'Fit width'}
                   icon="fitWidth"
                   disabled={!!reason}
-                  aria-pressed={zoom === 'width'}
+                  aria-pressed={fitsWidth}
                   onClick={() => fit('width')}
                 />
                 <Action
