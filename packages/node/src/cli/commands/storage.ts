@@ -14,6 +14,7 @@ import InconsistentResponseError from '../../InconsistentResponseError.ts'
 import { storageImagePlaceholderSchema } from '../../storageImage.ts'
 import { normalizeStoragePublicPrefix } from '../../storagePublicPrefixes.ts'
 import { Transloadit } from '../../Transloadit.ts'
+import { cliClientName } from '../clientName.ts'
 import {
   formatAPIError,
   noticeCliCredentialSource,
@@ -781,6 +782,7 @@ export class StorageReceiptsSyncCommand extends UnauthenticatedCommand {
         // token or a folder-name guess. Neither half is committed if this read fails.
         if (config.credentials === undefined) throw new Error('Storage credentials are missing')
         const policyClient = new Transloadit({
+          clientName: cliClientName,
           ...config.credentials,
           endpoint: new URL(
             this.endpoint ?? config.credentialsEndpoint ?? 'https://api2.transloadit.com',

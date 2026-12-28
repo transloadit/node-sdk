@@ -111,6 +111,7 @@ describe('sendTusRequest', () => {
     }
 
     await sendTusRequest({
+      clientName: 'node-sdk:1.2.3',
       streamsMap: {
         first: { path: firstPath, stream: new PassThrough() },
         second: { path: secondPath, stream: new PassThrough() },
@@ -198,6 +199,7 @@ describe('sendTusRequest', () => {
     }
 
     await sendTusRequest({
+      clientName: 'node-sdk:1.2.3',
       streamsMap: {
         first: { path: firstPath, stream: new PassThrough() },
         second: { path: secondPath, stream: new PassThrough() },
@@ -226,6 +228,7 @@ describe('sendTusRequest', () => {
     }
 
     await sendTusRequest({
+      clientName: 'node-sdk:1.2.3',
       streamsMap: {
         raw: { stream: new PassThrough() },
       },
@@ -257,6 +260,7 @@ describe('sendTusRequest', () => {
 
     await expect(
       sendTusRequest({
+        clientName: 'node-sdk:1.2.3',
         streamsMap: {
           broken: { path: '/tmp/broken', stream: new PassThrough() },
         },
@@ -289,6 +293,7 @@ describe('sendTusRequest', () => {
     try {
       await expect(
         sendTusRequest({
+          clientName: 'node-sdk:1.2.3',
           streamsMap: {
             failed: { path: '/tmp/failed', stream: new PassThrough() },
           },

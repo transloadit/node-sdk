@@ -9,6 +9,7 @@ import { execa } from 'execa'
 import nock from 'nock'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { cliClientName } from '../../../src/cli/clientName.ts'
 import { requireCliCredentials, resolveCliConfig } from '../../../src/cli/helpers.ts'
 import OutputCtl from '../../../src/cli/OutputCtl.ts'
 import { main } from '../../../src/cli.ts'
@@ -245,7 +246,7 @@ test('Windows starts the approval browser with an empty title and a safely passe
 })
 
 function createDevice(response = created): nock.Scope {
-  return nock(origin)
+  return nock(origin, { reqheaders: { 'transloadit-client': cliClientName } })
     .post(
       '/cli/device_authorizations',
       (body) => body.client === 'transloadit-cli' && typeof body.hostname === 'string',

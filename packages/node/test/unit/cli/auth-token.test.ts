@@ -90,7 +90,7 @@ describe('cli auth token', () => {
       'https://api2.transloadit.com/token',
       expect.objectContaining({
         headers: expect.objectContaining({
-          'Transloadit-Client': `node-sdk:${packageJson.version}`,
+          'Transloadit-Client': `transloadit-cli:${packageJson.version}, node-sdk:${packageJson.version}`,
         }),
       }),
     )

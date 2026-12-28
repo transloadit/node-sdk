@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import { Command, Option } from 'clipanion'
 
 import { sendTusRequest } from '../../tus.ts'
+import { cliClientName } from '../clientName.ts'
 import { formatAPIError } from '../helpers.ts'
 import { UnauthenticatedCommand } from './BaseCommand.ts'
 
@@ -52,6 +53,7 @@ async function upload(
   } as AssemblyStatus
 
   const { uploadUrls } = await sendTusRequest({
+    clientName: cliClientName,
     streamsMap,
     assembly,
     requestedChunkSize: Number.POSITIVE_INFINITY,

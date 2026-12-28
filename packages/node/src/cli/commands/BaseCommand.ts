@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { ApiError } from '../../ApiError.ts'
 import { tryCatch } from '../../alphalib/tryCatch.ts'
 import { Transloadit as TransloaditClient } from '../../Transloadit.ts'
+import { cliClientName } from '../clientName.ts'
 import { CliInputError, formatSchemaIssues } from '../errors.ts'
 import { buildMissingAuthMessage, formatAPIError, resolveCliConfig } from '../helpers.ts'
 import OutputCtl, { LOG_LEVEL_DEFAULT, LOG_LEVEL_NAMES, parseLogLevel } from '../OutputCtl.ts'
@@ -48,6 +49,7 @@ abstract class BaseCommand extends Command {
     const endpoint = this.endpoint || config.endpoint
 
     this.client = new TransloaditClient({
+      clientName: cliClientName,
       ...config.auth,
       ...(endpoint && { endpoint }),
     })
