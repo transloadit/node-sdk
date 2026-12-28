@@ -1882,7 +1882,7 @@ test('a fixed zoom renders at the new display density', async ({ browserName, pa
   await expect(canvas).toHaveCSS('width', '467.5px')
 })
 
-test('scroll opens at a readable size and fills the width on request', async ({ page }) => {
+test('scroll opens at a readable size and toggles each fit', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/?scroll')
   const first = page.getByRole('img', { name: 'PDF page 1', exact: true })
@@ -1892,6 +1892,18 @@ test('scroll opens at a readable size and fills the width on request', async ({ 
   await fitWidth.click()
   await expect(first).toHaveCSS('width', '1264px')
   await expect(fitWidth).toHaveAttribute('aria-pressed', 'true')
+  // Pressing an active fit again goes back to the opening size.
+  await fitWidth.click()
+  await expect(first).toHaveCSS('width', '743.75px')
+  await expect(fitWidth).toHaveAttribute('aria-pressed', 'false')
+  const fitPage = page.getByRole('button', { name: 'Fit page' })
+  await fitPage.click()
+  await expect(fitPage).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(fitPage).toHaveAttribute('aria-pressed', 'false')
+  await fitPage.click()
+  await fitPage.click()
+  await expect(first).toHaveCSS('width', '743.75px')
 })
 
 test('scroll at Fit width follows keys, and frees distant canvases and text', async ({

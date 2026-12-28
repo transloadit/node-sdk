@@ -203,7 +203,7 @@ export function PdfReader({
     zoom: PdfScaling
     steps: typeof stepOrigin
     native: boolean
-    requested?: PdfZoom
+    requested?: PdfScaling
   }>(undefined)
   // A controlled host can echo our step or supply a new starting scale of its own.
   useLayoutEffect(() => {
@@ -612,11 +612,11 @@ export function PdfReader({
     )
     setFailure(undefined)
   }
-  function changeZoom(next: PdfZoom): void {
+  function changeZoom(next: PdfScaling): void {
     if (onZoomChange && controlledZoom !== undefined && beforeFullscreen.current)
       beforeFullscreen.current.requested = next
     if (controlledZoom === undefined) setLocalZoom(next)
-    onZoomChange?.(next)
+    onZoomChange?.(next === 'auto' ? 'width' : next)
   }
   function closeMenu(): void {
     if (!menu) return
@@ -625,7 +625,8 @@ export function PdfReader({
   }
   function fit(mode: 'width' | 'page'): void {
     setStepOrigin(undefined)
-    changeZoom(mode)
+    // Pressing an active fit again returns a scrolling reader to its opening size.
+    changeZoom(scrolling && controlledZoom === undefined && zoom === mode ? 'auto' : mode)
     closeMenu()
   }
   const height = fitPage && !expanded && !scrolling ? size.height * clip.height : size.height
