@@ -655,6 +655,7 @@ type BaseOptions = {
   /** Follow API redirects. Disable when requests originate from untrusted callers. Defaults to true. */
   followRedirects?: boolean
   validateResponses?: boolean
+  /** Client identity sent as `Transloadit-Client` with API requests and resumable uploads. */
   clientName?: string
   /**
    * Fixed headers sent with every API request, for trusted relays such as the Transloadit-hosted
@@ -1224,6 +1225,7 @@ export class Transloadit {
 
         if (Object.keys(allStreamsMap).length > 0) {
           const { uploadUrls, uploadsComplete } = await sendTusRequest({
+            clientName: this._clientName,
             streamsMap: allStreamsMap,
             assembly: result,
             onProgress: onUploadProgress,
@@ -1490,6 +1492,7 @@ export class Transloadit {
       const streamErrorPromise = createStreamErrorPromise(streamsMap)
 
       const uploadPromise = sendTusRequest({
+        clientName: this._clientName,
         streamsMap,
         assembly,
         requestedChunkSize,

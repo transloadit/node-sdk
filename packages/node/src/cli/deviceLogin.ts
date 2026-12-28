@@ -8,6 +8,7 @@ import { execa } from 'execa'
 import got from 'got'
 import { z } from 'zod'
 
+import { cliClientName } from './clientName.ts'
 import { cliSignatureAlgorithmSchema } from './helpers.ts'
 
 const deviceSchema = z.object({
@@ -75,6 +76,7 @@ export async function deviceLogin(
     const response = await got
       .post(`${endpoint}/cli/device_authorizations`, {
         form: { client: 'transloadit-cli', hostname: hostname() },
+        headers: { 'Transloadit-Client': cliClientName },
         responseType: 'json',
         retry: { limit: 0 },
         followRedirect: false,
@@ -160,6 +162,7 @@ export async function deviceLogin(
       const token = await got
         .post(`${endpoint}/cli/device_authorizations/token`, {
           form: { device_code: device.device_code },
+          headers: { 'Transloadit-Client': cliClientName },
           responseType: 'json',
           retry: { limit: 0 },
           followRedirect: false,

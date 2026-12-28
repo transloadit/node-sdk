@@ -31,6 +31,8 @@ export interface Stream {
 }
 
 interface SendTusRequestOptions {
+  /** Client identity reported in the Transloadit-Client header. */
+  clientName: string
   streamsMap: Record<string, Stream>
   assembly: AssemblyStatus
   requestedChunkSize: number
@@ -49,6 +51,7 @@ interface SendTusRequestResult {
 }
 
 export async function sendTusRequest({
+  clientName,
   streamsMap,
   assembly,
   requestedChunkSize,
@@ -215,6 +218,9 @@ export async function sendTusRequest({
       const tusOptions: UploadOptions = {
         endpoint: assembly.tus_url,
         uploadUrl: uploadUrls?.[label],
+        // Only the client identity: authToken, extraHeaders and other customer headers are meant for
+        // the API and must not reach the upload server.
+        headers: { 'Transloadit-Client': clientName },
         metadata: {
           assembly_url: assembly.assembly_ssl_url,
           fieldname: label,

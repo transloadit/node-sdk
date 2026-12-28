@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import packageJson from '../package.json' with { type: 'json' }
+
 /** One out-of-band tus upload the caller runs where the file lives, such as an agent sandbox. */
 export const uploadInstructionSchema = z.object({
   fieldname: z.string(),
@@ -54,6 +56,8 @@ export const buildUploadInstructions = (
       `curl -sS -o /dev/null -w '%{http_code}\\n' -X POST -T "$FILE" \\`,
       `  --request-target ${shellQuote(`${pathname}${search}`)} ${shellQuote(tusEndpoint)} \\`,
       `  -H 'Tus-Resumable: 1.0.0' \\`,
+      // The package version only: the configurable client name could hold operator-supplied text.
+      `  -H 'Transloadit-Client: mcp-server:${packageJson.version}' \\`,
       `  -H "Upload-Length: $(wc -c < "$FILE" | tr -d ' ')" \\`,
       `  -H "Upload-Metadata: ${metadata},filename $(basename "$FILE" | tr -d '\\n' | base64 | tr -d '\\n')" \\`,
       `  -H 'Content-Type: application/offset+octet-stream'`,

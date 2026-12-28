@@ -17,6 +17,7 @@ import { Command, Option } from 'clipanion'
 import { tryCatch } from '../../alphalib/tryCatch.ts'
 import { ONBOARDING_DEFAULTS } from '../../onboarding.ts'
 import { Transloadit } from '../../Transloadit.ts'
+import { cliClientName } from '../clientName.ts'
 import { deviceLogin } from '../deviceLogin.ts'
 import {
   formatAPIError,
@@ -126,6 +127,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
     const { authMode, credentials, origin, workspaceConfig, savedFile } = await this.#resolveAuth()
 
     const client = new Transloadit({
+      clientName: cliClientName,
       ...credentials,
       endpoint: origin,
       maxRetries: 0,
@@ -334,6 +336,7 @@ export class OnboardInitCommand extends UnauthenticatedCommand {
 
   async #verifyCredentials(credentials: PersistableCliCredentials, origin: string): Promise<void> {
     const verifier = new Transloadit({
+      clientName: cliClientName,
       ...credentials,
       endpoint: origin,
       maxRetries: 0,

@@ -7,6 +7,7 @@ import { RequestError } from 'got'
 import { ApiError } from '../ApiError.ts'
 import { damPathMaxCodePoints } from '../alphalib/types/storageAsset.ts'
 import { Transloadit } from '../Transloadit.ts'
+import { cliClientName } from './clientName.ts'
 import {
   buildMissingCredentialsMessage,
   noticeCliCredentialSource,
@@ -52,6 +53,7 @@ export async function withStorageCatalog<T>(
     )
   }
   const client = new Transloadit({
+    clientName: cliClientName,
     ...config.credentials,
     endpoint: endpoint.origin,
     maxRetries: 0,

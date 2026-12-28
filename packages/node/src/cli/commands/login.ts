@@ -8,6 +8,7 @@ import { parse } from 'dotenv'
 
 import { tryCatch } from '../../alphalib/tryCatch.ts'
 import { Transloadit } from '../../Transloadit.ts'
+import { cliClientName } from '../clientName.ts'
 import { deviceLogin } from '../deviceLogin.ts'
 import {
   formatAPIError,
@@ -58,6 +59,7 @@ export class AuthLoginCommand extends UnauthenticatedCommand {
       if (this.stdin) {
         credentials = parseDotenvCredentials((await readCliInput({ inputPath: '-' })).content ?? '')
         const client = new Transloadit({
+          clientName: cliClientName,
           ...credentials,
           endpoint: origin,
           maxRetries: 0,
@@ -81,6 +83,7 @@ export class AuthLoginCommand extends UnauthenticatedCommand {
       // A signed read checks dam:write access and catalog readiness without publishing anything.
       // It does not prove that the worker's object store can accept a later upload.
       const storageClient = new Transloadit({
+        clientName: cliClientName,
         ...credentials,
         endpoint: origin,
         maxRetries: 0,
@@ -230,7 +233,13 @@ export class AuthLogoutCommand extends UnauthenticatedCommand {
           new URL(this.endpoint).origin !== new URL(endpoint).origin
         )
           throw new Error('Logout must use the saved login endpoint; no credentials were sent')
-        await new Transloadit({ ...config.credentials, endpoint, maxRetries: 0, timeout: 10_000 })
+        await new Transloadit({
+          clientName: cliClientName,
+          ...config.credentials,
+          endpoint,
+          maxRetries: 0,
+          timeout: 10_000,
+        })
           .revokeOwnAuthKey()
           .catch((cause: unknown) => {
             throw new Error(

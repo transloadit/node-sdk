@@ -15,6 +15,7 @@ import {
 } from '../../alphalib/types/template.ts'
 import { mintBearerTokenWithCredentials } from '../../bearerToken.ts'
 import { Transloadit } from '../../Transloadit.ts'
+import { cliClientName } from '../clientName.ts'
 import {
   buildMissingCredentialsMessage,
   cliSignatureAlgorithmSchema,
@@ -455,6 +456,7 @@ export class TokenCommand extends UnauthenticatedCommand {
 
     const result = await mintBearerTokenWithCredentials(resolved.credentials, {
       allowProcessEnvEndpointFallback: false,
+      clientName: cliClientName,
       endpoint: this.endpoint ?? resolved.config.credentialsEndpoint,
       aud: this.aud,
       scope: this.scope,

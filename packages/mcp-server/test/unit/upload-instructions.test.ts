@@ -14,6 +14,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { Transloadit } from '@transloadit/node'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import packageJson from '../../package.json' with { type: 'json' }
 import { createTransloaditMcpHttpHandler } from '../../src/http.ts'
 import { parseToolPayload } from '../e2e/mcp-client.ts'
 
@@ -81,6 +82,7 @@ describe('upload_instructions for files that exist only in the caller sandbox', 
     delete serverOptions.authKey
     delete serverOptions.authSecret
     delete serverOptions.upstreamSecret
+    delete serverOptions.clientSuffix
     recorded.length = 0
     await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
     const { port } = httpServer.address() as AddressInfo
@@ -204,6 +206,7 @@ describe('upload_instructions for files that exist only in the caller sandbox', 
       const [upload] = recorded
       expect(upload?.url).toBe('/resumable/files/')
       expect(upload?.headers['tus-resumable']).toBe('1.0.0')
+      expect(upload?.headers['transloadit-client']).toBe(`mcp-server:${packageJson.version}`)
       expect(upload?.headers['content-type']).toBe('application/offset+octet-stream')
       expect(upload?.headers['upload-length']).toBe(String(fileBytes.length))
       expect(decodeMetadata(String(upload?.headers['upload-metadata']))).toEqual({
@@ -222,6 +225,7 @@ describe('upload_instructions for files that exist only in the caller sandbox', 
     serverOptions.authKey = 'auth-key-0123'
     serverOptions.authSecret = 'auth-secret-4567'
     serverOptions.upstreamSecret = 'upstream-secret-89'
+    serverOptions.clientSuffix = '-operator-suffix'
     await connect(headers)
 
     const payload = await createWithExpectedUploads({ expected_uploads: 1 })
@@ -233,6 +237,7 @@ describe('upload_instructions for files that exist only in the caller sandbox', 
       'auth-key-0123',
       'auth-secret-4567',
       'upstream-secret-89',
+      'operator-suffix',
     ]) {
       expect(instructions).not.toContain(secret)
     }
