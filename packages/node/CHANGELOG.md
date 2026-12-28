@@ -1,5 +1,12 @@
 # @transloadit/node
 
+## 6.16.1
+
+### Patch Changes
+
+- 26ef25f: Assembly URLs are only accepted at the Transloadit API or at the configured `endpoint`.
+- 38cbd91: IDs are now escaped in request addresses. Empty IDs, `.` and `..` are refused.
+
 ## 6.16.0
 
 ### Minor Changes

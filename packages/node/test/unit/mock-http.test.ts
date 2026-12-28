@@ -3,6 +3,7 @@ import type { AssemblyStatus, Options } from '../../src/Transloadit.ts'
 import { createHmac } from 'node:crypto'
 import { inspect } from 'node:util'
 
+import { signParamsSync } from '@transloadit/utils/node'
 import nock from 'nock'
 
 import {
@@ -317,6 +318,33 @@ describe('Mocked API tests', () => {
       .reply(200, { ok: 'ASSEMBLY_EXECUTING' })
 
     await client.createAssembly()
+    scope.done()
+  })
+
+  it('should sign a retried GET request again', async () => {
+    const client = new Transloadit({
+      authKey: 'key',
+      authSecret: 'secret',
+      endpoint: 'http://localhost',
+      maxRetries: 1,
+    })
+    const signed = (query: Record<string, unknown>) =>
+      query.signature === signParamsSync(String(query.params), 'secret')
+
+    const scope = nock('http://localhost')
+      .get('/assemblies/1')
+      .query(signed)
+      .reply(429, { error: 'RATE_LIMIT_REACHED', info: { retryIn: 0.01 } })
+      .get('/assemblies/1')
+      .query(signed)
+      .reply(200, {
+        ok: 'ASSEMBLY_COMPLETED',
+        assembly_id: '1',
+        assembly_url: 'http://localhost/assemblies/1',
+        assembly_ssl_url: 'http://localhost/assemblies/1',
+      })
+
+    await expect(client.getAssembly('1')).resolves.toMatchObject({ ok: 'ASSEMBLY_COMPLETED' })
     scope.done()
   })
 

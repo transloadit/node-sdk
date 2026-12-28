@@ -12,8 +12,11 @@ import {
   validateBuiltinFields,
 } from '../../src/builtin-shortcuts.ts'
 import { createTransloaditMcpServer } from '../../src/server.ts'
-import { toolNames } from '../../src/tool-metadata.ts'
+import { portalToolNames, toolNames } from '../../src/tool-metadata.ts'
 import { parseToolPayload } from '../e2e/mcp-client.ts'
+
+/** A self-hosted server also offers the File Library Portal tools. */
+const selfHostedToolCount = toolNames.length + portalToolNames.length
 
 const endpoint = 'https://api2.transloadit.com'
 const shortcut = builtinShortcuts[0]
@@ -287,7 +290,7 @@ describe('Builtin shortcut protocol', () => {
     catalog([{ ...template, fields_schema }])
     const tools = (await (await connect()).listTools()).tools
     const visible = Boolean(fields_schema)
-    expect(tools).toHaveLength(toolNames.length + Number(visible))
+    expect(tools).toHaveLength(selfHostedToolCount + Number(visible))
     const tool = tools.find(({ name }) => name === shortcut.name)
     expect(Boolean(tool)).toBe(visible)
     if (visible) {
@@ -373,7 +376,7 @@ describe('Builtin shortcut protocol', () => {
     nock(endpoint).get('/templates').query(true).reply(403)
     const mcp = await connect()
     const tools = (await mcp.listTools()).tools
-    expect(tools).toHaveLength(toolNames.length + builtinShortcuts.length)
+    expect(tools).toHaveLength(selfHostedToolCount + builtinShortcuts.length)
     expect(
       tools.find(({ name }) => name === shortcut.name)?.inputSchema.properties?.fields,
     ).toEqual(
@@ -394,18 +397,18 @@ describe('Builtin shortcut protocol', () => {
       .reply(200, { items: [template] })
     const mcp = await connect()
     expect((await mcp.listTools({}, { timeout: 4000 })).tools).toHaveLength(
-      toolNames.length + builtinShortcuts.length,
+      selfHostedToolCount + builtinShortcuts.length,
     )
     const rateLimit = nock(endpoint)
       .get('/templates')
       .query(true)
       .reply(429, {}, { 'retry-after': '10' })
     expect((await mcp.listTools({}, { timeout: 1000 })).tools).toHaveLength(
-      toolNames.length + builtinShortcuts.length,
+      selfHostedToolCount + builtinShortcuts.length,
     )
     expect(rateLimit.isDone()).toBe(true)
     catalog()
-    expect((await mcp.listTools()).tools).toHaveLength(toolNames.length + 1)
+    expect((await mcp.listTools()).tools).toHaveLength(selfHostedToolCount + 1)
   })
 
   it('passes schema/null through list_templates and preserves generic string-field creation', async () => {

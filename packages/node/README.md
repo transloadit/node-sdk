@@ -1405,6 +1405,43 @@ When both `--template` and steps input are provided, Transloadit merges the temp
 the provided steps before linting, matching the API's runtime behavior. If the template sets
 `allow_steps_override=false`, providing steps will fail with `TEMPLATE_DENIES_STEPS_OVERRIDE`.
 
+### File Library Portals
+
+A Portal is a branded page that shares File Library folders or files with guests outside your
+Workspace. These commands need an Auth Key with the `dam_portals:read` scope for reads, or
+`dam_portals:write` for changes.
+
+```bash
+# Share a folder; guests always see its current files
+npx transloadit portals create --title "Spring campaign" --folder campaigns/spring
+
+# Or share a selection of files behind a password read from stdin
+printf %s "$PORTAL_PASSWORD" | npx transloadit portals create --title "Brief" --file briefs/q1.pdf --password-stdin
+
+# List, inspect and change Portals
+npx transloadit portals list
+npx transloadit portals get PORTAL_ID
+npx transloadit portals add-files PORTAL_ID briefs/q2.pdf briefs/q3.pdf
+
+# Publish a password-protected Portal
+npx transloadit portals update PORTAL_ID --state published
+
+# Publishing without a password lets anyone with the URL open it, so it needs explicit consent
+npx transloadit portals update PORTAL_ID --state published --allow-passwordless
+
+# Guest links open the Portal without its password; the URL is printed once
+npx transloadit portals links create PORTAL_ID --download --expires-at 2027-01-31T23:59:59Z
+npx transloadit portals links list PORTAL_ID
+npx transloadit portals links revoke PORTAL_ID LINK_ID
+
+npx transloadit portals delete PORTAL_ID
+```
+
+A new Portal is a draft that guests cannot open. Treat guest link URLs like passwords: anyone who
+has one can open the Portal with that link’s permissions until it expires or is revoked. Pass
+`--revision` from `portals get` to `update`, `add-files` or `delete` to refuse the change when
+someone else changed the Portal meanwhile.
+
 ## SDK Helpers
 
 ### prepareInputFiles
@@ -1875,6 +1912,10 @@ same input mapping. Resume relies on matching `fieldname`, `filename`, and `size
 names stable and pass the same files. Only path-based inputs resume; Buffer/string/stream uploads
 start a new tus upload automatically.
 
+The `assemblyUrl` must point to an Assembly at the Transloadit API (`api2.transloadit.com` or one of
+its `api2-<name>` instances) or at the `endpoint` you configured. Other URLs are refused before any
+request is sent.
+
 You can pass the same upload and progress options as `createAssembly` (such as `chunkSize`,
 `uploadConcurrency`, `uploadBehavior`, `waitForCompletion`, `timeout`, `onUploadProgress`, and
 `onAssemblyProgress`).
@@ -2170,6 +2211,7 @@ This function will continously poll the specified Assembly `assemblyId` and reso
 - `onAssemblyProgress` - A progress function called on each poll. See `createAssembly`
 - `timeout` - How many milliseconds until polling times out (default: no timeout)
 - `interval` - Poll interval in milliseconds (default `1000`)
+- `assemblyUrl` - Poll this Assembly URL instead of the one at the configured `endpoint`. Only URLs at the Transloadit API or at that `endpoint` are accepted.
 - `signal` - An `AbortSignal` to cancel polling. When aborted, the promise rejects with an `AbortError`.
 - `onPoll` - A callback invoked at the start of each poll iteration. Return `false` to stop polling early and resolve with the last known status. Useful for implementing custom cancellation logic (e.g., superseding assemblies in watch mode).
 
@@ -2267,6 +2309,68 @@ Lists all Template Credentials. See [API documentation](https://transloadit.com/
 #### streamTemplateCredentials(params)
 
 Creates an `objectMode` `Readable` stream that automates handling of `listTemplateCredentials` pagination. Similar to `streamAssemblies`.
+
+### File Library Portals
+
+A Portal shares File Library folders (`folders`, always showing their current files) or a
+selection of files (`files`) with guests. Reads need an Auth Key with the `dam_portals:read` or
+`dam_portals:write` scope; changes need `dam_portals:write`. Every method accepts an optional
+`signal` to cancel the request.
+
+```js
+const portal = await transloadit.createPortal({
+  title: 'Spring campaign',
+  folders: ['campaigns/spring'],
+  password: process.env.PORTAL_PASSWORD,
+})
+await transloadit.updatePortal(portal.id, { state: 'published', revision: portal.revision })
+
+const { url } = await transloadit.createPortalLink(portal.id, { download: true })
+```
+
+#### async createPortal(options)
+
+Creates a draft Portal and returns it with its `id`, `url` and `revision`. Pass `folders` or
+`files` (not both), or neither to add files later.
+
+#### async listPortals(options)
+
+Returns `{ portals, next_cursor }`. Pass `next_cursor` as `cursor` for the next page until it is
+`null`.
+
+#### async getPortal(portalId)
+
+Returns the Portal with its folders, files and branding.
+
+#### async updatePortal(portalId, options)
+
+Changes only the given settings, branding or `state` (`draft`, `published` or `disabled`).
+Publishing without a password, or setting `password: null` on a published Portal, makes it open
+to anyone with its URL and is refused unless `allow_passwordless: true` is set. Pass `revision` to
+refuse the change when the Portal changed since you read it.
+
+#### async addPortalFiles(portalId, options)
+
+Adds `files` to a Portal created with `files` and returns `{ added, duplicates, portal }`.
+
+#### async deletePortal(portalId, options)
+
+Deletes the Portal and its guest links. The shared files stay in the File Library.
+
+#### async createPortalLink(portalId, options)
+
+Creates a guest link to a published Portal, with optional `download`, `add` and `modify`
+permissions (all `false` by default) and `expires_at`. Returns `{ link, url }`. Anyone with `url`
+can open the Portal without its password, and it is returned only once, so store and share it like
+a secret.
+
+#### async listPortalLinks(portalId)
+
+Returns the Portal’s guest links, without their secret URLs.
+
+#### async revokePortalLink(portalId, linkId)
+
+Revokes a guest link, so its URL stops working.
 
 ### Other
 

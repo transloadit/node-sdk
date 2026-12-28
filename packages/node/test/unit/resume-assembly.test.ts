@@ -88,7 +88,8 @@ describe('resumeAssemblyUploads', () => {
       endpoint: 'http://wrong.example',
     })
 
-    const assemblyUrl = 'http://right.example/assemblies/assembly-id'
+    const assemblyUrl =
+      'https://api2-right.transloadit.com/assemblies/0123456789abcdef0123456789abcdef'
     const assembly = buildAssembly({
       assembly_url: assemblyUrl,
       assembly_ssl_url: assemblyUrl,
