@@ -1,5 +1,8 @@
 import type { Server } from 'node:http'
 
+import type { Locator } from '@playwright/test'
+import type axe from 'axe-core'
+
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -8,6 +11,32 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { test as base, expect } from '@playwright/test'
 import { build } from 'esbuild'
+
+declare global {
+  interface Window {
+    axe: typeof axe
+  }
+}
+
+async function pixelRow(reader: Locator): Promise<number[][]> {
+  const png = await reader.screenshot({ scale: 'css' })
+  return reader.page().evaluate(
+    async (bytes) => {
+      const bitmap = await createImageBitmap(
+        new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+      )
+      const image = document.createElement('canvas')
+      image.width = bitmap.width
+      image.height = bitmap.height
+      const ctx = image.getContext('2d')
+      if (!ctx) throw new Error('Missing screenshot context')
+      ctx.drawImage(bitmap, 0, 0)
+      const row = ctx.getImageData(0, bitmap.height - 20, bitmap.width, 1).data
+      return Array.from({ length: bitmap.width }, (_, i) => [...row.slice(i * 4, i * 4 + 3)])
+    },
+    [...png],
+  )
+}
 
 function luminance(rgb: number[]): number {
   const [r, g, b] = rgb.map((channel) => {
@@ -29,7 +58,7 @@ function contrastRatio(foreground: string, background: string): number {
 }
 
 // Paint solid colors so the test can distinguish rasterized pages from blank or stale canvases.
-function slideDeck(sparse = false, handbook = false): Buffer {
+function slideDeck(sparse = false, handbook = false, pageCount = 125, broken = false): Buffer {
   const scan = '36FFFF001001>'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -54,7 +83,7 @@ function slideDeck(sparse = false, handbook = false): Buffer {
   }
   if (handbook) {
     const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>'
-    objects.splice(2, objects.length - 2, ...Array<string>(125).fill(page))
+    objects.splice(2, objects.length - 2, ...Array<string>(pageCount).fill(page))
     objects[4] = page.replace('595 842', '800 400')
     const font = objects.length + 1
     const content = [
@@ -72,8 +101,10 @@ function slideDeck(sparse = false, handbook = false): Buffer {
       '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     )
-    const kids = Array.from({ length: 125 }, (_, i) => `${i + 3} 0 R`).join(' ')
-    objects[1] = `<< /Type /Pages /Kids [${kids}] /Count 125 >>`
+    // A damaged subtree with a valid count lets PDF.js open the document and fail on page two only.
+    if (broken) objects[3] = '<< /Type /Pages /Parent 2 0 R /Kids [42] /Count 1 >>'
+    const kids = Array.from({ length: pageCount }, (_, i) => `${i + 3} 0 R`).join(' ')
+    objects[1] = `<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>`
   }
   let pdf = '%PDF-1.4\n'
   const offsets: number[] = []
@@ -156,6 +187,12 @@ const test = base.extend({
           await delay(350)
         }
         res.end()
+      } else if (req.url === '/long') {
+        res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(slideDeck(false, true, 1000))
+      } else if (req.url === '/broken') {
+        res
+          .writeHead(200, { 'Content-Type': 'application/pdf' })
+          .end(slideDeck(false, true, 10, true))
       } else if (req.url === '/handbook') {
         res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(slideDeck(false, true))
       } else if (req.url === '/report') {
@@ -187,7 +224,10 @@ const test = base.extend({
     const assets = new Map(
       outputFiles.map((file) => [basename(file.path), Buffer.from(file.contents)]),
     )
-    assets.set('host.css', Buffer.from('[hidden] { display: none !important }'))
+    assets.set(
+      'host.css',
+      Buffer.from('[hidden] { display: none !important } .tall-loader { height: 100dvh }'),
+    )
     assets.set(
       'assets/transloadit-viewer/pdf.worker.min.mjs',
       await readFile(new URL(import.meta.resolve('@transloadit/viewer/pdf.worker.mjs'))),
@@ -210,15 +250,16 @@ const test = base.extend({
         ),
       ),
     )
+    assets.set('axe.js', await readFile(new URL(import.meta.resolve('axe-core/axe.min.js'))))
     await using app = createServer((req, res) => {
       if (req.url?.split('?')[0] === '/') {
         res
           .writeHead(200, {
             'Content-Type': 'text/html',
-            'Content-Security-Policy': `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src ${fileOrigin}; font-src 'self'; style-src 'self'${req.url.includes('rich') && !req.url.includes('strict') ? " 'unsafe-inline'" : ''}; frame-src ${fileOrigin}; base-uri 'none'`,
+            'Content-Security-Policy': `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src ${fileOrigin}; font-src 'self'; style-src 'self'${req.url.includes('rich') && !req.url.includes('strict') ? " 'unsafe-inline'" : ''}; frame-src ${fileOrigin}; base-uri ${req.url.includes('&base') ? "'self'" : "'none'"}`,
           })
           .end(
-            '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><link rel="stylesheet" href="/host.css"><div id="root"></div><script type="module" src="/fixture.js"></script>',
+            `<!doctype html>${req.url.includes('&base') ? '<base href="/other/">' : ''}<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><link rel="stylesheet" href="/host.css"><div id="root"></div><script type="module" src="/fixture.js"></script>`,
           )
         return
       }
@@ -1632,31 +1673,12 @@ test('light paper has a 3:1 edge and keyboard focus paints above the full-width 
   await reader.getByRole('button', { name: 'Fit page' }).click()
   const canvas = reader.getByRole('img')
   await expect(canvas).toHaveCSS('height', '186px')
-  async function pixelRow(): Promise<number[][]> {
-    const png = await reader.screenshot({ scale: 'css' })
-    return page.evaluate(
-      async (bytes) => {
-        const bitmap = await createImageBitmap(
-          new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
-        )
-        const image = document.createElement('canvas')
-        image.width = bitmap.width
-        image.height = bitmap.height
-        const ctx = image.getContext('2d')
-        if (!ctx) throw new Error('Missing screenshot context')
-        ctx.drawImage(bitmap, 0, 0)
-        const row = ctx.getImageData(0, bitmap.height - 20, bitmap.width, 1).data
-        return Array.from({ length: bitmap.width }, (_, i) => [...row.slice(i * 4, i * 4 + 3)])
-      },
-      [...png],
-    )
-  }
   const edge = await canvas.evaluate((el) =>
     Math.round(
       el.getBoundingClientRect().left - (el.closest('section')?.getBoundingClientRect().left ?? 0),
     ),
   )
-  const fitted = await pixelRow()
+  const fitted = await pixelRow(reader)
   const darkest = Math.min(...fitted.slice(edge - 1, edge + 2).map(luminance))
   expect((luminance(fitted[5]) + 0.05) / (darkest + 0.05)).toBeGreaterThanOrEqual(3)
   await more.click()
@@ -1665,7 +1687,7 @@ test('light paper has a 3:1 edge and keyboard focus paints above the full-width 
   await reader.getByRole('button', { name: 'Previous page' }).focus()
   await page.keyboard.press('Shift+Tab')
   await expect(reader).toBeFocused()
-  const focused = await pixelRow()
+  const focused = await pixelRow(reader)
   expect(focused[0]).toEqual([37, 99, 235])
   expect(focused.at(-1)).toEqual([37, 99, 235])
 })
@@ -1858,4 +1880,351 @@ test('a fixed zoom renders at the new display density', async ({ browserName, pa
   })
   await expect(canvas).toHaveAttribute('width', '935')
   await expect(canvas).toHaveCSS('width', '467.5px')
+})
+
+test('scroll opens at a readable size and fills the width on request', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll')
+  const first = page.getByRole('img', { name: 'PDF page 1', exact: true })
+  const fitWidth = page.getByRole('button', { name: 'Fit width' })
+  await expect(first).toHaveCSS('width', '743.75px')
+  await expect(fitWidth).toHaveAttribute('aria-pressed', 'false')
+  await fitWidth.click()
+  await expect(first).toHaveCSS('width', '1264px')
+  await expect(fitWidth).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('scroll at Fit width follows keys, and frees distant canvases and text', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll&zoom=width')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const field = page.getByRole('spinbutton', { name: 'Page number' })
+  const first = reader.getByRole('img', { name: 'PDF page 1', exact: true })
+  await expect(first).toHaveCSS('width', '1264px')
+  await expect(page.getByRole('button', { name: 'Fit width', pressed: true })).toBeVisible()
+  await expect(reader.getByText('Exhibition schedule')).toBeVisible()
+  await page.getByRole('button', { name: 'Expand reader' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(reader).toBeFocused()
+  await expect(reader).toHaveCSS('outline-style', 'solid')
+  const focused = await pixelRow(reader)
+  expect(focused[0]).toEqual([37, 99, 235])
+  expect(focused.at(-1)).toEqual([37, 99, 235])
+  await page.screenshot({ path: testInfo.outputPath('scroll-1280.png'), scale: 'css' })
+  const old = await first.evaluateHandle((canvas) => canvas)
+  await reader.press('PageDown')
+  // WebKit can fire scrollend on every frame. Wait for native paging to settle before reversing.
+  await expect
+    .poll(() =>
+      reader.evaluate(async (el) => {
+        const top = el.scrollTop
+        await new Promise(requestAnimationFrame)
+        await new Promise(requestAnimationFrame)
+        return top === el.scrollTop ? top : 0
+      }),
+    )
+    .toBeGreaterThan(100)
+  await reader.press('PageUp')
+  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBe(0)
+  await reader.press('End')
+  await expect(field).toHaveValue('125')
+  await expect(page.getByLabel('Reported page')).toHaveText('125')
+  await expect(page.getByRole('status').filter({ hasText: 'Page 125 of 125' })).toBeVisible()
+  await expect(reader.getByRole('img', { name: 'PDF page 125' })).toBeInViewport()
+  await expect(reader.getByRole('img')).toHaveCount(1)
+  await expect(reader.getByText('Exhibition schedule')).toHaveCount(0)
+  expect(
+    await old.evaluate((el) => el instanceof HTMLCanvasElement && [el.width, el.height]),
+  ).toEqual([0, 0])
+  await old.dispose()
+  await reader.press('Home')
+  await expect(first).toBeInViewport()
+  await expect(field).toHaveValue('1')
+  await expect(page.getByLabel('PDF loads')).toHaveText('1')
+})
+
+test('scroll supports mixed sizes and zoom anchored to the text', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll&start=75&zoom=page')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const field = page.getByRole('spinbutton', { name: 'Page number' })
+  await expect(field).toHaveValue('75')
+  await expect(reader.getByRole('img', { name: 'PDF page 75' })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Fit width' }).click()
+  await field.fill('3')
+  await field.press('Enter')
+  await expect(page.getByLabel('Reported page')).toHaveText('3')
+  await expect(reader.getByRole('img', { name: 'PDF page 3', exact: true })).toHaveCSS(
+    'height',
+    '632px',
+  )
+  await field.fill('50')
+  await field.press('Enter')
+  const sheet = reader.getByRole('img', { name: 'PDF page 50' })
+  await expect(sheet).toBeInViewport()
+  await reader.evaluate((el) => el.scrollBy(0, 550))
+  const center = () =>
+    sheet.evaluate((el) => {
+      const paper = el.getBoundingClientRect()
+      const viewport = el.closest('[role="region"]')?.getBoundingClientRect()
+      if (!viewport) throw new Error('Missing reader viewport')
+      return (viewport.top + viewport.height / 2 - paper.top) / paper.height
+    })
+  const before = await center()
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(sheet).toHaveCSS('width', '1580px')
+  expect(await center()).toBeCloseTo(before, 2)
+  await expect(field).toHaveValue('50')
+  await expect(reader.getByRole('img')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Rotate URL' }).click()
+  expect(await center()).toBeCloseTo(before, 2)
+  await expect(page.getByLabel('PDF loads')).toHaveText('1')
+})
+
+test('scroll at 390px tracks the most visible page without snapping on a controlled echo', async ({
+  hasTouch,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?scroll&controlled#host')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const field = page.getByRole('spinbutton', { name: 'Page number' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('scroll-390.png'), scale: 'css' })
+  await page.getByRole('button', { name: 'Restore page five' }).click()
+  const fifth = reader.getByRole('img', { name: 'PDF page 5', exact: true })
+  await expect(fifth).toBeInViewport()
+  await expect(fifth).toHaveCSS('width', '374px')
+  const offset = await reader.evaluate((el) => {
+    el.scrollBy(0, 345)
+    return el.scrollTop
+  })
+  await expect(field).toHaveValue('6')
+  await expect(page.getByLabel('Reported page')).toHaveText('6')
+  expect(await reader.evaluate((el) => el.scrollTop)).toBe(offset)
+  await expect(page).toHaveURL(/#host$/)
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('button', { name: 'Zoom in' }).click({ clickCount: 7 })
+  await expect(page.getByRole('button', { name: 'Zoom in' })).toBeDisabled()
+  await expect(reader.getByRole('img', { name: 'PDF page 6', exact: true })).toHaveCSS(
+    'width',
+    '1496px',
+  )
+  const budget = await reader.getByRole('img').evaluateAll((pages) => {
+    const canvases = pages.filter((el) => el instanceof HTMLCanvasElement)
+    return {
+      total: canvases.reduce((sum, el) => sum + el.width * el.height, 0),
+      largest: Math.max(...canvases.map((el) => el.width * el.height)),
+      longest: Math.max(...canvases.map((el) => Math.max(el.width, el.height))),
+    }
+  })
+  expect(budget.total).toBeLessThanOrEqual(hasTouch ? 12_000_000 : 16_000_000)
+  expect(budget.largest).toBeLessThanOrEqual(hasTouch ? 3_000_000 : 4_000_000)
+  expect(budget.longest).toBeLessThanOrEqual(hasTouch ? 4096 : 8192)
+})
+
+test('scroll has a named keyboard region and accessible controls', async ({ page }) => {
+  await page.goto('/?scroll')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByText('Exhibition schedule')).toBeVisible()
+  await page.addScriptTag({ url: '/axe.js' })
+  const violations = await reader.evaluate(async (el) => {
+    const section = el.closest('section')
+    if (!section) throw new Error('Missing reader controls')
+    const result = await window.axe.run(section)
+    return result.violations.map(({ id, help }) => ({ id, help }))
+  })
+  expect(violations).toEqual([])
+})
+
+test('scroll renews a denied range in place while jumping back to the scan', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const opening = page.waitForResponse('**/ranges/old')
+  await page.goto('/?scroll&ranges&start=5&zoom=width')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 5' })).toBeInViewport()
+  const url = (await opening).url()
+  expect((await request.get(new URL('/expire', url).href)).status()).toBe(204)
+  const field = page.getByRole('spinbutton', { name: 'Page number' })
+  const renewing = page.waitForRequest('**/ranges/fresh')
+  await field.fill('2')
+  await field.press('Enter')
+  await renewing
+  const offset = await reader.evaluate((el) => el.scrollTop)
+  expect(offset).toBeGreaterThan(0)
+  expect((await request.get(new URL('/resume', url).href)).status()).toBe(204)
+  await expect(reader.getByRole('img', { name: 'PDF page 2' })).toBeInViewport()
+  await page.getByRole('button', { name: 'Extend expiry' }).click()
+  await page.getByRole('button', { name: 'Rotate URL' }).click()
+  expect(await reader.evaluate((el) => el.scrollTop)).toBe(offset)
+  await expect(field).toHaveValue('2')
+  await expect(page.getByLabel('Grant renewals')).toHaveText('1')
+  await expect(page.getByLabel('PDF loads')).toHaveText('1')
+})
+
+test('scroll follows the final position when another scroll follows in the same frame', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll&controlled')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  await reader.evaluate(async (el) => {
+    el.scrollTop = el.scrollHeight
+    await new Promise(requestAnimationFrame)
+    el.scrollTop = 0
+  })
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('1')
+  await expect(reader.getByText('Exhibition schedule')).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Zoom in' })).toBeEnabled()
+})
+
+test('scroll keeps a short slide on screen when zooming in from 25%', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?scroll&start=3&zoom=25')
+  const slide = page.getByRole('img', { name: 'PDF page 3', exact: true })
+  await expect(slide).toHaveCSS('height', '100px')
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('button', { name: 'Zoom in' }).click({ clickCount: 7 })
+  await expect(slide).toHaveCSS('height', '400px')
+  await expect(slide).toBeInViewport()
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('3')
+})
+
+test('scroll returns to the controlled page if the host declines native navigation', async ({
+  page,
+}) => {
+  await page.goto('/?scroll&controlled&locked')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const second = reader.getByRole('img', { name: 'PDF page 2', exact: true })
+  await expect(second).toBeInViewport()
+  await reader.press('End')
+  await expect(page.getByLabel('Reported page')).toHaveText('125')
+  await expect(second).toBeInViewport()
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('2')
+})
+
+test('scroll reaches the end of a thousand pages at a very high zoom', async ({ page }) => {
+  await page.goto('/?scroll&long&start=1000&zoom=6400')
+  await expect(page.getByRole('img', { name: 'PDF page 1000' })).toBeInViewport()
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await reader.press('Home')
+  await expect(page.getByRole('img', { name: 'PDF page 1', exact: true })).toBeInViewport()
+  await reader.press('PageDown')
+  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBeGreaterThan(50)
+  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBeLessThan(200)
+  await reader.press('End')
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('1000')
+})
+
+test('scroll rechecks the visible area after a short landscape page loads', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?scroll&start=50')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 50' })).toBeInViewport()
+  await reader.evaluate((el) => {
+    el.scrollTop = 2 * ((374 * 842) / 595 + 12)
+  })
+  await expect(reader.getByRole('img', { name: 'PDF page 3', exact: true })).toBeInViewport()
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('4')
+})
+
+test('scroll accepts a return to the original page before the host renders', async ({ page }) => {
+  await page.goto('/?scroll&controlled')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  await reader.evaluate(async (el) => {
+    const start = el.scrollTop
+    el.scrollTop = el.scrollHeight
+    el.dispatchEvent(new Event('scroll'))
+    el.scrollTop = start
+    el.dispatchEvent(new Event('scroll'))
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('2')
+})
+
+test('scroll preserves the position when the controlled host echoes on a later frame', async ({
+  page,
+}) => {
+  await page.goto('/?scroll&controlled&delay')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  await expect(reader.getByRole('img', { name: 'PDF page 3', exact: true })).toHaveCSS(
+    'height',
+    '187px',
+  )
+  const offset = await reader.evaluate((el) => {
+    el.scrollTop = 61 * ((374 * 842) / 595 + 12) + 187 + 12 + 95
+    return el.scrollTop
+  })
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('63')
+  expect(await reader.evaluate((el) => el.scrollTop)).toBe(offset)
+})
+
+test('scroll normalizes horizontal pan coordinates under an RTL host', async ({ page }) => {
+  await page.goto('/?scroll&zoom=200')
+  await page.evaluate(() => {
+    document.documentElement.dir = 'rtl'
+  })
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 1', exact: true })).toBeInViewport()
+  expect(
+    await reader.evaluate((el) => {
+      el.scrollLeft = 110
+      return el.scrollLeft
+    }),
+  ).toBe(110)
+})
+
+test('scroll End selects the last short page even when already at the bottom', async ({ page }) => {
+  await page.goto('/?scroll&start=124&zoom=10')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 124' })).toBeInViewport()
+  await reader.press('End')
+  await expect(page.getByRole('spinbutton', { name: 'Page number' })).toHaveValue('125')
+})
+
+test('scroll keeps the rest of a document readable around a damaged page', async ({ page }) => {
+  await page.goto('/?scroll&broken')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  const field = page.getByRole('spinbutton', { name: 'Page number' })
+  await expect(reader.getByText('Exhibition schedule')).toBeVisible()
+  await field.fill('2')
+  await field.press('Enter')
+  await expect(reader.getByText('Could not display this page.')).toBeInViewport()
+  await expect(page.getByRole('status').filter({ hasText: 'Page 2 of 10' })).toBeVisible()
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(reader.getByRole('img', { name: 'PDF page 3' })).toBeInViewport()
+})
+
+test('scroll at Fit page opens past a loading message that fills the reader', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?scroll&zoom=page&tallLoader')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 1', exact: true })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Fit page', pressed: true })).toBeVisible()
+})
+
+test('scroll keeps its place while a slow host echoes several pages', async ({ page }) => {
+  await page.goto('/?scroll&controlled&delay')
+  const reader = page.getByRole('region', { name: 'Lecture slides' })
+  await expect(reader.getByRole('img', { name: 'PDF page 2', exact: true })).toBeInViewport()
+  const offset = await reader.evaluate(async (el) => {
+    const step = (el.clientWidth * 842) / 595
+    for (const pages of [20, 40, 60.3]) {
+      el.scrollTop = pages * step
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    }
+    return el.scrollTop
+  })
+  await page.waitForTimeout(500)
+  expect(await reader.evaluate((el) => el.scrollTop)).toBe(offset)
 })

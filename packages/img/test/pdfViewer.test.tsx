@@ -112,6 +112,14 @@ test('reports a parser failure and releases the loading task before close', asyn
   }))
   await show()
   await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+  expect(getDocument).toHaveBeenCalledWith(
+    expect.objectContaining({
+      isEvalSupported: false,
+      disableAutoFetch: true,
+      rangeChunkSize: 64 * 1024,
+      canvasMaxAreaInBytes: 16_000_000,
+    }),
+  )
   expect(container.textContent).toBe('Opening slides')
   await act(async () => {
     respond(new Response('invalid', { headers: { 'content-type': 'application/pdf' } }))
