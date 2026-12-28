@@ -1,5 +1,11 @@
 # @transloadit/viewer
 
+## 0.7.1
+
+### Patch Changes
+
+- 46099e4: Press an active Fit width or Fit page button again to return a scrolling PDF to its opening size.
+
 ## 0.7.0
 
 ### Minor Changes
