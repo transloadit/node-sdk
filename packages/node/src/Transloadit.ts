@@ -22,6 +22,12 @@ import type {
   AssemblyStatus,
 } from './alphalib/types/assemblyStatus.ts'
 import type {
+  DamPortalCreateRequest,
+  DamPortalFilesAddRequest,
+  DamPortalLinkCreateRequest,
+  DamPortalUpdateRequest,
+} from './alphalib/types/damPortal.ts'
+import type {
   GetStoredAssetOptions,
   ListStoredAssetsOptions,
   MoveStoredAssetOptions,
@@ -54,6 +60,22 @@ import type {
   LintAssemblyInstructionsInput,
   LintAssemblyInstructionsResult,
 } from './lintAssemblyInstructions.ts'
+import type {
+  AddPortalFilesOptions,
+  CreatePortalLinkOptions,
+  CreatePortalOptions,
+  DeletePortalOptions,
+  ListPortalsOptions,
+  Portal,
+  PortalDeleted,
+  PortalFilesAdded,
+  PortalLink,
+  PortalLinkCreated,
+  PortalLinkRevoked,
+  PortalRequestOptions,
+  PortalsPage,
+  UpdatePortalOptions,
+} from './portals.ts'
 import type {
   GetStoredAssetReceiptOptions,
   StoreAssetOptions,
@@ -99,6 +121,23 @@ import packageJson from '../package.json' with { type: 'json' }
 import { ApiError } from './ApiError.ts'
 import { isRecord } from './alphalib/object.ts'
 import { assemblyIndexSchema, assemblyStatusSchema } from './alphalib/types/assemblyStatus.ts'
+import {
+  damPortalCreatedResponseSchema,
+  damPortalCreateRequestSchema,
+  damPortalDeletedResponseSchema,
+  damPortalDeleteRequestSchema,
+  damPortalFilesAddedResponseSchema,
+  damPortalFilesAddRequestSchema,
+  damPortalFoundResponseSchema,
+  damPortalLinkCreatedResponseSchema,
+  damPortalLinkCreateRequestSchema,
+  damPortalLinkRevokedResponseSchema,
+  damPortalLinksListedResponseSchema,
+  damPortalListRequestSchema,
+  damPortalsListedResponseSchema,
+  damPortalUpdatedResponseSchema,
+  damPortalUpdateRequestSchema,
+} from './alphalib/types/damPortal.ts'
 import {
   damAssetFoundResponseSchema,
   damAssetGetOptionsSchema,
@@ -150,6 +189,23 @@ export type {
   UrlStrategy,
 } from './inputFiles.ts'
 export type { LintAssemblyInstructionsResult, LintFatalLevel } from './lintAssemblyInstructions.ts'
+export type {
+  AddPortalFilesOptions,
+  CreatePortalLinkOptions,
+  CreatePortalOptions,
+  DeletePortalOptions,
+  ListPortalsOptions,
+  Portal,
+  PortalDeleted,
+  PortalFilesAdded,
+  PortalLink,
+  PortalLinkCreated,
+  PortalLinkRevoked,
+  PortalRequestOptions,
+  PortalSummary,
+  PortalsPage,
+  UpdatePortalOptions,
+} from './portals.ts'
 export type {
   RobotHelp,
   RobotHelpOptions,
@@ -511,6 +567,28 @@ function refuseRedirectOffHost(requestUrl: string): BeforeRedirectHook {
   }
 }
 
+const portalMismatch = 'The response did not match the requested Portal'
+
+/**
+ * Parses a Portal response. A response that does not match the contract means the request may
+ * still have been applied, so it is reported as an inconsistent response, not as bad input.
+ */
+function parsePortalResponse<T extends z.ZodTypeAny>(schema: T, result: unknown): z.output<T> {
+  const parsed = schema.safeParse(result)
+  if (!parsed.success)
+    throw new InconsistentResponseError(
+      `The API returned an unexpected Portal response: ${parsed.error.message}`,
+      { cause: parsed.error },
+    )
+  return parsed.data
+}
+
+/** A Portal response must describe the Portal the request named. */
+function assertPortal(portal: Portal, portalId: string): Portal {
+  if (portal.id !== portalId) throw new InconsistentResponseError(portalMismatch)
+  return portal
+}
+
 function checkResult<T>(result: T | { error: string }): asserts result is T {
   // In case server returned a successful HTTP status code, but an `error` in the JSON object
   // This happens sometimes, for example when createAssembly with an invalid file (IMPORT_FILE_ERROR)
@@ -821,6 +899,199 @@ export class Transloadit {
         'The response did not match the requested Storage reference',
       )
     return { asset_id: receipt.asset_id, deleted_at: receipt.deleted_at }
+  }
+
+  // File Library Portals. Portal routes accept only `key` and `expires` in `auth`, plus a
+  // top-level `nonce`, which every Portal request signs.
+
+  /**
+   * Creates a File Library Portal that shares folders or files of the Workspace with guests.
+   * A new Portal is a draft; publish it with `updatePortal()`. Requires `dam_portals:write`.
+   */
+  async createPortal(options: CreatePortalOptions): Promise<Portal> {
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalCreateRequest>({
+      urlSuffix: '/file-library/portals',
+      signNonce: true,
+      method: 'post',
+      params: damPortalCreateRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    return parsePortalResponse(damPortalCreatedResponseSchema, result).portal
+  }
+
+  /**
+   * Lists one page of the Workspace's Portals. Requires `dam_portals:read` or `dam_portals:write`.
+   */
+  async listPortals(options: ListPortalsOptions = {}): Promise<PortalsPage> {
+    const { signal, ...input } = options
+    const result = await this._remoteJson<
+      unknown,
+      OptionalAuthParams & z.output<typeof damPortalListRequestSchema>
+    >({
+      urlSuffix: '/file-library/portals',
+      signNonce: true,
+      method: 'get',
+      params: damPortalListRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    const { portals, next_cursor } = parsePortalResponse(damPortalsListedResponseSchema, result)
+    return { portals, next_cursor }
+  }
+
+  /**
+   * Reads a Portal with its folders, files and branding. Requires `dam_portals:read` or
+   * `dam_portals:write`.
+   */
+  async getPortal(portalId: string, options: PortalRequestOptions = {}): Promise<Portal> {
+    const id = damIdSchema.parse(portalId)
+    const result = await this._remoteJson<unknown, OptionalAuthParams>({
+      urlSuffix: `/file-library/portals/${id}`,
+      signNonce: true,
+      method: 'get',
+      signal: options.signal,
+    })
+    checkResult(result)
+    return assertPortal(parsePortalResponse(damPortalFoundResponseSchema, result).portal, id)
+  }
+
+  /**
+   * Changes a Portal's settings, branding or state. Publishing a Portal without a password, or
+   * removing the password of a published one, makes it open to anyone with its URL and is refused
+   * unless `allow_passwordless: true` is set. Requires `dam_portals:write`.
+   */
+  async updatePortal(portalId: string, options: UpdatePortalOptions): Promise<Portal> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalUpdateRequest>({
+      urlSuffix: `/file-library/portals/${id}`,
+      signNonce: true,
+      method: 'patch',
+      params: damPortalUpdateRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    return assertPortal(parsePortalResponse(damPortalUpdatedResponseSchema, result).portal, id)
+  }
+
+  /**
+   * Deletes a Portal and its guest links. The shared files stay in the File Library. Requires
+   * `dam_portals:write`.
+   */
+  async deletePortal(portalId: string, options: DeletePortalOptions = {}): Promise<PortalDeleted> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<
+      unknown,
+      OptionalAuthParams & z.output<typeof damPortalDeleteRequestSchema>
+    >({
+      urlSuffix: `/file-library/portals/${id}`,
+      signNonce: true,
+      method: 'delete',
+      params: damPortalDeleteRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    const { portal_id } = parsePortalResponse(damPortalDeletedResponseSchema, result)
+    if (portal_id !== id) throw new InconsistentResponseError(portalMismatch)
+    return { portal_id }
+  }
+
+  /**
+   * Adds files to a Portal created with `files`. Files already in it are skipped. Requires
+   * `dam_portals:write`.
+   */
+  async addPortalFiles(
+    portalId: string,
+    options: AddPortalFilesOptions,
+  ): Promise<PortalFilesAdded> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalFilesAddRequest>({
+      urlSuffix: `/file-library/portals/${id}/files`,
+      signNonce: true,
+      method: 'post',
+      params: damPortalFilesAddRequestSchema.parse(input),
+      signal,
+    })
+    checkResult(result)
+    const { added, duplicates, portal } = parsePortalResponse(
+      damPortalFilesAddedResponseSchema,
+      result,
+    )
+    return { added, duplicates, portal: assertPortal(portal, id) }
+  }
+
+  /**
+   * Creates a guest link to a published Portal. Anyone holding the returned `url` can open the
+   * Portal without its password, with the link's permissions, so treat it as a secret: it is
+   * shown only once. Requires `dam_portals:write`.
+   */
+  async createPortalLink(
+    portalId: string,
+    options: CreatePortalLinkOptions = {},
+  ): Promise<PortalLinkCreated> {
+    const id = damIdSchema.parse(portalId)
+    const { signal, ...input } = options
+    const result = await this._remoteJson<unknown, OptionalAuthParams & DamPortalLinkCreateRequest>(
+      {
+        urlSuffix: `/file-library/portals/${id}/links`,
+        signNonce: true,
+        method: 'post',
+        params: damPortalLinkCreateRequestSchema.parse(input),
+        signal,
+      },
+    )
+    checkResult(result)
+    const { link, url } = parsePortalResponse(damPortalLinkCreatedResponseSchema, result)
+    if (link.portal_id !== id) throw new InconsistentResponseError(portalMismatch)
+    return { link, url }
+  }
+
+  /**
+   * Lists a Portal's guest links, without their secret URLs. Requires `dam_portals:read` or
+   * `dam_portals:write`.
+   */
+  async listPortalLinks(
+    portalId: string,
+    options: PortalRequestOptions = {},
+  ): Promise<PortalLink[]> {
+    const id = damIdSchema.parse(portalId)
+    const result = await this._remoteJson<unknown, OptionalAuthParams>({
+      urlSuffix: `/file-library/portals/${id}/links`,
+      signNonce: true,
+      method: 'get',
+      signal: options.signal,
+    })
+    checkResult(result)
+    const { links } = parsePortalResponse(damPortalLinksListedResponseSchema, result)
+    if (links.some((link) => link.portal_id !== id))
+      throw new InconsistentResponseError(portalMismatch)
+    return links
+  }
+
+  /**
+   * Revokes a guest link, so its URL stops working. Requires `dam_portals:write`.
+   */
+  async revokePortalLink(
+    portalId: string,
+    linkId: string,
+    options: PortalRequestOptions = {},
+  ): Promise<PortalLinkRevoked> {
+    const id = damIdSchema.parse(portalId)
+    const link = damIdSchema.parse(linkId)
+    const result = await this._remoteJson<unknown, OptionalAuthParams>({
+      urlSuffix: `/file-library/portals/${id}/links/${link}`,
+      signNonce: true,
+      method: 'delete',
+      signal: options.signal,
+    })
+    checkResult(result)
+    const { link_id } = parsePortalResponse(damPortalLinkRevokedResponseSchema, result)
+    if (link_id !== link) throw new InconsistentResponseError(portalMismatch)
+    return { link_id }
   }
 
   /**
@@ -1859,6 +2130,8 @@ export class Transloadit {
     params?: TParams
     /** Sign the request's method and path into `params.auth`, as Storage requests require. */
     signEndpoint?: boolean
+    /** Sign a fresh random top-level `nonce` into every attempt, as the Portal routes accept. */
+    signNonce?: boolean
     fields?: Fields
     headers?: Headers
     signal?: AbortSignal
@@ -1871,6 +2144,7 @@ export class Transloadit {
       method = 'get',
       params: paramsInput = {},
       signEndpoint = false,
+      signNonce = false,
       fields,
       headers,
       signal,
@@ -1895,20 +2169,22 @@ export class Transloadit {
         }
       : requested
 
-    if (method === 'get') {
-      url = this._appendParamsToUrl(url, params)
-    }
-
-    log('Sending request', method, url)
+    const baseUrl = url
 
     // todo use got.retry instead because we are no longer using FormData (which is a stream and can only be used once)
     // https://github.com/sindresorhus/got/issues/1282
     for (let retryCount = 0; ; retryCount++) {
       let form: FormData | undefined
+      const attemptParams: OptionalAuthParams = signNonce
+        ? { ...params, nonce: randomUUID() }
+        : params
+
+      url = method === 'get' ? this._appendParamsToUrl(baseUrl, attemptParams) : baseUrl
+      if (retryCount === 0) log('Sending request', method, url)
 
       if (method === 'post' || method === 'patch' || method === 'put' || method === 'delete') {
         form = new FormData()
-        this._appendForm(form, params, fields)
+        this._appendForm(form, attemptParams, fields)
       }
 
       const requestOpts: OptionsOfJSONResponseBody = {
