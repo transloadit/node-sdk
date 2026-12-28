@@ -957,14 +957,6 @@ export const assemblyStatusErrSchema: AssemblyStatusVariant<
 export type AssemblyStatusError = z.infer<typeof assemblyStatusErrSchema>
 
 // Represents a low-level system error not mapped to standard assembly errors.
-// Happened in Assemblies:
-// - 13ca71f3b8714859b48ec11e49be10f1
-// - 14ef7ab868e84350b2c0b70c9f3b2df1
-// - 83b21b12c30b416f82651464635f05f1
-// - 9198732f03cf40adbf778ae28fd52ef1
-// - dfa372cef24a420092f1be42af6d1df1
-// - e975612bc76e4738b759d1b36bc527f1
-// All for Workspace: 6f86325febd14de4bfb38cbd04ee1f39
 const assemblyStatusSysErrFields = z.object({
   // No 'ok' or 'error' discriminator.
   errno: z.number(),
