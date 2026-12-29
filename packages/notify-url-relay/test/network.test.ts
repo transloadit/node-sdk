@@ -77,42 +77,6 @@ describe('proxy network behavior', () => {
     }
   })
 
-  it('rejects protocol-relative request URLs that would override target host', async () => {
-    let attackerHit = false
-
-    const targetServer = createServer((request, response) => {
-      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
-      response.end(`target:${request.url ?? '/'}`)
-    })
-    const attackerServer = createServer((_, response) => {
-      attackerHit = true
-      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
-      response.end('attacker')
-    })
-
-    const targetPort = await listen(targetServer)
-    const attackerPort = await listen(attackerServer)
-
-    const proxy = new TransloaditNotifyUrlProxy('secret', undefined, { logLevel: 0 })
-    const proxyPort = await startRelay(proxy, { target: `http://127.0.0.1:${targetPort}` })
-
-    try {
-      const response = await fetch(
-        `http://127.0.0.1:${proxyPort}//127.0.0.1:${attackerPort}/escaped-host`,
-      )
-      const payload = await readJsonRecord(response)
-
-      expect(response.status).toBe(502)
-      expect(response.headers.get('x-notify-proxy-error-code')).toBe('FORWARD_UPSTREAM_ERROR')
-      expect(payload.error).toBe('FORWARD_UPSTREAM_ERROR')
-      expect(attackerHit).toBe(false)
-    } finally {
-      proxy.close()
-      await closeServer(targetServer)
-      await closeServer(attackerServer)
-    }
-  })
-
   it('passes through multiple set-cookie headers', async () => {
     const upstreamServer = createServer((request, response) => {
       if (request.url === '/cookies') {

@@ -15,6 +15,7 @@ import { SevLogger } from '@transloadit/sev-logger'
 import { config as loadDotEnv } from 'dotenv'
 
 import { TransloaditNotifyUrlProxy } from './index.ts'
+import { normalizeListenHost } from './listenHost.ts'
 
 loadDotEnv({ quiet: true })
 
@@ -106,6 +107,18 @@ function parseHttpUrlOption(name: string, value: string): URL {
   }
 
   return parsed
+}
+
+function parseHostOption(value: string): string {
+  if (!value.trim()) {
+    fail(`Invalid host: ${value}`)
+  }
+
+  try {
+    return normalizeListenHost(value)
+  } catch {
+    fail(`Invalid host: ${value}`)
+  }
 }
 
 function parseNotifyUrlOption(value: string): string {
@@ -318,6 +331,15 @@ const CLI_OPTIONS: CliOptionDefinition[] = [
     description: 'Transloadit endpoint base URL',
     apply: (value, state) => {
       state.settings.target = parseHttpUrlOption('target', value).toString()
+    },
+  },
+  {
+    key: 'host',
+    type: 'string',
+    usage: '--host <address>',
+    description: 'Local listen address (default 127.0.0.1, use :: or 0.0.0.0 for all interfaces)',
+    apply: (value, state) => {
+      state.settings.host = parseHostOption(value)
     },
   },
   {

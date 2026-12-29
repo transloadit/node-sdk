@@ -24,6 +24,8 @@ import {
 } from '@transloadit/zod/v4'
 import pRetry, { AbortError } from 'p-retry'
 
+import { normalizeListenHost } from './listenHost.ts'
+
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
   'keep-alive',
@@ -40,6 +42,7 @@ const DECODED_BODY_HEADERS = new Set(['content-encoding', 'content-length'])
 const MAX_CAPTURED_RESPONSE_BYTES = 512 * 1024
 
 export type ProxyErrorCode =
+  | 'FORWARD_INVALID_REQUEST_URL'
   | 'FORWARD_TIMEOUT'
   | 'FORWARD_UPSTREAM_ERROR'
   | 'POLL_TIMEOUT'
@@ -47,6 +50,8 @@ export type ProxyErrorCode =
 
 export interface ProxySettings {
   target: string
+  /** Address to listen on, `127.0.0.1` by default. Use `::` or `0.0.0.0` for all interfaces. */
+  host?: string
   port: number
   forwardTimeoutMs: number
   pollIntervalMs: number
@@ -142,7 +147,7 @@ const DEFAULT_SETTINGS: ProxySettings = {
 
 const DEFAULT_LOG_LEVEL = SevLogger.LEVEL.INFO
 
-class ProxyTimeoutError extends Error {
+class ProxyError extends Error {
   readonly code: ProxyErrorCode
 
   constructor(code: ProxyErrorCode, message: string) {
@@ -177,11 +182,28 @@ function isAbortLikeError(error: unknown): boolean {
 }
 
 function getErrorCode(error: unknown, fallback: ProxyErrorCode): ProxyErrorCode {
-  if (error instanceof ProxyTimeoutError) {
+  if (error instanceof ProxyError) {
     return error.code
   }
 
   return fallback
+}
+
+function describeHttpFailure(status: number): string {
+  const isRedirect = status >= 300 && status < 400
+  return isRedirect ? `HTTP ${status}. Redirects are not followed.` : `HTTP ${status}`
+}
+
+function withoutQuery(url: string): string {
+  return url.replace(/[?#].*$/s, '')
+}
+
+function getErrorStatusCode(code: ProxyErrorCode): number {
+  if (code === 'FORWARD_INVALID_REQUEST_URL') {
+    return 400
+  }
+
+  return code === 'FORWARD_TIMEOUT' ? 504 : 502
 }
 
 function getHeaderValues(name: string, headers: Headers): string[] {
@@ -309,6 +331,8 @@ export class TransloaditNotifyUrlProxy {
   }
 
   run(opts: Partial<ProxySettings> = {}): void {
+    const host = normalizeListenHost(opts.host)
+
     if (this.server !== null) {
       this.close()
     }
@@ -324,10 +348,10 @@ export class TransloaditNotifyUrlProxy {
     })
 
     const listeningServer = this.server
-    listeningServer.listen(this.settings.port, () => {
+    listeningServer.listen(this.settings.port, host, () => {
       this.log(
         'notice',
-        `Listening on http://localhost:${getListeningPort(listeningServer)}, forwarding to ${this.settings.target}, notifying ${this.notifyUrl}`,
+        `Listening on http://${host.includes(':') ? `[${host}]` : host}:${getListeningPort(listeningServer)}, forwarding to ${this.settings.target}, notifying ${this.notifyUrl}`,
       )
     })
   }
@@ -337,11 +361,24 @@ export class TransloaditNotifyUrlProxy {
       throw new Error('Proxy server is not running.')
     }
 
-    if (!this.server.listening) {
-      await once(this.server, 'listening')
+    const { server } = this
+    if (!server.listening) {
+      const waiting = new AbortController()
+      const { signal } = waiting
+      try {
+        await Promise.race([
+          once(server, 'listening', { signal }),
+          // A server that is closed while it starts only emits `close`.
+          once(server, 'close', { signal }).then(() => {
+            throw new Error('Proxy server was closed before it was listening.')
+          }),
+        ])
+      } finally {
+        waiting.abort()
+      }
     }
 
-    return getListeningPort(this.server)
+    return getListeningPort(server)
   }
 
   close(): void {
@@ -484,7 +521,7 @@ export class TransloaditNotifyUrlProxy {
       }
 
       const code = getErrorCode(error, 'FORWARD_UPSTREAM_ERROR')
-      const statusCode = code === 'FORWARD_TIMEOUT' ? 504 : 502
+      const statusCode = getErrorStatusCode(code)
 
       this.incrementCounter('forward.requests_error', 1, { code })
       this.observeTiming('forward.request_duration_ms', Date.now() - requestStartedAt, { code })
@@ -495,17 +532,19 @@ export class TransloaditNotifyUrlProxy {
 
   private resolveTargetUrl(requestUrl: string | undefined): string {
     const path = requestUrl ?? '/'
-    if (/^https?:\/\//i.test(path)) {
-      throw new Error(`Absolute request URL is not supported: ${path}`)
-    }
-    if (path.startsWith('//')) {
-      throw new Error(`Protocol-relative request URL is not supported: ${path}`)
-    }
-    if (/^(?:\[[^\]]+\]|[a-z0-9.-]+):\d+$/i.test(path)) {
-      throw new Error(`Authority-form request URL is not supported: ${path}`)
+    if (/^\/(?![/\\])/.test(path)) {
+      // Append to the origin instead of resolving against it, so that the path cannot replace the
+      // host. Parsing also drops tabs and resolves dot segments, so check the parsed path as well.
+      const url = new URL(`${new URL(this.settings.target).origin}${path}`)
+      if (!url.pathname.startsWith('//')) {
+        return url.toString()
+      }
     }
 
-    return new URL(path, this.settings.target).toString()
+    throw new ProxyError(
+      'FORWARD_INVALID_REQUEST_URL',
+      'Request URL must be a path that starts with a single slash.',
+    )
   }
 
   private createForwardHeaders(request: IncomingMessage): Headers {
@@ -720,7 +759,7 @@ export class TransloaditNotifyUrlProxy {
           this.incrementCounter('poll.retry_total')
           this.log(
             'warn',
-            `Attempt ${retryContext.attemptNumber}/${this.settings.maxPollAttempts} failed for ${assemblyUrl}: ${retryContext.error.message}`,
+            `Attempt ${retryContext.attemptNumber}/${this.settings.maxPollAttempts} failed for ${withoutQuery(assemblyUrl)}: ${retryContext.error.message}`,
           )
         },
       })
@@ -745,7 +784,7 @@ export class TransloaditNotifyUrlProxy {
       const code = getErrorCode(error, 'POLL_TIMEOUT')
       this.incrementCounter('poll.failed_total', 1, { code })
       this.observeTiming('poll.duration_ms', Date.now() - pollStartedAt, { code })
-      this.log('err', `No attempts left for ${assemblyUrl}: ${toErrorMessage(error)}`)
+      this.log('err', `No attempts left for ${withoutQuery(assemblyUrl)}: ${toErrorMessage(error)}`)
     }
   }
 
@@ -754,13 +793,13 @@ export class TransloaditNotifyUrlProxy {
 
     const response = await this.fetchWithTimeout(
       assemblyUrl,
-      { signal },
+      { redirect: 'manual', signal },
       this.settings.pollRequestTimeoutMs,
       'POLL_TIMEOUT',
     )
 
     if (!response.ok) {
-      throw new Error(`Assembly poll returned HTTP ${response.status}`)
+      throw new Error(`Assembly poll returned ${describeHttpFailure(response.status)}`)
     }
 
     const assembly = parseAssemblyResponse(await response.json())
@@ -853,6 +892,7 @@ export class TransloaditNotifyUrlProxy {
           transloadit,
           signature,
         }),
+        redirect: 'manual',
         signal,
       },
       this.settings.notifyTimeoutMs,
@@ -864,7 +904,7 @@ export class TransloaditNotifyUrlProxy {
       this.observeTiming('notify.duration_ms', Date.now() - notifyStartedAt, {
         code: `HTTP_${notifyResponse.status}`,
       })
-      throw new Error(`Notify URL returned HTTP ${notifyResponse.status}`)
+      throw new Error(`Notify URL returned ${describeHttpFailure(notifyResponse.status)}`)
     }
 
     this.incrementCounter('notify.success_total')
@@ -889,10 +929,10 @@ export class TransloaditNotifyUrlProxy {
       return await fetch(url, fetchInit)
     } catch (error) {
       if (timeoutSignal.timeoutSignal.aborted) {
-        throw new ProxyTimeoutError(timeoutCode, `${timeoutCode} after ${timeoutMs}ms`)
+        throw new ProxyError(timeoutCode, `${timeoutCode} after ${timeoutMs}ms`)
       }
 
-      if (timeoutSignal.signal.reason instanceof ProxyTimeoutError) {
+      if (timeoutSignal.signal.reason instanceof ProxyError) {
         throw timeoutSignal.signal.reason
       }
 

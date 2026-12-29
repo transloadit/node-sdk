@@ -1,6 +1,6 @@
 {
   "name": "@transloadit/notify-url-relay",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Local notify_url relay for Transloadit assemblies.",
   "type": "module",
   "license": "MIT",
