@@ -702,9 +702,27 @@ export class Transloadit {
   #followRedirects: boolean
   private _authKey: string
 
-  private _authSecret: string
+  #authSecret = ''
 
-  private _authToken: string | null
+  #authToken: string | null = null
+
+  // Accessors, so that a printed or serialized client does not show the values, while code that
+  // reads or sets these names keeps working.
+  private get _authSecret(): string {
+    return this.#authSecret
+  }
+
+  private set _authSecret(value: string) {
+    this.#authSecret = value
+  }
+
+  private get _authToken(): string | null {
+    return this.#authToken
+  }
+
+  private set _authToken(value: string | null) {
+    this.#authToken = value
+  }
 
   private _endpoint: string
 
