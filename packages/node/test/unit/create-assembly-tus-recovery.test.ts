@@ -62,7 +62,7 @@ it.each(cases)('createAssembly recovers a lost tus PATCH response ($source, $com
     tus_url: tusUrl,
   }
   const remaining = [
-    `POST ${assemblyUrl}`,
+    `POST ${assemblyUrl}?redirect=false`,
     `POST ${tusUrl}`,
     `PATCH ${uploadUrl}`,
     `HEAD ${uploadUrl}`,
@@ -74,7 +74,7 @@ it.each(cases)('createAssembly recovers a lost tus PATCH response ($source, $com
     const url = `http://${req.headers.host}${req.url}`
     expect(`${req.method} ${url}`).toBe(remaining.shift())
     const body = await buffer(req)
-    if (url === assemblyUrl) {
+    if (url.startsWith(assemblyUrl)) {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(assembly))
       return
     }

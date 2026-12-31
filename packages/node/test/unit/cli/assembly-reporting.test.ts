@@ -664,7 +664,7 @@ describe('Assembly reporting', () => {
     { args: ['--single-assembly'] },
   ])('formats real HTTP 400 errors concisely: %j', async ({ args }) => {
     const api = nock('https://api2.transloadit.com')
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(400, {
         error: 'TEMPLATE_NOT_FOUND',
         message: 'There was no Template found.',
@@ -685,9 +685,9 @@ describe('Assembly reporting', () => {
   it('reports the request Assembly URL when the HTTP error body omits it', async () => {
     let requestUrl = ''
     const api = nock('https://api2.transloadit.com')
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply((uri) => {
-        requestUrl = `https://api2.transloadit.com${uri}`
+        requestUrl = `https://api2.transloadit.com${uri.replace('?redirect=false', '')}`
         return [400, { error: 'TEMPLATE_NOT_FOUND', message: 'There was no Template found.' }]
       })
 
@@ -696,7 +696,7 @@ describe('Assembly reporting', () => {
     expect(api.isDone()).toBe(true)
     expect(result.code).toBe(1)
     expect(result.stderr.split('\n')).toHaveLength(1)
-    expect(result.stderr).toContain(`Assembly URL: ${requestUrl}`)
+    expect(result.stderr).toContain(`Assembly URL: ${requestUrl})`)
   })
 
   it('preserves file bytes on stdout with --json --output -', async () => {
@@ -789,7 +789,7 @@ describe('Assembly reporting', () => {
     const file = path.join(tempDir, 'input.txt')
     await writeFile(file, 'input')
     const api = nock('https://api2.transloadit.com')
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(200, {
         ok: 'ASSEMBLY_UPLOADING',
         assembly_id: assemblyId,

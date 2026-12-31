@@ -184,9 +184,9 @@ describe('upstream token rejections over HTTP', () => {
     serverOptions.resourceMetadataUrl = resourceMetadataUrl
     let createdId: string | undefined
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply((uri) => {
-        createdId = uri.split('/').at(-1)
+        createdId = uri.split(/[/?]/).at(-2)
         return [
           200,
           {
@@ -213,7 +213,7 @@ describe('upstream token rejections over HTTP', () => {
   it('still challenges when API2 rejects the token on the creation request itself', async () => {
     serverOptions.resourceMetadataUrl = resourceMetadataUrl
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(401, { error: 'BEARER_TOKEN_EXPIRED' })
 
     const response = await createAssemblyCall()
@@ -224,7 +224,7 @@ describe('upstream token rejections over HTTP', () => {
   it('reports a creation response error itself, not a created-but-unreadable Assembly', async () => {
     serverOptions.resourceMetadataUrl = resourceMetadataUrl
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(200, {
         error: 'INVALID_SIGNATURE',
         message: 'The given signature does not match ours. This Auth Key requires sha256.',

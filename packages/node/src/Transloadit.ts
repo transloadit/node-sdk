@@ -567,6 +567,19 @@ function refuseRedirectOffHost(requestUrl: string): BeforeRedirectHook {
   }
 }
 
+/**
+ * Reports a redirect that would send the form again. The form is a stream that has been read by
+ * then, so got would wait for its end until the timeout. After a 303, got sends a GET without it.
+ */
+const refuseRedirectWithForm: BeforeRedirectHook = ({ method }, response) => {
+  if (method === 'GET') return
+  // Without a `rawBody`, got first waits for the rest of the answer, with its timeouts stopped.
+  response.rawBody = Buffer.alloc(0)
+  throw new Error(
+    `The API answered a ${method} request with a redirect (HTTP ${response.statusCode}), which is not followed`,
+  )
+}
+
 const portalMismatch = 'The response did not match the requested Portal'
 
 /**
@@ -1211,7 +1224,8 @@ export class Transloadit {
           expectedUploads == null ? allStreams.length : Math.max(expectedUploads, allStreams.length)
 
         const result: AssemblyStatusWithUploadUrls = await this._remoteJson({
-          urlSuffix,
+          // Otherwise the API answers with a redirect if the Template has a `redirect_url`.
+          urlSuffix: `${urlSuffix}?redirect=false`,
           method: 'post',
           timeout: { request: timeout },
           params,
@@ -2206,6 +2220,7 @@ export class Transloadit {
           beforeRedirect: [
             ...(urlInput ? [refuseRedirectOffHost(url)] : []),
             ...this.#dropExtraHeadersOffOrigin(url),
+            refuseRedirectWithForm,
           ],
         },
         responseType: 'json',
