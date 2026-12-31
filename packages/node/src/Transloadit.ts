@@ -119,7 +119,7 @@ import { z } from 'zod'
 
 import packageJson from '../package.json' with { type: 'json' }
 import { ApiError } from './ApiError.ts'
-import { isRecord } from './alphalib/object.ts'
+import { isPresent, isRecord } from './alphalib/object.ts'
 import { assemblyIndexSchema, assemblyStatusSchema } from './alphalib/types/assemblyStatus.ts'
 import {
   damPortalCreatedResponseSchema,
@@ -153,6 +153,7 @@ import InconsistentResponseError from './InconsistentResponseError.ts'
 import { lintAssemblyInstructions as lintAssemblyInstructionsInternal } from './lintAssemblyInstructions.ts'
 import PaginationStream from './PaginationStream.ts'
 import PollingTimeoutError from './PollingTimeoutError.ts'
+import { trimRequestError } from './requestErrors.ts'
 import { getStoredAssetReceipt, storeAsset } from './storageAsset.ts'
 import { getStoredImageReceipt, storeImage } from './storageImage.ts'
 import {
@@ -2059,7 +2060,12 @@ export class Transloadit {
 
   // Sets the multipart/form-data for POST, PUT and DELETE requests, including
   // the streams, the signed params, and any additional fields.
-  private _appendForm(form: FormData, params: OptionalAuthParams, fields?: Fields): void {
+  // Returns the signature, if any.
+  private _appendForm(
+    form: FormData,
+    params: OptionalAuthParams,
+    fields?: Fields,
+  ): string | undefined {
     const shouldSign = Boolean(this._authKey && this._authSecret)
     let jsonParams = JSON.stringify(params ?? {})
     let signature: string | undefined
@@ -2081,6 +2087,7 @@ export class Transloadit {
     if (signature) {
       form.append('signature', signature)
     }
+    return signature
   }
 
   // Implements HTTP GET query params, handling the case where the url already
@@ -2180,16 +2187,18 @@ export class Transloadit {
     // https://github.com/sindresorhus/got/issues/1282
     for (let retryCount = 0; ; retryCount++) {
       let form: FormData | undefined
+      let signature: string | undefined
       const attemptParams: OptionalAuthParams = signNonce
         ? { ...params, nonce: randomUUID() }
         : params
 
       url = method === 'get' ? this._appendParamsToUrl(baseUrl, attemptParams) : baseUrl
-      if (retryCount === 0) log('Sending request', method, url)
+      if (method === 'get') signature = /[?&]signature=([^&]+)/.exec(url)?.[1]
+      if (retryCount === 0) log('Sending request', method, baseUrl.split('?')[0])
 
       if (method === 'post' || method === 'patch' || method === 'put' || method === 'delete') {
         form = new FormData()
-        this._appendForm(form, attemptParams, fields)
+        signature = this._appendForm(form, attemptParams, fields)
       }
 
       const requestOpts: OptionsOfJSONResponseBody = {
@@ -2227,6 +2236,12 @@ export class Transloadit {
         return body
       } catch (err) {
         if (!(err instanceof RequestError)) throw err
+        const trimError = (): void =>
+          trimRequestError(err, {
+            headers: this.#extraHeaders,
+            // Without the algorithm, whose colon a response may repeat in another encoding.
+            values: [this._authToken, signature?.split(':').at(-1)].filter(isPresent),
+          })
 
         if (err instanceof HTTPError) {
           const { statusCode, body } = err.response
@@ -2271,12 +2286,14 @@ export class Transloadit {
             await delay(retryInMs)
             // Retry
           } else {
+            trimError()
             throw new ApiError({
               cause: err,
               body: err.response?.body as TransloaditErrorResponseBody | undefined,
             }) // todo don't assert type
           }
         } else {
+          trimError()
           throw err
         }
       }
