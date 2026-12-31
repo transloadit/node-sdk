@@ -1,5 +1,52 @@
 # @transloadit/mcp-server
 
+## 0.11.0
+
+### Minor Changes
+
+- c213b96: Add File Library Portal support.
+
+  - SDK: `createPortal()`, `listPortals()`, `getPortal()`, `updatePortal()`, `deletePortal()`,
+    `addPortalFiles()`, `createPortalLink()`, `listPortalLinks()` and `revokePortalLink()`, with
+    typed options and validated responses.
+  - CLI: `transloadit portals create|list|get|update|delete|add-files` and
+    `transloadit portals links create|list|revoke`. Passwords are read from stdin.
+  - MCP server: `transloadit_create_portal`, `transloadit_list_portals`, `transloadit_get_portal`,
+    `transloadit_update_portal`, `transloadit_delete_portal`, `transloadit_add_portal_files`,
+    `transloadit_create_portal_link`, `transloadit_list_portal_links` and
+    `transloadit_revoke_portal_link` on self-hosted servers. The hosted server does not offer them.
+  - Contract: Portal request and response schemas in `@transloadit/zod` and `@transloadit/types`.
+
+  Publishing a Portal requires a paid plan. Portals need an Auth Key with the `dam_portals:read` or `dam_portals:write` scope. Publishing a
+  Portal without a password requires `allow_passwordless: true`.
+
+### Patch Changes
+
+- 21c9de2: `transloadit_get_robot_help` now returns an `mcp_robot_not_found` error with a hint for a single unknown Robot, instead of failing its own output schema. Its output schema now also describes errors, so clients that validate results accept them.
+- b507e13: Resumable uploads now send the `Transloadit-Client` header, so Transloadit can see which SDK and version an upload comes from. No credentials or custom headers are sent along. The CLI now identifies itself as `transloadit-cli` next to the SDK version, also during browser login, and the upload commands returned by the MCP server name the MCP server version.
+- db07f98: `createAssembly()` and the CLI now return the Assembly status if the Template or the Assembly Instructions contain a `redirect_url`. Before, they waited until the timeout. A 301, 302, 307 or 308 answer to a request that creates, changes or deletes something is now reported as an error at once.
+- 194d518: Download HLS bundles that share one upload into separate folders when a merged Step gives them the same paths and file IDs or storage paths show which files belong together. The CLI still refuses colliding paths when that evidence is missing or contradictory, and always in watch mode.
+- db07f98: `console.log(client)` and `JSON.stringify(client)` no longer include `_authSecret` and `_authToken`.
+- 7634c47: Robot help now shows readable parameter types, such as `number | string (expression)`, instead of `[object Object]` and Zod class names. `listRobots()` returns the published names `/digitalocean/import` and `/digitalocean/store`, and their help includes the summary and examples. The earlier `/digital/ocean/*` spellings still resolve.
+- db07f98: API requests follow redirects only on the same host. A redirect to another host or port, or from HTTPS to HTTP, is now reported as an error.
+- db07f98: Errors of API requests hold less of the request, so logs of them are shorter. The `request` property, `response.request`, the request body, and the `Authorization` and `extraHeaders` headers are gone. URLs in the message, `options.url` and `response` no longer have a query. `response` is a plain object instead of a stream. `code`, `message`, `response.statusCode`, `response.headers`, `response.body` and the Assembly ID and URL stay available.
+
+  With `DEBUG=transloadit`, request URLs are now logged without their query.
+
+- 392b45a: The Node SDK now requires at least `form-data` 4.0.6 for multipart uploads. The MCP server now requires at least `@modelcontextprotocol/sdk` 1.32.0.
+- Updated dependencies [db07f98]
+- Updated dependencies [b507e13]
+- Updated dependencies [db07f98]
+- Updated dependencies [c213b96]
+- Updated dependencies [194d518]
+- Updated dependencies [db07f98]
+- Updated dependencies [7634c47]
+- Updated dependencies [db07f98]
+- Updated dependencies [db07f98]
+- Updated dependencies [392b45a]
+  - @transloadit/node@6.17.0
+  - @transloadit/zod@7.9.0
+
 ## 0.10.7
 
 ### Patch Changes
