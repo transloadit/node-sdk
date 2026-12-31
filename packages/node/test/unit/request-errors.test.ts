@@ -189,6 +189,17 @@ describe('Request errors', () => {
     })
   })
 
+  it('leave out a value that starts with a shorter one', async () => {
+    const longer = `${authToken}-longer-header`
+    respond = (_req, res) => {
+      res.writeHead(400).end(JSON.stringify({ error: 'BAD', message: longer }))
+    }
+    const client = new Transloadit({ authToken, endpoint, extraHeaders: { 'X-Relay': longer } })
+    const error: unknown = await calls.GET(client).catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(dump(error)).not.toContain('longer-header')
+  })
+
   it('do not change when a rate limit is retried', async () => {
     let requests = 0
     respond = (req, res, body) => {

@@ -49,7 +49,8 @@ export function trimRequestError(
     ...Object.values(headers).filter(
       (value) => value.length >= 8 && !isApiIdentifier(value, response?.body),
     ),
-  ]
+    // Longest first, because a value can contain another one.
+  ].sort((a, b) => b.length - a.length)
   const requestQuery = response?.requestUrl ? new URL(response.requestUrl).search : ''
   const replaceValues = (text: string): string => {
     let result = text
