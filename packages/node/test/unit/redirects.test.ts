@@ -118,6 +118,63 @@ describe('Redirects', () => {
     expect(outside.requests).toEqual([])
   }, 5000)
 
+  const calls: [string, (client: Transloadit) => Promise<unknown>][] = [
+    ['getAssembly', (client) => client.getAssembly(id)],
+    ['listAssemblies', (client) => client.listAssemblies()],
+    ['getTemplate', (client) => client.getTemplate('a')],
+    ['getBill', (client) => client.getBill('2026-01')],
+    ['listPortals', (client) => client.listPortals()],
+    ['createTemplate', (client) => client.createTemplate({ name: 'a', template: {} })],
+    ['editTemplate', (client) => client.editTemplate('a', { name: 'a', template: {} })],
+    ['deleteTemplate', (client) => client.deleteTemplate('a')],
+    ['replayAssembly', (client) => client.replayAssembly(id)],
+  ]
+  it.each(calls)('%s does not follow a redirect to another host', async (_name, call) => {
+    for (const statusCode of [301, 302, 303, 307, 308]) {
+      respond = (_req, res) => {
+        res.writeHead(statusCode, { Location: `${outside.origin}/elsewhere` })
+        res.write('{')
+      }
+      await expect(call(createClient())).rejects.toThrow('redirected to another host')
+    }
+    expect(outside.requests).toEqual([])
+  })
+
+  it('uses no upload address from an answer of another host', async () => {
+    respond = (_req, res) =>
+      res.writeHead(303, { Location: `${outside.origin}/assemblies/${id}` }).end()
+    await expect(
+      createClient().createAssembly({ assemblyId: id, uploads: { file: 'hello' } }),
+    ).rejects.toThrow('redirected to another host')
+    expect(outside.requests).toEqual([])
+  })
+
+  it.each([
+    301, 302, 303, 307, 308,
+  ])('follows a %i answer to a GET on the same host', async (statusCode) => {
+    respond = (req, res) => {
+      if (req.url !== '/moved') res.writeHead(statusCode, { Location: '/moved' })
+      res.end(status(api.origin))
+    }
+    await expect(createClient().getAssembly(id)).resolves.toMatchObject({ assembly_id: id })
+    expect(api.requests).toEqual([`GET /assemblies/${id}?`, 'GET /moved'])
+  })
+
+  it('returns the original answer without followRedirects', async () => {
+    respond = (_req, res) => {
+      res.writeHead(302, { Location: '/moved' })
+      res.end(status(api.origin))
+    }
+    const client = new Transloadit({
+      authKey: 'key',
+      authSecret: 'secret',
+      endpoint: api.origin,
+      followRedirects: false,
+    })
+    await expect(client.getAssembly(id)).resolves.toMatchObject({ assembly_id: id })
+    expect(api.requests).toHaveLength(1)
+  })
+
   it.each([301, 302, 307, 308])('reports a %i answer to a POST at once', async (statusCode) => {
     respond = (_req, res) => {
       res.writeHead(statusCode, { Location: '/moved' })

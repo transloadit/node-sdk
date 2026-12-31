@@ -17,7 +17,7 @@ describe('extraHeaders on redirects', () => {
     nock.cleanAll()
   })
 
-  it('drops extraHeaders when a redirect leaves the API origin', async () => {
+  it('sends no extraHeaders to another host', async () => {
     const client = new Transloadit({
       authToken: 'forwarded-token-0123456789',
       extraHeaders: { [upstreamHeader]: 'shared-secret' },
@@ -26,14 +26,30 @@ describe('extraHeaders on redirects', () => {
       .get('/assemblies/abc')
       .query(true)
       .reply(302, '', { Location: 'https://elsewhere.example/assemblies/abc' })
-    const elsewhere = nock('https://elsewhere.example', {
-      badheaders: [upstreamHeader.toLowerCase(), 'authorization'],
+    const elsewhere = nock('https://elsewhere.example')
+      .get('/assemblies/abc')
+      .reply(200, completedAssembly)
+
+    await expect(client.getAssembly('abc')).rejects.toThrow('redirected to another host')
+    expect(elsewhere.isDone()).toBe(false)
+  })
+
+  it('drops extraHeaders when a redirect changes from HTTP to HTTPS', async () => {
+    const client = new Transloadit({
+      authToken: 'forwarded-token-0123456789',
+      endpoint: 'http://api.example',
+      extraHeaders: { [upstreamHeader]: 'shared-secret' },
     })
+    nock('http://api.example')
+      .get('/assemblies/abc')
+      .query(true)
+      .reply(302, '', { Location: 'https://api.example/assemblies/abc' })
+    const upgraded = nock('https://api.example', { badheaders: [upstreamHeader.toLowerCase()] })
       .get('/assemblies/abc')
       .reply(200, completedAssembly)
 
     await client.getAssembly('abc')
-    expect(elsewhere.isDone()).toBe(true)
+    expect(upgraded.isDone()).toBe(true)
   })
 
   it('keeps extraHeaders on a same-origin redirect', async () => {

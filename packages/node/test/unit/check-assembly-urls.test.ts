@@ -233,12 +233,6 @@ describe('Check Assembly URLs', () => {
     })
   })
 
-  it('keeps following redirects of requests that name an Assembly ID', async () => {
-    respond = (res) => redirect(res, `${outside.origin}/assemblies/${id}`)
-    await createClient().getAssembly(id)
-    expect(outside.requests).toEqual([`GET /assemblies/${id}`])
-  })
-
   describe('URLs in responses', () => {
     it('uses the allowed URL that the response names', async () => {
       const named = `${api.origin}/base/assemblies/${id}`

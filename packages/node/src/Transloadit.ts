@@ -554,30 +554,33 @@ function getResponseAssemblyUrl(
   return parseAssemblyUrl(named, endpoint)?.url ?? requested.url
 }
 
-/** Keeps signed Assembly requests at the checked host, instead of wherever a redirect points. */
-function refuseRedirectOffHost(requestUrl: string): BeforeRedirectHook {
+/**
+ * Decides which redirects of an API request got may follow; it throws for the others. The named
+ * headers are only sent to the origin of the request, also when that changes from HTTP to HTTPS.
+ */
+function checkRedirects(requestUrl: string, originHeaders: string[]): BeforeRedirectHook {
   let from: URL | undefined
-  return ({ url }) => {
+  return ({ headers, method, url }, response) => {
+    // Without a `rawBody`, got waits for the rest of the answer before it reports an error, with
+    // its timeouts stopped. It replaces this response if the redirect is followed.
+    response.rawBody = Buffer.alloc(0)
     from ??= new URL(requestUrl)
     const to = new URL(url ?? '', from)
     if (to.host !== from.host || (from.protocol === 'https:' && to.protocol !== 'https:')) {
-      throw new Error('The Assembly URL redirected to another host, port or protocol')
+      throw new Error('The API redirected to another host, port or protocol')
+    }
+    // The form is a stream that has been read by now, so got would wait for its end until the
+    // timeout. After a 303, got sends a GET without it.
+    if (method !== 'GET') {
+      throw new Error(
+        `The API answered a ${method} request with a redirect (HTTP ${response.statusCode}), which is not followed`,
+      )
+    }
+    if (to.origin !== from.origin) {
+      for (const name of originHeaders) delete headers[name.toLowerCase()]
     }
     from = to
   }
-}
-
-/**
- * Reports a redirect that would send the form again. The form is a stream that has been read by
- * then, so got would wait for its end until the timeout. After a 303, got sends a GET without it.
- */
-const refuseRedirectWithForm: BeforeRedirectHook = ({ method }, response) => {
-  if (method === 'GET') return
-  // Without a `rawBody`, got first waits for the rest of the answer, with its timeouts stopped.
-  response.rawBody = Buffer.alloc(0)
-  throw new Error(
-    `The API answered a ${method} request with a redirect (HTTP ${response.statusCode}), which is not followed`,
-  )
 }
 
 const portalMismatch = 'The response did not match the requested Portal'
@@ -665,7 +668,10 @@ type BaseOptions = {
   maxRetries?: number
   timeout?: number
   gotRetry?: Partial<RetryOptions>
-  /** Follow API redirects. Disable when requests originate from untrusted callers. Defaults to true. */
+  /**
+   * Follow API redirects on the same host. Disable when requests originate from untrusted callers.
+   * Defaults to true. Redirects to another host are never followed.
+   */
   followRedirects?: boolean
   validateResponses?: boolean
   /** Client identity sent as `Transloadit-Client` with API requests and resumable uploads. */
@@ -712,24 +718,6 @@ export class Transloadit {
   #extraHeaders: Record<string, string>
 
   private _lastUsedAssemblyUrl = ''
-
-  /**
-   * got drops `Authorization` and cookies when a redirect changes origin, but not custom headers,
-   * so `extraHeaders` (such as a relay's shared secret) are removed the same way.
-   */
-  #dropExtraHeadersOffOrigin(requestUrl: string): BeforeRedirectHook[] {
-    const names = Object.keys(this.#extraHeaders).map((name) => name.toLowerCase())
-    if (names.length === 0) return []
-    // An unparseable request URL counts as a different origin, which drops the headers.
-    const requestOrigin = URL.canParse(requestUrl) ? new URL(requestUrl).origin : undefined
-    return [
-      (redirectOptions) => {
-        const redirectUrl = redirectOptions.url
-        if (requestOrigin && redirectUrl && new URL(redirectUrl).origin === requestOrigin) return
-        for (const name of names) delete redirectOptions.headers[name]
-      },
-    ]
-  }
 
   private _validateResponses = false
 
@@ -2216,13 +2204,7 @@ export class Transloadit {
           ...this.#extraHeaders,
           ...headers,
         },
-        hooks: {
-          beforeRedirect: [
-            ...(urlInput ? [refuseRedirectOffHost(url)] : []),
-            ...this.#dropExtraHeadersOffOrigin(url),
-            refuseRedirectWithForm,
-          ],
-        },
+        hooks: { beforeRedirect: [checkRedirects(url, Object.keys(this.#extraHeaders))] },
         responseType: 'json',
         signal,
       }
