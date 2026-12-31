@@ -1,5 +1,4 @@
 import type { ResolvedCliConfig } from '../helpers.ts'
-import type { IOutputCtl } from '../OutputCtl.ts'
 
 import { Command, Option } from 'clipanion'
 import { RequestError } from 'got'
@@ -27,7 +26,7 @@ abstract class BaseCommand extends Command {
       'API endpoint URL (default: https://api2.transloadit.com, or TRANSLOADIT_ENDPOINT from the environment, .env, or ~/.transloadit/credentials)',
   })
 
-  protected output!: IOutputCtl
+  protected output!: OutputCtl
   protected client!: TransloaditClient
   protected cliConfig!: ResolvedCliConfig
 
@@ -63,7 +62,8 @@ abstract class BaseCommand extends Command {
   /** Report schema, API, and transport failures once; other errors retain Clipanion's diagnostics. */
   protected async runWithErrorReporting(): Promise<number | undefined> {
     const [error, result] = await tryCatch(this.run())
-    if (!error) return result
+    // Commands that go on after an error, for example with the next Assembly, only report it.
+    if (!error) return result || (this.output.hasReportedError ? 1 : result)
     if (error instanceof z.ZodError) {
       this.output.error(`Invalid options: ${formatSchemaIssues(error.issues)}`)
       return 1
