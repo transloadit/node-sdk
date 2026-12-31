@@ -119,7 +119,7 @@ import { z } from 'zod'
 
 import packageJson from '../package.json' with { type: 'json' }
 import { ApiError } from './ApiError.ts'
-import { isRecord } from './alphalib/object.ts'
+import { isPresent, isRecord } from './alphalib/object.ts'
 import { assemblyIndexSchema, assemblyStatusSchema } from './alphalib/types/assemblyStatus.ts'
 import {
   damPortalCreatedResponseSchema,
@@ -153,6 +153,7 @@ import InconsistentResponseError from './InconsistentResponseError.ts'
 import { lintAssemblyInstructions as lintAssemblyInstructionsInternal } from './lintAssemblyInstructions.ts'
 import PaginationStream from './PaginationStream.ts'
 import PollingTimeoutError from './PollingTimeoutError.ts'
+import { trimRequestError } from './requestErrors.ts'
 import { getStoredAssetReceipt, storeAsset } from './storageAsset.ts'
 import { getStoredImageReceipt, storeImage } from './storageImage.ts'
 import {
@@ -554,14 +555,30 @@ function getResponseAssemblyUrl(
   return parseAssemblyUrl(named, endpoint)?.url ?? requested.url
 }
 
-/** Keeps signed Assembly requests at the checked host, instead of wherever a redirect points. */
-function refuseRedirectOffHost(requestUrl: string): BeforeRedirectHook {
+/**
+ * Decides which redirects of an API request got may follow; it throws for the others. The named
+ * headers are only sent to the origin of the request, also when that changes from HTTP to HTTPS.
+ */
+function checkRedirects(requestUrl: string, originHeaders: string[]): BeforeRedirectHook {
   let from: URL | undefined
-  return ({ url }) => {
+  return ({ headers, method, url }, response) => {
+    // Without a `rawBody`, got waits for the rest of the answer before it reports an error, with
+    // its timeouts stopped. It replaces this response if the redirect is followed.
+    response.rawBody = Buffer.alloc(0)
     from ??= new URL(requestUrl)
     const to = new URL(url ?? '', from)
     if (to.host !== from.host || (from.protocol === 'https:' && to.protocol !== 'https:')) {
-      throw new Error('The Assembly URL redirected to another host, port or protocol')
+      throw new Error('The API redirected to another host, port or protocol')
+    }
+    // The form is a stream that has been read by now, so got would wait for its end until the
+    // timeout. After a 303, got sends a GET without it.
+    if (method !== 'GET') {
+      throw new Error(
+        `The API answered a ${method} request with a redirect (HTTP ${response.statusCode}), which is not followed`,
+      )
+    }
+    if (to.origin !== from.origin) {
+      for (const name of originHeaders) delete headers[name.toLowerCase()]
     }
     from = to
   }
@@ -652,7 +669,10 @@ type BaseOptions = {
   maxRetries?: number
   timeout?: number
   gotRetry?: Partial<RetryOptions>
-  /** Follow API redirects. Disable when requests originate from untrusted callers. Defaults to true. */
+  /**
+   * Follow API redirects on the same host. Disable when requests originate from untrusted callers.
+   * Defaults to true. Redirects to another host are never followed.
+   */
   followRedirects?: boolean
   validateResponses?: boolean
   /** Client identity sent as `Transloadit-Client` with API requests and resumable uploads. */
@@ -682,9 +702,27 @@ export class Transloadit {
   #followRedirects: boolean
   private _authKey: string
 
-  private _authSecret: string
+  #authSecret = ''
 
-  private _authToken: string | null
+  #authToken: string | null = null
+
+  // Accessors, so that a printed or serialized client does not show the values, while code that
+  // reads or sets these names keeps working.
+  private get _authSecret(): string {
+    return this.#authSecret
+  }
+
+  private set _authSecret(value: string) {
+    this.#authSecret = value
+  }
+
+  private get _authToken(): string | null {
+    return this.#authToken
+  }
+
+  private set _authToken(value: string | null) {
+    this.#authToken = value
+  }
 
   private _endpoint: string
 
@@ -699,24 +737,6 @@ export class Transloadit {
   #extraHeaders: Record<string, string>
 
   private _lastUsedAssemblyUrl = ''
-
-  /**
-   * got drops `Authorization` and cookies when a redirect changes origin, but not custom headers,
-   * so `extraHeaders` (such as a relay's shared secret) are removed the same way.
-   */
-  #dropExtraHeadersOffOrigin(requestUrl: string): BeforeRedirectHook[] {
-    const names = Object.keys(this.#extraHeaders).map((name) => name.toLowerCase())
-    if (names.length === 0) return []
-    // An unparseable request URL counts as a different origin, which drops the headers.
-    const requestOrigin = URL.canParse(requestUrl) ? new URL(requestUrl).origin : undefined
-    return [
-      (redirectOptions) => {
-        const redirectUrl = redirectOptions.url
-        if (requestOrigin && redirectUrl && new URL(redirectUrl).origin === requestOrigin) return
-        for (const name of names) delete redirectOptions.headers[name]
-      },
-    ]
-  }
 
   private _validateResponses = false
 
@@ -1211,7 +1231,8 @@ export class Transloadit {
           expectedUploads == null ? allStreams.length : Math.max(expectedUploads, allStreams.length)
 
         const result: AssemblyStatusWithUploadUrls = await this._remoteJson({
-          urlSuffix,
+          // Otherwise the API answers with a redirect if the Template has a `redirect_url`.
+          urlSuffix: `${urlSuffix}?redirect=false`,
           method: 'post',
           timeout: { request: timeout },
           params,
@@ -2057,7 +2078,12 @@ export class Transloadit {
 
   // Sets the multipart/form-data for POST, PUT and DELETE requests, including
   // the streams, the signed params, and any additional fields.
-  private _appendForm(form: FormData, params: OptionalAuthParams, fields?: Fields): void {
+  // Returns the signature, if any.
+  private _appendForm(
+    form: FormData,
+    params: OptionalAuthParams,
+    fields?: Fields,
+  ): string | undefined {
     const shouldSign = Boolean(this._authKey && this._authSecret)
     let jsonParams = JSON.stringify(params ?? {})
     let signature: string | undefined
@@ -2079,6 +2105,7 @@ export class Transloadit {
     if (signature) {
       form.append('signature', signature)
     }
+    return signature
   }
 
   // Implements HTTP GET query params, handling the case where the url already
@@ -2178,16 +2205,18 @@ export class Transloadit {
     // https://github.com/sindresorhus/got/issues/1282
     for (let retryCount = 0; ; retryCount++) {
       let form: FormData | undefined
+      let signature: string | undefined
       const attemptParams: OptionalAuthParams = signNonce
         ? { ...params, nonce: randomUUID() }
         : params
 
       url = method === 'get' ? this._appendParamsToUrl(baseUrl, attemptParams) : baseUrl
-      if (retryCount === 0) log('Sending request', method, url)
+      if (method === 'get') signature = /[?&]signature=([^&]+)/.exec(url)?.[1]
+      if (retryCount === 0) log('Sending request', method, baseUrl.split('?')[0])
 
       if (method === 'post' || method === 'patch' || method === 'put' || method === 'delete') {
         form = new FormData()
-        this._appendForm(form, attemptParams, fields)
+        signature = this._appendForm(form, attemptParams, fields)
       }
 
       const requestOpts: OptionsOfJSONResponseBody = {
@@ -2202,12 +2231,7 @@ export class Transloadit {
           ...this.#extraHeaders,
           ...headers,
         },
-        hooks: {
-          beforeRedirect: [
-            ...(urlInput ? [refuseRedirectOffHost(url)] : []),
-            ...this.#dropExtraHeadersOffOrigin(url),
-          ],
-        },
+        hooks: { beforeRedirect: [checkRedirects(url, Object.keys(this.#extraHeaders))] },
         responseType: 'json',
         signal,
       }
@@ -2230,6 +2254,12 @@ export class Transloadit {
         return body
       } catch (err) {
         if (!(err instanceof RequestError)) throw err
+        const trimError = (): void =>
+          trimRequestError(err, {
+            headers: this.#extraHeaders,
+            // Without the algorithm, whose colon a response may repeat in another encoding.
+            values: [this._authToken, signature?.split(':').at(-1)].filter(isPresent),
+          })
 
         if (err instanceof HTTPError) {
           const { statusCode, body } = err.response
@@ -2274,12 +2304,14 @@ export class Transloadit {
             await delay(retryInMs)
             // Retry
           } else {
+            trimError()
             throw new ApiError({
               cause: err,
               body: err.response?.body as TransloaditErrorResponseBody | undefined,
             }) // todo don't assert type
           }
         } else {
+          trimError()
           throw err
         }
       }

@@ -374,7 +374,7 @@ describe('MCP file inputs', () => {
   it('does not follow a redirect_url response when creating an Assembly', async () => {
     vi.mocked(Transloadit.prototype.createAssembly).mockRestore()
     const api = nock('https://api2.transloadit.com')
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(
         302,
         {
@@ -397,7 +397,7 @@ describe('MCP file inputs', () => {
   it.each(['', null])('rejects an API redirect without a JSON object: %j', async (body) => {
     vi.mocked(Transloadit.prototype.createAssembly).mockRestore()
     const api = nock('https://api2.transloadit.com')
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(302, body, { Location: `${origin}/fixture` })
     const result = await client.callTool({
       name: 'transloadit_create_assembly',

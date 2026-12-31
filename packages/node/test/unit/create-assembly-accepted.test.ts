@@ -13,9 +13,9 @@ describe('createAssembly onAssemblyCreated', () => {
   it('reports the Assembly once API2 accepted the creation request', async () => {
     const client = new Transloadit({ authKey: 'key', authSecret: 'secret' })
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply((uri) => {
-        const id = uri.split('/').at(-1)
+        const id = uri.split(/[/?]/).at(-2)
         return [
           200,
           {
@@ -41,7 +41,7 @@ describe('createAssembly onAssemblyCreated', () => {
   it('does not report an Assembly when the creation response carries an error', async () => {
     const client = new Transloadit({ authKey: 'key', authSecret: 'secret' })
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(200, {
         error: 'INVALID_SIGNATURE',
         message: 'The given signature does not match ours. This Auth Key requires sha256.',

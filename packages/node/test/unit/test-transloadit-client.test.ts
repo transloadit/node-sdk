@@ -2,6 +2,7 @@ import type { Readable } from 'node:stream'
 
 import { createHmac } from 'node:crypto'
 import { PassThrough } from 'node:stream'
+import { inspect } from 'node:util'
 
 import FormData from 'form-data'
 import got, { type CancelableRequest } from 'got'
@@ -43,6 +44,22 @@ describe('Transloadit', () => {
     await expect(promise).rejects.toThrow(
       expect.objectContaining({ message: 'Upload named "file" is not a Readable stream' }),
     )
+  })
+
+  it('leaves the Auth Secret and the token out when it is printed or serialized', () => {
+    const authSecret = 'c0ffee00c0ffee00'
+    const authToken = 'token-0123456789'
+    const client = new Transloadit({ authKey: 'foo_key', authSecret, authToken })
+    for (const shown of [
+      inspect(client),
+      inspect(client, { depth: Number.POSITIVE_INFINITY, showHidden: true }),
+      JSON.stringify(client),
+      JSON.stringify({ ...client }),
+    ]) {
+      expect(shown).toContain('foo_key')
+      expect(shown).not.toContain(authSecret)
+      expect(shown).not.toContain(authToken)
+    }
   })
 
   describe('constructor', () => {

@@ -212,13 +212,14 @@ describe('Escape IDs in request paths', () => {
 
   it('reports the requested address as the last used Assembly URL', async () => {
     await client.createAssembly({ assemblyId: 'a/b' })
-    expect(client.getLastUsedAssemblyUrl()).toBe(`${endpoint}${targets[0]}`)
+    expect(client.getLastUsedAssemblyUrl()).toBe(`${endpoint}/assemblies/a%2Fb`)
+    expect(targets).toEqual(['/assemblies/a%2Fb?redirect=false'])
   })
 
   it('still generates an ID when createAssembly gets none', async () => {
     const creation = client.createAssembly()
     await creation
     expect(creation.assemblyId).toMatch(/^[0-9a-f]{32}$/)
-    expect(targets).toEqual([`/assemblies/${creation.assemblyId}`])
+    expect(targets).toEqual([`/assemblies/${creation.assemblyId}?redirect=false`])
   })
 })

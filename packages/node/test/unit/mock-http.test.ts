@@ -68,8 +68,8 @@ describe('Mocked API tests', () => {
     const initial = nock('http://localhost')
       .get('/assemblies/123')
       .query(true)
-      .reply(302, undefined, { Location: 'https://example.com/assemblies/123' })
-    const redirected = nock('https://example.com').get('/assemblies/123').reply(200, {
+      .reply(302, undefined, { Location: 'http://localhost/moved/123' })
+    const redirected = nock('http://localhost').get('/moved/123').reply(200, {
       ok: 'ASSEMBLY_COMPLETED',
       assembly_url: 'http://example.com/assemblies/123',
       assembly_ssl_url: 'https://example.com/assemblies/123',

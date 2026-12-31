@@ -19,5 +19,5 @@ Add File Library Portal support.
   `transloadit_revoke_portal_link` on self-hosted servers. The hosted server does not offer them.
 - Contract: Portal request and response schemas in `@transloadit/zod` and `@transloadit/types`.
 
-Portals need an Auth Key with the `dam_portals:read` or `dam_portals:write` scope. Publishing a
+Publishing a Portal requires a paid plan. Portals need an Auth Key with the `dam_portals:read` or `dam_portals:write` scope. Publishing a
 Portal without a password requires `allow_passwordless: true`.

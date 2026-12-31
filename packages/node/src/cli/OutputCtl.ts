@@ -67,6 +67,7 @@ export interface IOutputCtl {
 export default class OutputCtl implements IOutputCtl {
   private json: boolean
   private logLevel: LogLevelValue
+  #hasReportedError = false
 
   constructor({ logLevel = LOG_LEVEL_DEFAULT, jsonMode = false }: OutputCtlOptions = {}) {
     this.json = jsonMode
@@ -84,7 +85,13 @@ export default class OutputCtl implements IOutputCtl {
     })
   }
 
+  /** Whether a command reported an error, also if the log level kept it from being printed. */
+  get hasReportedError(): boolean {
+    return this.#hasReportedError
+  }
+
   error(msg: unknown): void {
+    this.#hasReportedError = true
     if (this.logLevel >= LOG_LEVEL.ERR) console.error('err    ', msg)
   }
 

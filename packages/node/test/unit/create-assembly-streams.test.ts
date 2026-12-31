@@ -43,7 +43,7 @@ async function mockTusUpload(directory: string, retryOffset?: number): Promise<v
   })
   await writeFile(join(directory, 'first.txt'), Buffer.alloc(4 * 1024 * 1024))
   nock(endpoint)
-    .post(/\/assemblies\/[a-f\d]{32}$/)
+    .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
     .reply(200, {
       ok: 'ASSEMBLY_UPLOADING',
       assembly_url: `${endpoint}/assemblies/test`,
@@ -91,7 +91,7 @@ describe('createAssembly file stream cleanup', () => {
 
   it('closes every local file stream before a failed creation settles', async () => {
     const request = nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(403, { error: 'INVALID_SIGNATURE', message: 'Invalid signature' })
 
     await expect(client.createAssembly({ files })).rejects.toThrow('INVALID_SIGNATURE')
@@ -105,7 +105,7 @@ describe('createAssembly file stream cleanup', () => {
   it('closes every local file stream before an aborted creation settles', async () => {
     const controller = new AbortController()
     const request = nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .delay(1000)
       .reply(200, {})
       .on('request', () => controller.abort())
@@ -331,7 +331,7 @@ describe('createAssembly file stream cleanup', () => {
 
   it('does not warn at default upload concurrency on legacy abort signals', async () => {
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(200, {
         ok: 'ASSEMBLY_UPLOADING',
         assembly_ssl_url: `${endpoint}/assemblies/test`,
@@ -387,7 +387,7 @@ describe('createAssembly file stream cleanup', () => {
       return Promise.resolve({ uploadUrls: {}, uploadsComplete })
     })
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(200, { ok: 'ASSEMBLY_UPLOADING' })
 
     await client.createAssembly({ files, signal: controller.signal, uploadBehavior: 'background' })
@@ -402,7 +402,7 @@ describe('createAssembly file stream cleanup', () => {
 
   it('closes files overwritten by an upload label while preserving caller-owned streams', async () => {
     nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/)
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/)
       .reply(403, { error: 'INVALID_SIGNATURE', message: 'Invalid signature' })
     const upload = new PassThrough()
 

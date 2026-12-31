@@ -192,7 +192,7 @@ describe('Builtin shortcut protocol', () => {
     const get = nock(endpoint).get(`/templates/${entry.id}`).query(true).reply(200, entry)
     let body = ''
     const post = nock(endpoint)
-      .post(/\/assemblies\/[a-f\d]{32}$/, (value) => {
+      .post(/\/assemblies\/[a-f\d]{32}\?redirect=false$/, (value) => {
         body = String(value)
         return true
       })
