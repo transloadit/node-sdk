@@ -69,9 +69,19 @@ Or in `~/.codex/config.toml`:
 url = "https://api2.transloadit.com/mcp"
 ```
 
-### Cursor
+### Grok Build (formerly Cursor)
 
-`~/.cursor/mcp.json`:
+Type this in the agent chat to add
+[the Transloadit plugin](https://cursor.com/marketplace/transloadit):
+
+```plaintext
+/add-plugin transloadit
+```
+
+Sign in when the app asks. On the consent page, pick your Workspace and approve. The page still shows
+the app as “Cursor”, because that is the name it registers with.
+
+To connect by URL instead, add the server to `~/.cursor/mcp.json`. The file kept its name:
 
 ```json
 {
@@ -242,7 +252,7 @@ Allowlist tools in `~/.gemini/settings.json`:
 }
 ```
 
-#### Cursor
+#### Grok Build (formerly Cursor)
 
 `~/.cursor/mcp.json`:
 
