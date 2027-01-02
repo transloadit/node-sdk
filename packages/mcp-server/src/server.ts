@@ -49,6 +49,7 @@ import { isRecord as isJsonRecord } from './json.ts'
 import { hostedLintInputFitsBudget, maxHostedLintBytes } from './lint-limits.ts'
 import { buildRedactor, getDiagnosticsLogger } from './logger.ts'
 import { assertServerOptions } from './options.ts'
+import { countToolCalls } from './tool-calls.ts'
 import { mirrorSecuritySchemes } from './tool-list.ts'
 import {
   buildToolMeta,
@@ -2985,6 +2986,7 @@ export const createTransloaditMcpServer = (
     widgetDomain: options.widgetDomain,
     consoleUrl: parseConsoleUrl(options.consoleUrl || defaultConsoleUrl),
   })
+  countToolCalls(server, [...ownTools.keys()])
   mirrorSecuritySchemes(server, async (result, extra) => {
     if (!isRecord(result) || !Array.isArray(result.tools)) return result
     const live = createLiveClient(options, extra, 0)

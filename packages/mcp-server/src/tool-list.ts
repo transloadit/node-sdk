@@ -4,16 +4,15 @@ import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sd
 
 import { isRecord } from './json.ts'
 
-type ToolListExtra = RequestHandlerExtra<ServerRequest, ServerNotification>
-type RequestHandler = (request: unknown, extra: ToolListExtra) => Promise<unknown>
+export type RequestExtra = RequestHandlerExtra<ServerRequest, ServerNotification>
+type RequestHandler = (request: unknown, extra: RequestExtra) => Promise<unknown>
 
 const isRequestHandler = (value: unknown): value is RequestHandler => typeof value === 'function'
 
 /**
  * `@modelcontextprotocol/sdk` keeps request handlers in the private `Protocol._requestHandlers`
- * map and offers no getter. Reading it is the only way to wrap the SDK's own `tools/list` handler
- * rather than re-implementing it; a failing read throws so an SDK upgrade cannot silently drop the
- * field.
+ * map and offers no getter. Reading it is the only way to wrap the SDK's own handlers rather than
+ * re-implementing them; a failing read throws so an SDK upgrade cannot silently drop the wrapper.
  */
 const readRequestHandlers = (server: McpServer): Map<unknown, unknown> => {
   const handlers: unknown = Object.getOwnPropertyDescriptor(
@@ -24,6 +23,20 @@ const readRequestHandlers = (server: McpServer): Map<unknown, unknown> => {
     throw new Error('@modelcontextprotocol/sdk no longer keeps _requestHandlers in a Map.')
   }
   return handlers
+}
+
+/** Wraps a handler that the SDK installs with the first `registerTool()`; call it after that. */
+export const wrapToolHandler = (
+  server: McpServer,
+  method: 'tools/call' | 'tools/list',
+  wrap: (handler: RequestHandler) => RequestHandler,
+): void => {
+  const handlers = readRequestHandlers(server)
+  const handler = handlers.get(method)
+  if (!isRequestHandler(handler)) {
+    throw new Error(`Register a tool before wrapping ${method}.`)
+  }
+  handlers.set(method, wrap(handler))
 }
 
 const withTopLevelSecuritySchemes = (result: unknown): unknown => {
@@ -47,16 +60,10 @@ const withTopLevelSecuritySchemes = (result: unknown): unknown => {
  */
 export const mirrorSecuritySchemes = (
   server: McpServer,
-  transform?: (result: unknown, extra: ToolListExtra) => Promise<unknown>,
+  transform?: (result: unknown, extra: RequestExtra) => Promise<unknown>,
 ): void => {
-  const handlers = readRequestHandlers(server)
-  const listTools = handlers.get('tools/list')
-  if (!isRequestHandler(listTools)) {
-    throw new Error('Register a tool before mirroring securitySchemes into tools/list.')
-  }
-  const wrapped: RequestHandler = async (request, extra) => {
+  wrapToolHandler(server, 'tools/list', (listTools) => async (request, extra) => {
     const result = await listTools(request, extra)
     return withTopLevelSecuritySchemes(transform ? await transform(result, extra) : result)
-  }
-  handlers.set('tools/list', wrapped)
+  })
 }

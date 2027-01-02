@@ -669,6 +669,16 @@ but this does not enable private-network URL file downloads.
 - Disable via `metricsPath: false`.
 - Optional metrics basic auth via `TRANSLOADIT_MCP_METRICS_USER` +
   `TRANSLOADIT_MCP_METRICS_PASSWORD` or `metricsAuth`.
+- Besides the default Node.js process metrics, `transloadit_mcp_tool_calls_total` counts tool calls:
+  - `tool`: the tool name, or `unknown` for a name this server does not offer.
+  - `client`: `cursor`, `chatgpt`, `claude` or `other`, taken from the `User-Agent` header. Clients
+    choose that header themselves, so treat it as a hint.
+  - `outcome`: `ok`, `refused` when credentials are missing, rejected or lack a scope, or `error` for
+    any other failure. Linting that finds problems in Instructions, and reading the status of a
+    failed Assembly, count as `ok`.
+- Metrics cover the whole process, so handlers that share a process also share these counts.
+- Requests turned away before a tool runs, such as an HTTP 401 without a token, are not counted. The
+  counter holds no arguments, Assembly IDs or account data.
 - Public discovery at `/.well-known/mcp/server-card.json` declares `tools: ["dynamic"]`;
   authenticated `tools/list` supplies the complete inventory, schemas, annotations and security
   schemes. Hosted cards also publish the OAuth resource metadata URL.
