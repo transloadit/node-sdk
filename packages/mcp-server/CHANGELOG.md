@@ -1,5 +1,11 @@
 # @transloadit/mcp-server
 
+## 0.12.0
+
+### Minor Changes
+
+- af61272: `GET /metrics` now includes `transloadit_mcp_tool_calls_total`, which counts tool calls by tool, MCP client and outcome. It holds no arguments, Assembly IDs or account data. Turn metrics off with `metricsPath: false`.
+
 ## 0.11.0
 
 ### Minor Changes
