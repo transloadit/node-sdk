@@ -2986,7 +2986,7 @@ export const createTransloaditMcpServer = (
     widgetDomain: options.widgetDomain,
     consoleUrl: parseConsoleUrl(options.consoleUrl || defaultConsoleUrl),
   })
-  countToolCalls(server)
+  countToolCalls(server, [...ownTools.keys()])
   mirrorSecuritySchemes(server, async (result, extra) => {
     if (!isRecord(result) || !Array.isArray(result.tools)) return result
     const live = createLiveClient(options, extra, 0)

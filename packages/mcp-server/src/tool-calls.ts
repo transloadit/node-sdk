@@ -5,16 +5,19 @@ import type { RequestExtra } from './tool-list.ts'
 import { isRecord, parseJson } from './json.ts'
 import { toolCallCounter } from './metrics.ts'
 import { wrapToolHandler } from './tool-list.ts'
-import { toolMetadata } from './tool-metadata.ts'
 
 type ToolCallOutcome = 'ok' | 'error' | 'refused'
 
-/** Error codes for credentials that are missing, rejected or lack a scope. */
+/**
+ * Error codes for credentials that are missing, rejected or lack a scope. Credentials that stop
+ * working after the Assembly was created count as an error instead, because that call did its work.
+ */
 const refusalCodes = new Set<unknown>([
   'mcp_missing_auth',
   'mcp_auth_rejected',
   'mcp_credentials_rejected',
   'mcp_insufficient_scope',
+  'mcp_invalid_signature',
 ])
 
 /**
@@ -30,9 +33,10 @@ const getClientLabel = (extra: RequestExtra): string => {
   return 'other'
 }
 
-const getToolLabel = (request: unknown): string => {
+/** Only names of registered tools become labels; callers can send any text as a name. */
+const getToolLabel = (request: unknown, toolNames: string[]): string => {
   const name = isRecord(request) && isRecord(request.params) ? request.params.name : undefined
-  return typeof name === 'string' && Object.hasOwn(toolMetadata, name) ? name : 'unknown'
+  return toolNames.find((toolName) => toolName === name) ?? 'unknown'
 }
 
 /** Some tools return their errors as JSON text only, because their output schema has no errors. */
@@ -53,8 +57,11 @@ const getOutcome = (result: unknown): ToolCallOutcome => {
 /**
  * Counts every `tools/call` once. Wrapping the SDK's handler also covers unknown tools and invalid
  * arguments, which never reach a tool, and leaves out the calls tools make to each other.
+ *
+ * Like the default metrics, the counter covers the whole process. Servers that share a process also
+ * share it, whatever their own metrics options are.
  */
-export const countToolCalls = (server: McpServer): void => {
+export const countToolCalls = (server: McpServer, toolNames: string[]): void => {
   wrapToolHandler(server, 'tools/call', (callTool) => async (request, extra) => {
     let outcome: ToolCallOutcome = 'error'
     try {
@@ -62,7 +69,11 @@ export const countToolCalls = (server: McpServer): void => {
       outcome = getOutcome(result)
       return result
     } finally {
-      toolCallCounter.inc({ tool: getToolLabel(request), client: getClientLabel(extra), outcome })
+      toolCallCounter.inc({
+        tool: getToolLabel(request, toolNames),
+        client: getClientLabel(extra),
+        outcome,
+      })
     }
   })
 }

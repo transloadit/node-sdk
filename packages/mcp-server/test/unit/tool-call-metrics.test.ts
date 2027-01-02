@@ -4,17 +4,28 @@ import { createServer } from 'node:http'
 
 import { describe, expect, it, onTestFinished } from 'vitest'
 
+import { builtinShortcuts } from '../../src/builtin-shortcuts.ts'
 import { createTransloaditMcpHttpHandler } from '../../src/http.ts'
 
 type HandlerOptions = NonNullable<Parameters<typeof createTransloaditMcpHttpHandler>[0]>
 
 const metricName = 'transloadit_mcp_tool_calls_total'
 
-/** Serves MCP at /mcp and, for the tools that need an account, an API that answers `apiStatus`. */
+type Api = (path: string) => { status: number; body: unknown }
+
+const failWith =
+  (status: number, error = 'API_ERROR'): Api =>
+  () => ({ status, body: { error } })
+
+const hosted = {
+  resourceMetadataUrl: 'https://api2.transloadit.com/.well-known/oauth-protected-resource/mcp',
+  upstreamSecret: 'test-upstream-secret',
+}
+
+/** Serves MCP at /mcp and, for the tools that need an account, the given API. */
 const start = async (
   options: HandlerOptions = {},
-  apiStatus = 200,
-  apiError = 'API_ERROR',
+  api: Api = () => ({ status: 200, body: { items: [], count: 0 } }),
 ): Promise<string> => {
   const server = createServer((req, res) => {
     if (req.url?.startsWith('/mcp') || req.url === '/metrics') {
@@ -22,9 +33,8 @@ const start = async (
       return
     }
     req.resume()
-    res
-      .writeHead(apiStatus, { 'Content-Type': 'application/json' })
-      .end(JSON.stringify(apiStatus === 200 ? { items: [], count: 0 } : { error: apiError }))
+    const { status, body } = api(new URL(req.url ?? '/', 'http://localhost').pathname)
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as AddressInfo
@@ -136,20 +146,25 @@ describe('tool call metrics', () => {
 
   it('counts missing, rejected and too limited credentials as refused', async () => {
     const withoutCredentials = await start()
-    const rejecting = await start({}, 401)
-    const limiting = await start({}, 403, 'INSUFFICIENT_AUTH_SCOPE')
+    const rejecting = await start({}, failWith(401))
+    const limiting = await start({}, failWith(403, 'INSUFFICIENT_AUTH_SCOPE'))
+    const wrongSecret = await start(
+      { authKey: 'key', authSecret: 'wrong' },
+      failWith(400, 'INVALID_SIGNATURE'),
+    )
 
     const counts = await countDuring(rejecting, async () => {
       await post(withoutCredentials, callBody('transloadit_list_templates'), 'Cursor/1.0')
       await post(rejecting, callBody('transloadit_list_templates'), 'Cursor/1.0', 'expired')
       await post(limiting, callBody('transloadit_list_templates'), 'Cursor/1.0', 'token')
+      await post(wrongSecret, callBody('transloadit_list_templates'), 'Cursor/1.0')
     })
 
-    expect(counts).toEqual({ 'transloadit_list_templates cursor refused': 3 })
+    expect(counts).toEqual({ 'transloadit_list_templates cursor refused': 4 })
   })
 
   it('counts an API failure as an error, not as refused', async () => {
-    const origin = await start({}, 404)
+    const origin = await start({}, failWith(404))
 
     const counts = await countDuring(origin, () =>
       post(origin, callBody('transloadit_list_templates'), 'Cursor/1.0', 'token'),
@@ -158,14 +173,48 @@ describe('tool call metrics', () => {
     expect(counts).toEqual({ 'transloadit_list_templates cursor error': 1 })
   })
 
-  it('counts a shortcut once, under its own name', async () => {
-    const origin = await start({}, 401)
+  it('counts a shortcut that creates an Assembly once, under its own name', async () => {
+    const shortcut = builtinShortcuts[0]
+    if (!shortcut) throw new Error('Missing a shortcut')
+    const template = {
+      id: shortcut.id,
+      description: 'Description',
+      summary: 'Summary',
+      fields_schema: { type: 'object', properties: {} },
+      content: { fields: {}, steps: { original: { robot: '/upload/handle' } } },
+    }
+    const requests: string[] = []
+    const origin = await start({ authKey: 'key', authSecret: 'secret' }, (path) => {
+      requests.push(path)
+      if (path === '/templates') return { status: 200, body: { items: [template], count: 1 } }
+      if (path.startsWith('/templates/')) return { status: 200, body: template }
+      return {
+        status: 200,
+        body: {
+          ok: 'ASSEMBLY_COMPLETED',
+          assembly_id: 'a'.repeat(32),
+          assembly_url: `${origin}/assemblies/${'a'.repeat(32)}`,
+          assembly_ssl_url: `${origin}/assemblies/${'a'.repeat(32)}`,
+        },
+      }
+    })
 
     const counts = await countDuring(origin, () =>
-      post(origin, callBody('transloadit_encode_video'), 'Cursor/1.0', 'expired'),
+      post(origin, callBody(shortcut.name, { expected_uploads: 1 }), 'Cursor/1.0'),
     )
 
-    expect(counts).toEqual({ 'transloadit_encode_video cursor refused': 1 })
+    expect(requests.some((path) => path.startsWith('/assemblies'))).toBe(true)
+    expect(counts).toEqual({ [`${shortcut.name} cursor ok`]: 1 })
+  })
+
+  it('counts a tool this deployment does not offer as unknown', async () => {
+    const origin = await start(hosted)
+
+    const counts = await countDuring(origin, () =>
+      post(origin, callBody('transloadit_list_portals'), 'Cursor/1.0', 'token'),
+    )
+
+    expect(counts).toEqual({ 'unknown cursor error': 1 })
   })
 
   it('counts linting that finds problems as ok', async () => {
@@ -200,10 +249,7 @@ describe('tool call metrics', () => {
   })
 
   it('does not count a request without a token that a hosted server turns away', async () => {
-    const origin = await start({
-      resourceMetadataUrl: 'https://api2.transloadit.com/.well-known/oauth-protected-resource/mcp',
-      upstreamSecret: 'test-upstream-secret',
-    })
+    const origin = await start(hosted)
 
     const counts = await countDuring(origin, async () => {
       expect(await post(origin, callBody('transloadit_list_robots'), 'x')).toBe(401)
